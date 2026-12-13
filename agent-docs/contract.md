@@ -1,7 +1,15 @@
 # Gateway contract
 
-The `/v2` HTTP contract every gateway in this repository serves: resources and accounts, discovery, sign-in and password recovery, the profile and avatar, each resource's routes, push, the admin routes, and how the spec is published and versioned. Paths are relative to the repository root.
-Workspace rules are in [AGENTS.md](../AGENTS.md); `/v1` lives in the Metis repo's `agent-docs/gateways.md`.
+The `/v2` HTTP contract every gateway in this repository serves: resources and accounts, discovery, clients and sign-in, password recovery, the profile and avatar, each resource's routes, subscriptions and notifications, errors, the admin routes, and how the spec is published and versioned. Paths are relative to the repository root.
+Workspace rules are in [AGENTS.md](../AGENTS.md), the crates in [architecture.md](architecture.md); `/v1` lives in the Metis repo's `agent-docs/gateways.md`.
+
+## Code map
+
+| Concern                         | Where                                                        |
+| ------------------------------- | ------------------------------------------------------------ |
+| Wire types and the traits       | `crates/contract`                                            |
+| Routes, OAuth, pages, `ApiDoc`  | `crates/api`                                                 |
+| Writing the spec                | `crates/api/src/bin/openapi.rs` → `spec/openapi.json`        |
 
 ## Rules
 
@@ -14,63 +22,163 @@ Workspace rules are in [AGENTS.md](../AGENTS.md); `/v1` lives in the Metis repo'
   - Data only some mail providers supply, such as delivery status, is an optional field in a response, never a missing route.
 - **An account is `name@domain` on the gateway's domain, whether or not the gateway serves mail.** When it serves mail, the account's mailbox is that address.
 
+### Wire format
+
+- **Fields of `/v2` and the admin routes are camelCase; the OAuth endpoints use RFC 6749's snake_case** (`access_token`, `error_description`), because OAuth clients expect those names.
+- **An optional field is written as `null`, never left out.** A request may leave an optional field out, which reads as `null`.
+- **A `PATCH` tells keeping a field from clearing it**: an absent field stays as it is, `null` clears it, and a value sets it.
+- **Times are RFC 3339 timestamps in UTC and dates are `YYYY-MM-DD`.**
+- **An event time is `{ "date" }` for a whole day, or `{ "dateTime", "timeZone" }` with an IANA zone name.**
+  - `dateTime` is either an instant with an offset, where `timeZone` is optional, or a local time with no offset, where `timeZone` is required and the gateway works out the instant from the zone database.
+  - Metis's calendar page and workflows send instants ending in `Z`; its agent tools pass the model's text through, which may be a local time.
+  - A local time and zone keep a repeating event at the same local hour across daylight-saving changes.
+- **A list answers `{ items, next }`**, where `next` is the cursor for the following page or `null`; `limit` is 1 to 100 and 50 when absent.
+- **Text that ends up in a mail header refuses control characters**: a subject, a display name, an attachment's file name, so a line break cannot add a header.
+- **A search request is a tree of `all`, `any` and `not` over `text` and `field` conditions**, so plain text, text with filters and any boolean mix share one shape.
+  - It nests at most 8 levels and holds at most 64 conditions; a text condition is 1 to 256 characters.
+  - Each resource has its own fields, such as `from`, `subject` and `hasAttachment` for mail.
+
+### Errors
+
+- **An error answers `{ "error" }` with a sentence for a person**, and its status says what kind of failure it is:
+
+| Status | Meaning                                                                    |
+| ------ | -------------------------------------------------------------------------- |
+| `400`  | the request or a value in it is not valid                                  |
+| `401`  | no token, or a token the gateway does not know                             |
+| `403`  | the wrong kind of credential for the route, or no grant for the account    |
+| `404`  | the item does not exist                                                    |
+| `409`  | a conflict, such as a name already taken                                   |
+| `410`  | a `since` older than the changes the gateway keeps                          |
+| `412`  | an `If-Match` that does not match the item's `etag`                        |
+| `413`  | the body or the file is too large                                          |
+| `429`  | sign-in or `/account/password` is throttled after failed attempts          |
+| `502`  | the mail provider refused the message                                      |
+| `503`  | the gateway's storage or its mail provider cannot be reached               |
+
+### Mail
+
+- **`DELETE` on a message moves it to trash, or deletes it for good when it is already in trash.** `POST /v2/mail/messages/delete` does the same for 1 to 1,000 ids in one call.
+- **`POST /v2/mail/messages/{id}/restore` moves a message back to the folder it left, or to the inbox when that is unknown**, and answers the folder, because only the gateway knows where the message was.
+- **`GET /v2/mail/messages/ids?folder` lists a folder's ids, up to 1,000 a page**, so emptying a folder takes one call per thousand messages, with no summaries.
+- **A draft carries its reply headers as text: `inReplyTo`, a Message-ID, and `references`, a list of them.** The gateway writes them into the message as they are.
+  - Metis's composer holds the headers of the message it replies to, and not always the gateway's id for it.
+- **A message is sent from the account's address, as `Display Name <name@domain>` when the account has a display name and as the bare address when it has none.**
+- **A message the provider delivered but whose Sent copy could not be stored answers `200` with `{ "id": null }`**, because an error there makes the client send it again.
+- **Mail arrives only for accounts that exist**; a recipient with no account is dropped, because some providers deliver every address on the domain.
+- **The same message arriving twice is stored once per account**, matched by its Message-ID and by the provider's own id where it has one.
+- **The raw message is stored before it is parsed**, so a message that does not parse is still kept.
+- **A provider's spam or virus verdict files the message in Spam.**
+- **Bodies are decoded once, when the message arrives, and kept to at most 1,000,000 characters each.**
+- **A snippet is the first 200 characters of the HTML's visible text**, read from at most 64 KB of the body with invisible filler characters dropped, and of the plain text only when the HTML has none.
+- **A thread is keyed by the first Message-ID in `References`, else in `In-Reply-To`, else the message's own.**
+
 ### Discovery
 
-- **`GET /v2/health` is public and answers `{ "ok": true }`**, with no push flag and no domain, so it reveals nothing to an uptime check.
-- **`GET /v2/capabilities` answers the domain and the served resources to any valid token**: an account's access token or the admin token.
-  - The body is `{ "domain": "example.org", "resources": ["mail", "drive", "calendar"] }`; a resource not listed is not served.
-  - Metis compares `domain` with its server entry when it connects.
-- **Before sign-in, the resources come from `scopes_supported` in `/.well-known/oauth-authorization-server`.** Each scope is named after its resource.
+- **`GET /v2/health` is public and answers `{ "ok": true }`**, with no domain and no resources, so it reveals nothing to an uptime check.
+- **`GET /v2/capabilities` takes only a client token** and answers `{ "domain", "resources" }`; a resource not listed is not served.
+  - A client reads it before any user signs in, to offer the resources the gateway serves; an account token and the admin key are refused.
+  - Metis compares `domain` with its server entry.
+- **The OAuth metadata at `/.well-known/oauth-authorization-server` lists the resources as `scopes_supported`**, each scope named after its resource.
+
+### Clients
+
+- **A client is a name, an authorised domain, one redirect URI and a push flag.**
+  - `POST /v2/admin/clients { name }` creates it and answers its id and secret; the secret is shown once and stored as a sha256 hash.
+  - `PATCH /v2/admin/clients/{id}` sets or changes the domain, the redirect URI and the push flag, because Metis's own domain is often set after the gateway is added.
+- **The redirect URI is on the client's authorised domain**, `https`, or plain `http` only when that domain is `localhost`, `127.0.0.1` or `[::1]`, with no credentials and no fragment.
+- **Sign-in for a client is refused until its redirect URI is set.**
+- **The push flag decides whether the client may create subscriptions.**
+- **Metis keeps each gateway's client id and secret in that gateway's entry in `METIS_GATEWAY_SERVERS`, next to its endpoint**, because each gateway is its own OAuth server. The `metis` CLI writes them, or the operator does by hand.
 
 ### Sign-in
 
-- **The gateway is an OAuth authorization server, and one grant is one account.** Access tokens are short-lived and come with a refresh token.
-- **Each gateway keeps its own accounts, created by the admin, who may set the first password and never changes it afterwards.**
+- **The gateway is an OAuth authorization server.** It serves the authorization code grant, the client credentials grant, refresh, revocation and the metadata document.
+- **One authorization code grant is one account for one client.** Its access tokens are short-lived and come with a refresh token.
+- **`/oauth/authorize` requires `state`**, the client's value tied to its user's session, so a code stolen from one sign-in cannot be planted in another.
+- **Access and refresh tokens are opaque random strings stored as sha256 hashes**, so revoking one deletes a row and no signing key exists.
+- **A refresh token is replaced on every use.** For 60 seconds after that, the replaced token answers with the same new pair, so two workers refreshing at once both succeed; after that, using it again revokes the whole grant.
+- **The client credentials grant gives a short-lived token that stands for the client, with the `subscriptions` scope only.** It manages the client's subscriptions and reads capabilities, and every account and resource route refuses it.
 - **The gateway serves two pages, both minimal HTML with no JavaScript**, served the same way on the Worker, Lambda and the container.
   - `GET /oauth/authorize`: the user signs in with the account name and password, then consents on a step naming the client and the requested scopes, with Allow and Deny.
   - `GET /account/password?token=`: the user sets a new password with the account name, a token and the new password; `token` prefills the token field.
 - **`/account/password` takes either a one-time link token from the admin or a recovery code, and tells them apart by format.**
-  - A link token carries a fixed prefix (`link_…`) and long random text; it belongs to one account, expires, and works once.
-  - A recovery code is short groups (`XXXX-XXXX-XXXX`) and works once.
+  - A link token is `link_` and 32 random bytes in base64url; it belongs to one account, expires, and works once.
+  - A recovery code is 12 symbols of Crockford base32 shown as `XXXX-XXXX-XXXX`, and works once. It reads in either case and maps `O` to `0` and `I` and `L` to `1`, so a code copied by eye still works.
   - The account name is always typed, because a recovery code means nothing without its account and a leaked link is useless without the name.
 - **Each time a password is set, a new set of recovery codes is shown once and the old set stops working.** The gateway stores only their sha256 hashes.
   - A first password set by the admin returns the codes in the create response, for the admin to hand over with the password.
   - A password set on `/account/password` shows them on the page.
-- **Only registered clients reach the page.** An unknown client id, or a redirect URL the client did not register, is refused before the page renders.
-- **The admin registers each client with a name and its redirect URLs, and gets a client id and a secret.** The secret is shown once and stored as a sha256 hash.
-- **Metis keeps each gateway's client id and secret in that gateway's entry in `METIS_GATEWAY_SERVERS`, next to its endpoint**, because each gateway is its own OAuth server. The `metis` CLI writes them, or the operator does by hand.
-- **The admin token manages the gateway and reads capabilities; every account and resource route refuses it.**
+- **Only registered clients reach the sign-in page.** An unknown client id, or a redirect URI other than the client's, is refused before the page renders.
+- **The admin key is a static secret, not an OAuth token.** The gateway's environment holds only its sha256 hash, so a leaked environment does not give the key.
+  - It manages clients and accounts, and every other route refuses it.
+
+### Accounts
+
+- **Each gateway keeps its own accounts, created by the admin, who may set the first password and never changes it afterwards.**
+- **An account name is lowercase letters, digits, dots, hyphens and underscores**, starting and ending with a letter or digit, so `name@domain` is always a valid address.
+- **A password is 15 to 256 characters**, the minimum NIST SP 800-63B sets for a password that is the only factor.
+- **A display name is optional, at most 100 characters on one line.** The admin sets it when creating the account, and the user changes or clears it with `PATCH /v2/account`.
+- **Deleting an account is soft.** A deleted account cannot sign in, its grants and subscriptions are revoked, mail for it is dropped, and its data stays.
+  - `POST /v2/admin/accounts/{name}/purge` removes all of its data and files.
+  - Its name stays taken until it is purged.
 
 ### Profile and avatar
 
-- **`GET /v2/account` answers `{ id, name, email, image }`**, the profile Metis's OAuth drivers read right after sign-in; `email` is the account's `name@domain`.
+- **`GET /v2/account` answers `{ id, name, displayName, email, image }`**, the profile Metis's OAuth drivers read right after sign-in; `email` is the account's `name@domain`.
 - **Every account has a generated avatar**, an SVG the gateway draws from the account's name.
 - **An uploaded avatar is a 128×128 WebP of at most 32 KB, stored in the gateway's database**, so every gateway accepts uploads and the route is required.
   - The gateway reads only the WebP header to check the format and size, and never encodes an image; Rust's `image` crate encodes WebP lossless only.
   - Metis shrinks the picked image before sending it, as it does workspace logos.
 - **`image` is a data URL**: the uploaded WebP, otherwise the generated SVG. Metis shows the stored string in the browser, where no token is sent.
 
-### Push
+### Subscriptions and notifications
 
-- **Push is required for every served resource, with one registration per account.** `PUT /v2/push { url, secret }` and `DELETE /v2/push` take an account token.
-- **A callback is stored only after it answers a signed challenge.** The URL is `https` with no credentials or fragment, and the 200 body must be the HMAC-SHA256 of the nonce under the secret.
-- **Every push and challenge is signed with the registration's secret**: `Metis-Push-Timestamp` (Unix seconds) and `Metis-Push-Signature: sha256=<HMAC of "<timestamp>.<body>">`, checked within a 300 s window.
-- **A push names the resource and the change**: `{ "type": "change", "resource", "id", "kind", "at", "missedSince"? }`, where `kind` is `created`, `updated` or `deleted`.
-- **A failed push sets the registration's failing time; the next delivered push carries it as `missedSince` and clears it; a `410` deletes the registration.**
-- **Each resource has `GET /v2/<resource>/changes?since=`**, the catch-up listing Metis reads after `missedSince`.
+- **Subscriptions are served for every served resource**, and a client manages them with its client token.
+- **`POST /v2/subscriptions { account, resource, scope, url }` subscribes to changes in one scope of one account's resource.** The scope is a mail folder, a drive folder, the calendar or the address book.
+  - The client's push flag is on, the client holds a live grant for the account covering that resource, and `url` is `https` on the client's authorised domain, or the gateway refuses it.
+- **A subscription lasts 7 days; `PATCH /v2/subscriptions/{id}` renews it for another 7.** An expired one receives nothing, checked when a change happens.
+- **A subscription ends with the access behind it**: revoking a grant ends the client's subscriptions for that account, and deleting the client or the account ends all of theirs.
+- **A notification is `{ "subscription", "account", "resource", "changes", "missedSince" }`, sent to the subscription's URL.**
+  - `changes` holds the change items one request made in that scope, up to 100 a notification; nothing waits to fill a batch, because Lambda and the Worker cannot hold a batch across requests.
+- **A change item says what changed and where**: `{ id, kind, at }`, where `kind` is `created`, `updated` or `deleted`, plus the item's location.
+  - A message's change carries `folder` and `previousFolder`; a drive entry's change carries `parent` and `previousParent`. A deletion carries its last location.
+  - Metis watches one mail folder or one drive folder per workflow, so it filters changes by location, deletions and moves out of the folder included.
+- **Every notification is signed with the gateway's Ed25519 key**: `Metis-Push-Key` names the key, `Metis-Push-Timestamp` carries Unix seconds, and `Metis-Push-Signature: ed25519=<base64 signature of "<timestamp>.<body>">`.
+  - The gateway publishes its public keys at `/.well-known/jwks.json`, listed as `jwks_uri` in its OAuth metadata, and the receiver checks the timestamp within 300 seconds.
+  - A key is rotated by publishing the new one next to the old, so no client changes, and nothing secret is stored per client.
+- **A notification follows no redirects, times out after 5 seconds, never reads the response body, and goes only to a URL of at most 2,048 characters.**
+- **A failed notification sets the subscription's failing time; the next delivered one carries it as `missedSince` and clears it; a `410` ends the subscription.**
+- **Each resource has `GET /v2/<resource>/changes?since=`**, the catch-up listing a client reads after `missedSince`.
+- **A gateway keeps changes for at least 30 days, and a `since` older than what it keeps answers `410`.** Metis then treats its cursor as expired and reads the whole listing again.
 
 ### Drive
 
 - **Drive ids are opaque and survive renames and moves.**
 - **A copy is a new entry pointing at the same stored file**, so no bytes move and a stored file is deleted only when no entry points at it.
-- **The gateway decides per request how file bytes move, and Metis handles both kinds.**
-  - An upload answers presigned part URLs or gateway part URLs; a download streams through the gateway or redirects to a presigned link.
-  - Lambda takes at most 6 MB per request and a Worker request at most 100 MB, so those gateways send large files by presigned links or in parts.
+- **Each file transfer answers either links the browser uses or `relay`, where Metis moves the bytes through its own server.** Which one is the drive implementation's choice; the contract sets no condition for it.
+- **`GET /v2/drive/entries/{id}/download` answers `{ "kind": "link", "url", "expiresAt" }` or `{ "kind": "relay" }`.** With `relay`, Metis streams `GET /v2/drive/entries/{id}/content` through its server.
+- **An upload's target is `single`, `parts` or `relay`.**
+  - `single` is one PUT: `{ url, headers, expiresAt }`. A drive answers it whenever one PUT fits its storage, and `parts` with one link per part beyond that.
+  - `relay` gives a part size and count; Metis's server sends each part to `PUT /v2/drive/uploads/{id}/parts/{n}` with the account's token.
+  - Lambda takes at most 6 MB per request and a Worker request at most 100 MB, so relay parts stay under those sizes; S3 takes one PUT of up to 5 GiB.
+- **A link works without a token**, because the browser never holds the gateway's token; a relay route takes the account's token, so only Metis's server uses it.
+
+### Contacts
+
+- **A contact carries `department`, and each of its emails, phones and URLs carries `primary`**, so a contact edited in Metis keeps them.
+- **A contact carries an `etag`; `PUT` and `DELETE` on it need `If-Match` with that value, and a mismatch answers `412`**, so two edits never overwrite each other.
+
+### Calendar
+
+- **An event's meeting details are `conference: { url, name, meetingId, passcode, phones: [{ number, label, pin }] }` or `null`.** A client that has them sets them on create or patch, and the gateway stores them as given.
 
 ### Spec and versioning
 
 - **The path is the version**: any gateway speaking `/v2` works with any Metis release speaking `/v2`, and neither names the other's version.
-- **The OpenAPI spec is generated from this repository's code and committed as `spec/openapi.json`.** A test regenerates it and fails when the committed file differs.
+- **`ApiDoc` in `api` lists every route and schema, and the `openapi` binary writes it to the committed `spec/openapi.json`.** It is plain `utoipa`: `#[utoipa::path]` on each handler and one `#[derive(OpenApi)]` list.
+  - A test fails when the committed file differs from `ApiDoc`'s output.
+  - Another test lists every route and checks that each is both in the spec and served by the router, because `ApiDoc` and the router are separate lists.
 - **A breaking change inside `/v2` fails CI** (`oasdiff breaking` against the last release tag); it belongs in a new path version.
 - **The Metis repo keeps a byte-identical copy of the spec, pinned to a tag of this repository**, and its CI fails when the copy differs from the spec at that tag. Moving the pin is the only way the copy changes.
 - **A path version is deprecated in one Metis release and removed in the next semver-breaking one**: the next major, or the next minor while Metis is 0.x. `/v1` follows this rule, frozen in the Metis repo.
@@ -78,60 +186,75 @@ Workspace rules are in [AGENTS.md](../AGENTS.md); `/v1` lives in the Metis repo'
 ## How it works
 
 - **Connecting a gateway to Metis.**
-  1. The operator registers Metis as a client with the admin token, through the `metis` CLI or by hand, and puts the endpoint, client id and secret in the gateway's server entry.
-  2. Metis reads `/.well-known/oauth-authorization-server` and asks for the scopes in `scopes_supported`.
-  3. The user signs in and consents on the gateway's page, and Metis exchanges the code for tokens.
-  4. Metis reads `/v2/account` for the profile, reads `/v2/capabilities`, checks the domain, and registers its push callback.
-  5. Metis calls each resource's routes, and after a push carrying `missedSince` it reads that resource's `changes?since=`.
+  1. The operator creates Metis's client with the admin key, through the `metis` CLI or by hand, and puts the endpoint, client id and secret in the gateway's server entry.
+  2. Once Metis has its domain, the CLI or the operator sets the client's domain, redirect URI and push flag.
+  3. Metis takes a client token and reads `/v2/capabilities` to offer the resources the gateway serves.
+  4. The user signs in and consents on the gateway's page, Metis exchanges the code for tokens and reads `/v2/account` for the profile.
+  5. For each folder or resource a workflow watches, Metis subscribes with its client token and renews the subscription before its 7 days end.
+  6. Metis calls each resource's routes with the account's token, and after a notification carrying `missedSince` it reads that resource's `changes?since=`.
 - **Setting up and recovering a password.**
   1. The admin creates the account either with a first password, handing the user the password and the recovery codes the response returns, or without one, asking for a link to `/account/password?token=link_…`.
   2. With a link, the user types the account name and a new password, and keeps the recovery codes the page shows.
   3. A user who forgets the password, or wants to change it, opens `/account/password` and enters a recovery code, or asks the admin for a new link.
-- **Admin routes** take the admin token:
+- **Admin routes** take the admin key:
 
-| Route                                  | Does                                                              |
-| -------------------------------------- | ----------------------------------------------------------------- |
-| `POST /v2/admin/clients`               | `{ name, redirectUris }` → `{ clientId, clientSecret }`           |
-| `GET /v2/admin/clients`                | lists clients, without secrets                                    |
-| `DELETE /v2/admin/clients/{id}`        | removes a client and revokes its grants                           |
-| `POST /v2/admin/accounts`              | `{ name, password? }` → `{ recoveryCodes? }`, codes when a password is set |
-| `GET /v2/admin/accounts`               | lists accounts                                                    |
-| `POST /v2/admin/accounts/{name}/link`  | → `{ url }`, a one-time link to `/account/password?token=link_…`  |
-| `DELETE /v2/admin/accounts/{name}`     | removes an account and its grants                                 |
+| Route                                   | Does                                                                          |
+| --------------------------------------- | ----------------------------------------------------------------------------- |
+| `POST /v2/admin/clients`                | `{ name }` → `{ clientId, clientSecret }`                                     |
+| `PATCH /v2/admin/clients/{id}`          | `{ domain, redirectUri, push }`                                               |
+| `GET /v2/admin/clients`                 | lists clients with their domain, redirect URI and push flag, without secrets |
+| `DELETE /v2/admin/clients/{id}`         | removes a client, revokes its grants and ends its subscriptions               |
+| `POST /v2/admin/accounts`               | `{ name, displayName?, password? }` → `{ id, name, recoveryCodes? }`, codes when a password is set |
+| `GET /v2/admin/accounts`                | lists accounts with their display names and whether they are deleted          |
+| `POST /v2/admin/accounts/{name}/link`   | → `{ url, expiresAt }`, a one-time link to `/account/password?token=link_…`   |
+| `DELETE /v2/admin/accounts/{name}`      | soft-deletes an account                                                       |
+| `POST /v2/admin/accounts/{name}/purge`  | removes a deleted account's data and files                                    |
 
 - **Account routes** take the account's access token:
 
 | Route                         | Does                                                          |
 | ----------------------------- | ------------------------------------------------------------- |
-| `GET /v2/account`             | `{ id, name, email, image }`                                  |
+| `GET /v2/account`             | `{ id, name, displayName, email, image }`                     |
+| `PATCH /v2/account`           | `{ displayName }`; `null` clears it                           |
 | `PUT /v2/account/avatar`      | a 128×128 WebP of at most 32 KB; replaces the generated one   |
 | `DELETE /v2/account/avatar`   | goes back to the generated avatar                             |
-| `GET /v2/capabilities`        | `{ domain, resources }`; the admin token reads it too         |
-| `PUT /v2/push`                | `{ url, secret }` registers the account's push callback       |
-| `DELETE /v2/push`             | removes it                                                    |
 
-- **OAuth routes** take Metis's client id and secret:
+- **Client routes** take a client token:
 
-| Route                 | Does                                                  |
-| --------------------- | ----------------------------------------------------- |
-| `POST /oauth/token`   | exchanges a code or a refresh token for tokens        |
-| `POST /oauth/revoke`  | revokes a token                                       |
+| Route                               | Does                                                          |
+| ----------------------------------- | ------------------------------------------------------------- |
+| `GET /v2/capabilities`              | `{ domain, resources }`                                       |
+| `POST /v2/subscriptions`            | `{ account, resource, scope, url }` → `{ id, expiresAt }`     |
+| `GET /v2/subscriptions`             | lists the client's subscriptions                              |
+| `PATCH /v2/subscriptions/{id}`      | renews it for 7 days → `{ expiresAt }`                        |
+| `DELETE /v2/subscriptions/{id}`     | ends it                                                       |
 
+- **OAuth routes** take the client's id and secret:
+
+| Route                 | Does                                                                         |
+| --------------------- | ---------------------------------------------------------------------------- |
+| `POST /oauth/token`   | exchanges a code or a refresh token for tokens, or gives a client token      |
+| `POST /oauth/revoke`  | revokes a token                                                              |
+
+- **Public routes**: `GET /v2/health`, `GET /.well-known/oauth-authorization-server`, `GET /.well-known/jwks.json`, and the pages `GET /oauth/authorize` and `GET /account/password`.
 - **Mail** (`/v2/mail`):
 
 | Route                                          | Does                                                                     |
 | ---------------------------------------------- | ------------------------------------------------------------------------ |
 | `GET /v2/mail/messages?folder&cursor&limit`    | lists a folder                                                           |
+| `GET /v2/mail/messages/ids?folder&cursor`      | a folder's ids, up to 1,000 a page                                       |
 | `GET /v2/mail/messages/{id}`                   | one message, with unsubscribe info and delivery status where reported   |
 | `PATCH /v2/mail/messages/{id}`                 | `{ read?, starred?, folder? }`; archive, restore and trash are moves     |
-| `POST /v2/mail/messages/batch`                 | `{ ids, read?, starred?, folder? }`                                      |
+| `POST /v2/mail/messages/batch`                 | `{ ids, update: { read, starred, folder } }`, 1 to 1000 ids              |
 | `DELETE /v2/mail/messages/{id}`                | moves to trash, or deletes for good from trash                           |
+| `POST /v2/mail/messages/delete`                | `{ ids }`, 1 to 1,000, each like `DELETE`                                |
+| `POST /v2/mail/messages/{id}/restore`          | back to the folder it left, or the inbox → `{ folder }`                  |
 | `GET /v2/mail/messages/{id}/raw`               | the raw message                                                          |
 | `GET /v2/mail/messages/{id}/headers?name=`     | named headers                                                            |
 | `GET /v2/mail/messages/{id}/attachments/{aid}` | one attachment                                                           |
 | `GET /v2/mail/threads?folder&cursor`           | lists threads                                                            |
 | `GET /v2/mail/threads/{id}`                    | one thread                                                               |
-| `POST /v2/mail/search`                         | structured search                                                        |
+| `POST /v2/mail/search`                         | search tree                                                              |
 | `POST /v2/mail/drafts`                         | creates a draft                                                          |
 | `PUT /v2/mail/drafts/{id}`                     | replaces a draft                                                         |
 | `DELETE /v2/mail/drafts/{id}`                  | deletes a draft                                                          |
@@ -149,11 +272,12 @@ Workspace rules are in [AGENTS.md](../AGENTS.md); `/v1` lives in the Metis repo'
 | `PATCH /v2/drive/entries/{id}`          | `{ name?, parent? }`; rename and move in one call                      |
 | `POST /v2/drive/entries/{id}/copy`      | `{ parent, name? }`                                                    |
 | `DELETE /v2/drive/entries/{id}`         | deletes an entry                                                       |
-| `GET /v2/drive/entries/{id}/content`    | streams the file or redirects to a presigned link                      |
-| `POST /v2/drive/uploads`                | `{ parent, name, size, type }` → presigned or gateway part URLs        |
-| `PUT /v2/drive/uploads/{id}/parts/{n}`  | one part, when the target is the gateway                               |
+| `GET /v2/drive/entries/{id}/download`   | `{ kind: "link", url, expiresAt }` or `{ kind: "relay" }`              |
+| `GET /v2/drive/entries/{id}/content`    | streams the file through the gateway                                   |
+| `POST /v2/drive/uploads`                | `{ parent, name, size, contentType }` → a `single`, `parts` or `relay` target |
+| `PUT /v2/drive/uploads/{id}/parts/{n}`  | one part, when the target is `relay`                                   |
 | `POST /v2/drive/uploads/{id}/complete`  | finishes the upload → the new entry                                    |
-| `POST /v2/drive/search`                 | structured search                                                      |
+| `POST /v2/drive/search`                 | search tree                                                            |
 | `GET /v2/drive/quota`                   | used and total bytes                                                   |
 | `GET /v2/drive/changes?since=`          | catch-up listing                                                       |
 
@@ -167,25 +291,30 @@ Workspace rules are in [AGENTS.md](../AGENTS.md); `/v1` lives in the Metis repo'
 | `PATCH /v2/calendar/events/{id}`             | changes an event              |
 | `DELETE /v2/calendar/events/{id}`            | deletes an event              |
 | `POST /v2/calendar/events/{id}/respond`      | answers an invitation         |
-| `POST /v2/calendar/search`                   | structured search             |
+| `POST /v2/calendar/search`                   | search tree                   |
 | `GET /v2/calendar/changes?since=`            | catch-up listing              |
 
 - **Contacts** (`/v2/contacts`):
 
-| Route                                  | Does                               |
-| -------------------------------------- | ---------------------------------- |
-| `GET /v2/contacts/cards?cursor`        | lists contacts                     |
-| `POST /v2/contacts/cards`              | creates a contact                  |
-| `GET /v2/contacts/cards/{id}`          | one contact                        |
-| `PUT /v2/contacts/cards/{id}`          | replaces a contact                 |
-| `DELETE /v2/contacts/cards/{id}`       | deletes a contact                  |
-| `POST /v2/contacts/lookup`             | `{ emails }` → matching contacts   |
-| `GET /v2/contacts/groups`              | lists groups                       |
-| `GET /v2/contacts/changes?since=`      | catch-up listing                   |
+| Route                                  | Does                                 |
+| -------------------------------------- | ------------------------------------ |
+| `GET /v2/contacts/cards?cursor`        | lists contacts                       |
+| `POST /v2/contacts/cards`              | creates a contact                    |
+| `GET /v2/contacts/cards/{id}`          | one contact                          |
+| `PUT /v2/contacts/cards/{id}`          | replaces a contact; needs `If-Match` |
+| `DELETE /v2/contacts/cards/{id}`       | deletes a contact; needs `If-Match`  |
+| `POST /v2/contacts/lookup`             | `{ emails }` → matching contacts     |
+| `GET /v2/contacts/groups`              | lists groups                         |
+| `POST /v2/contacts/search`             | search tree                          |
+| `GET /v2/contacts/changes?since=`      | catch-up listing                     |
 
 ## Deliberate limits
 
 - **A gateway that cannot serve every route of a resource cannot offer that resource.** There is no partial resource.
 - **An account holds one calendar and one address book.** A second calendar or address book is a second account.
 - **Accounts exist only when the admin creates them.** No one signs themselves up.
+- **A gateway never creates a meeting room**, so a request to create one, such as Metis's `addMeeting`, is not served. Meeting details a client already has are stored like any other field.
+- **A message page carries no total count**, because counting on every list costs a query the list does not need.
 - **There is no change-password page.** A user changes a password, known or forgotten, by spending a recovery code on `/account/password` or with a new link from the admin.
+- **A client token never reads account data.** Reading or changing mail, drive, calendar or contacts always takes that account's own token, so a client secret alone opens no account.
+- **Nothing runs on a timer.** Expiry is checked when a link, code, token or subscription is used, expired rows stay stored, and a deleted account keeps its data until the admin purges it.

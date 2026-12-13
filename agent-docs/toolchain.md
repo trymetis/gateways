@@ -7,7 +7,7 @@ The everyday commands and the dependency rules are in [AGENTS.md](../AGENTS.md).
 
 | Concern                 | Where                                                                                     |
 | ----------------------- | ----------------------------------------------------------------------------------------- |
-| Toolchain pin           | `rust-toolchain.toml` → `channel`, `components`, `profile`                                 |
+| Toolchain pin           | `rust-toolchain.toml` → `channel`, `components`, `targets`, `profile`                      |
 | Workspace settings      | `Cargo.toml` → `[workspace.package]`                                                       |
 | Workspace lints         | `Cargo.toml` → `[workspace.lints.rust]`, `[workspace.lints.clippy]`; each crate's `[lints]` |
 | Formatting              | `rustfmt.toml`                                                                            |
@@ -18,7 +18,9 @@ The everyday commands and the dependency rules are in [AGENTS.md](../AGENTS.md).
 
 - **The toolchain is one exact stable release, never the floating `stable` channel**, with `rustfmt` and `clippy` on the minimal profile, so every machine and CI build with the same compiler and lints.
   - A move changes `channel` in `rust-toolchain.toml` and every CI toolchain step in one change, and fixes what the new lints report in the same change.
-- **Every crate takes the workspace's package fields and lints** (`version.workspace = true` and the rest, `[lints] workspace = true`), so no crate sets its own edition, licence or lint level.
+- **The toolchain carries the `wasm32-unknown-unknown` target**, which the Cloudflare Worker builds for; `deny.toml`'s `[graph]` lists it with the two Linux targets.
+- **Every crate takes the workspace's package fields and lints** (`edition.workspace = true` and the rest, `[lints] workspace = true`), so no crate sets its own edition, licence or lint level.
+  - A library crate sets no `version`, so Cargo reads it as `0.0.0`; each gateway crate sets its own ([architecture.md](architecture.md)).
 - **`unsafe_code` is forbidden and `clippy::pedantic` and `clippy::nursery` are denied in the workspace, with these added on top**:
   - Rust's `missing_debug_implementations`, so every public type implements `Debug`;
   - Clippy's `as_conversions`, so no number is converted with `as`;

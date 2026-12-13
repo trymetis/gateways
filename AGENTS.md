@@ -67,7 +67,9 @@ cargo deny check
 | Doc                                     | Domain                                                               |
 | --------------------------------------- | -------------------------------------------------------------------- |
 | [toolchain.md](agent-docs/toolchain.md) | the stable pin, lint allows, formatting, the comment gate, `deny.toml` |
-| [contract.md](agent-docs/contract.md)   | the `/v2` contract: resources, accounts, sign-in, routes, push, spec  |
+| [contract.md](agent-docs/contract.md)   | the `/v2` contract: resources, accounts, sign-in, routes, subscriptions, errors, spec |
+| [architecture.md](agent-docs/architecture.md) | the crates, the `Gateway` value, trait objects, the Worker's `Send` rule |
+| [db.md](agent-docs/db.md)               | the `Database` trait, the SQL implementations, drivers, migrations   |
 
 ### Writing AGENTS.md and agent-docs
 
