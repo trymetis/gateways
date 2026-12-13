@@ -1,0 +1,8 @@
+[package]
+name = "metis-gateway-db"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

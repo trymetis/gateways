@@ -1,0 +1,12 @@
+[package]
+name = "metis-gateway-api"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "openapi"
+path = "src/bin/openapi.rs"
+
+[lints]
+workspace = true
