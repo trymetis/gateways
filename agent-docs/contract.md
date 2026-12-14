@@ -34,9 +34,19 @@ Workspace rules are in [AGENTS.md](../AGENTS.md), the crates in [architecture.md
   - A local time and zone keep a repeating event at the same local hour across daylight-saving changes.
 - **A list answers `{ items, next }`**, where `next` is the cursor for the following page or `null`; `limit` is 1 to 100 and 50 when absent.
 - **Text that ends up in a mail header refuses control characters**: a subject, a display name, an attachment's file name, so a line break cannot add a header.
-- **A search request is a tree of `all`, `any` and `not` over `text` and `field` conditions**, so plain text, text with filters and any boolean mix share one shape.
-  - It nests at most 8 levels and holds at most 64 conditions; a text condition is 1 to 256 characters.
-  - Each resource has its own fields, such as `from`, `subject` and `hasAttachment` for mail.
+
+### Search
+
+- **A search request is `{ "query", "cursor", "limit" }`, where `query` is one string in a fixed syntax.**
+  - A term is `tag:value` or `tag:"value"`; inside quotes, `\"` is a quote and `\\` a backslash.
+  - Terms join with `AND` and `OR`, `NOT` goes before a term or a group, and parentheses group terms.
+  - `AND` binds tighter than `OR`, as in SQL, Lucene and the liqe syntax Metis searches with, so `a OR b AND c` is `a OR (b AND c)`.
+  - A query nests at most 8 groups deep, holds at most 64 terms, and a value is 1 to 256 characters.
+- **Each resource defines its own tags, and each tag's value is text, a date or one of a fixed set of words.** A mail search never reaches drive, and a drive search never meets a mail tag.
+- **A bare word, with no tag, searches the resource's default tags and matches when any of them does.**
+  - Mail searches `subject`, `body` and `from`; drive searches `name`; calendar searches `title`, `description` and `location`; contacts search `name`, `email`, `phone` and `organization`.
+- **`api` parses the query, refuses an unknown tag or a value of the wrong kind with `400`, and hands the parsed query to the resource's store, which runs all of it.**
+  - Metis translates its own search into this syntax with one dialect, as it does for each provider, and filters anything the syntax cannot say.
 
 ### Errors
 
@@ -79,7 +89,7 @@ Workspace rules are in [AGENTS.md](../AGENTS.md), the crates in [architecture.md
 - **`GET /v2/capabilities` takes only a client token** and answers `{ "domain", "resources" }`; a resource not listed is not served.
   - A client reads it before any user signs in, to offer the resources the gateway serves; an account token and the admin key are refused.
   - Metis compares `domain` with its server entry.
-- **The OAuth metadata at `/.well-known/oauth-authorization-server` lists the resources as `scopes_supported`**, each scope named after its resource.
+- **The OAuth metadata at `/.well-known/oauth-authorization-server` lists every scope in `scopes_supported`**: one per resource, named after it, and `subscriptions` for the client token.
 
 ### Clients
 
@@ -98,6 +108,7 @@ Workspace rules are in [AGENTS.md](../AGENTS.md), the crates in [architecture.md
 - **`/oauth/authorize` requires `state`**, the client's value tied to its user's session, so a code stolen from one sign-in cannot be planted in another.
 - **Access and refresh tokens are opaque random strings stored as sha256 hashes**, so revoking one deletes a row and no signing key exists.
 - **A refresh token is replaced on every use.** For 60 seconds after that, the replaced token answers with the same new pair, so two workers refreshing at once both succeed; after that, using it again revokes the whole grant.
+  - The gateway derives each new pair from the old refresh token with its token key, a secret from its environment, so it can answer the same pair again while storing only hashes.
 - **The client credentials grant gives a short-lived token that stands for the client, with the `subscriptions` scope only.** It manages the client's subscriptions and reads capabilities, and every account and resource route refuses it.
 - **The gateway serves two pages, both minimal HTML with no JavaScript**, served the same way on the Worker, Lambda and the container.
   - `GET /oauth/authorize`: the user signs in with the account name and password, then consents on a step naming the client and the requested scopes, with Allow and Deny.
@@ -135,16 +146,19 @@ Workspace rules are in [AGENTS.md](../AGENTS.md), the crates in [architecture.md
 ### Subscriptions and notifications
 
 - **Subscriptions are served for every served resource**, and a client manages them with its client token.
-- **`POST /v2/subscriptions { account, resource, scope, url }` subscribes to changes in one scope of one account's resource.** The scope is a mail folder, a drive folder, the calendar or the address book.
+- **`POST /v2/subscriptions { account, resource, scope, url }` subscribes to changes in one scope of one account's resource.** `account` is the id `/v2/account` answers.
+  - For mail, `scope` is a folder; for drive, a folder's id, or `null` for the root; calendar and contacts take no scope.
   - The client's push flag is on, the client holds a live grant for the account covering that resource, and `url` is `https` on the client's authorised domain, or the gateway refuses it.
 - **A subscription lasts 7 days; `PATCH /v2/subscriptions/{id}` renews it for another 7.** An expired one receives nothing, checked when a change happens.
 - **A subscription ends with the access behind it**: revoking a grant ends the client's subscriptions for that account, and deleting the client or the account ends all of theirs.
 - **A notification is `{ "subscription", "account", "resource", "changes", "missedSince" }`, sent to the subscription's URL.**
   - `changes` holds the change items one request made in that scope, up to 100 a notification; nothing waits to fill a batch, because Lambda and the Worker cannot hold a batch across requests.
 - **A change item says what changed and where**: `{ id, kind, at }`, where `kind` is `created`, `updated` or `deleted`, plus the item's location.
-  - A message's change carries `folder` and `previousFolder`; a drive entry's change carries `parent` and `previousParent`. A deletion carries its last location.
+  - A message's change carries `folder` and `previousFolder`; a drive entry's change carries `parent` and `previousParent`, where `null` is the root. A deletion carries its last location.
+  - The previous location equals the current one unless the change moved the item, so a move is told apart without a third state.
   - Metis watches one mail folder or one drive folder per workflow, so it filters changes by location, deletions and moves out of the folder included.
 - **Every notification is signed with the gateway's Ed25519 key**: `Metis-Push-Key` names the key, `Metis-Push-Timestamp` carries Unix seconds, and `Metis-Push-Signature: ed25519=<base64 signature of "<timestamp>.<body>">`.
+  - The private key comes from the gateway's environment, so a leaked database cannot forge a notification.
   - The gateway publishes its public keys at `/.well-known/jwks.json`, listed as `jwks_uri` in its OAuth metadata, and the receiver checks the timestamp within 300 seconds.
   - A key is rotated by publishing the new one next to the old, so no client changes, and nothing secret is stored per client.
 - **A notification follows no redirects, times out after 5 seconds, never reads the response body, and goes only to a URL of at most 2,048 characters.**
@@ -254,7 +268,7 @@ Workspace rules are in [AGENTS.md](../AGENTS.md), the crates in [architecture.md
 | `GET /v2/mail/messages/{id}/attachments/{aid}` | one attachment                                                           |
 | `GET /v2/mail/threads?folder&cursor`           | lists threads                                                            |
 | `GET /v2/mail/threads/{id}`                    | one thread                                                               |
-| `POST /v2/mail/search`                         | search tree                                                              |
+| `POST /v2/mail/search`                         | search query                                                             |
 | `POST /v2/mail/drafts`                         | creates a draft                                                          |
 | `PUT /v2/mail/drafts/{id}`                     | replaces a draft                                                         |
 | `DELETE /v2/mail/drafts/{id}`                  | deletes a draft                                                          |
@@ -277,7 +291,7 @@ Workspace rules are in [AGENTS.md](../AGENTS.md), the crates in [architecture.md
 | `POST /v2/drive/uploads`                | `{ parent, name, size, contentType }` → a `single`, `parts` or `relay` target |
 | `PUT /v2/drive/uploads/{id}/parts/{n}`  | one part, when the target is `relay`                                   |
 | `POST /v2/drive/uploads/{id}/complete`  | finishes the upload → the new entry                                    |
-| `POST /v2/drive/search`                 | search tree                                                            |
+| `POST /v2/drive/search`                 | search query                                                           |
 | `GET /v2/drive/quota`                   | used and total bytes                                                   |
 | `GET /v2/drive/changes?since=`          | catch-up listing                                                       |
 
@@ -291,7 +305,7 @@ Workspace rules are in [AGENTS.md](../AGENTS.md), the crates in [architecture.md
 | `PATCH /v2/calendar/events/{id}`             | changes an event              |
 | `DELETE /v2/calendar/events/{id}`            | deletes an event              |
 | `POST /v2/calendar/events/{id}/respond`      | answers an invitation         |
-| `POST /v2/calendar/search`                   | search tree                   |
+| `POST /v2/calendar/search`                   | search query                  |
 | `GET /v2/calendar/changes?since=`            | catch-up listing              |
 
 - **Contacts** (`/v2/contacts`):
@@ -305,7 +319,7 @@ Workspace rules are in [AGENTS.md](../AGENTS.md), the crates in [architecture.md
 | `DELETE /v2/contacts/cards/{id}`       | deletes a contact; needs `If-Match`  |
 | `POST /v2/contacts/lookup`             | `{ emails }` → matching contacts     |
 | `GET /v2/contacts/groups`              | lists groups                         |
-| `POST /v2/contacts/search`             | search tree                          |
+| `POST /v2/contacts/search`             | search query                         |
 | `GET /v2/contacts/changes?since=`      | catch-up listing                     |
 
 ## Deliberate limits
