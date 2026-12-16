@@ -1,1 +1,20 @@
-
+pub mod account;
+pub mod address;
+pub mod backend;
+pub mod body;
+pub mod bounded;
+pub mod calendar;
+pub mod change;
+mod checked;
+pub mod contacts;
+pub mod drive;
+pub mod edit;
+pub mod id;
+pub mod mail;
+pub mod meta;
+pub mod oauth;
+pub mod page;
+pub mod platform;
+pub mod search;
+pub mod subscription;
+pub mod web;

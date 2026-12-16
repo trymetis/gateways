@@ -1,0 +1,259 @@
+use async_trait::async_trait;
+use jiff::Timestamp;
+use jiff::civil::Date;
+
+use crate::backend::BackendError;
+use crate::body::{Blob, Body, MediaType};
+use crate::checked::checked_string;
+use crate::edit::Edit;
+use crate::id::{AccountId, EntryId, UploadId};
+use crate::page::{Cursor, Limit, Page};
+use crate::search::{SearchQuery, SearchText, search_rules};
+
+pub const MAX_ENTRY_NAME_BYTES: usize = 255;
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum EntryNameError {
+    #[error("a name cannot be empty")]
+    Empty,
+    #[error("a name is at most {MAX_ENTRY_NAME_BYTES} bytes")]
+    TooLong,
+    #[error("a name cannot contain a slash or control characters")]
+    Character,
+    #[error("a name cannot be . or ..")]
+    Dots,
+}
+
+fn check_entry_name(value: String) -> Result<String, EntryNameError> {
+    if value.is_empty() {
+        return Err(EntryNameError::Empty);
+    }
+    if value.len() > MAX_ENTRY_NAME_BYTES {
+        return Err(EntryNameError::TooLong);
+    }
+    if value.chars().any(|c| c == '/' || c.is_control()) {
+        return Err(EntryNameError::Character);
+    }
+    if value == "." || value == ".." {
+        return Err(EntryNameError::Dots);
+    }
+    Ok(value)
+}
+
+checked_string!(EntryName, EntryNameError, check_entry_name);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum EntryKind {
+    File,
+    Folder,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Entry {
+    pub id: EntryId,
+    pub name: EntryName,
+    pub kind: EntryKind,
+    pub parent: Option<EntryId>,
+    pub size: Option<u64>,
+    pub media_type: Option<MediaType>,
+    pub created_at: Timestamp,
+    pub modified_at: Timestamp,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UpdatedEntry {
+    pub entry: Entry,
+    pub previous_parent: Option<EntryId>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EntryLocation {
+    pub id: EntryId,
+    pub parent: Option<EntryId>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Transfer {
+    Links,
+    Relay,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DownloadTarget {
+    Link { url: String, expires_at: Timestamp },
+    Relay,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RequestHeader {
+    pub name: String,
+    pub value: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PresignedPart {
+    pub number: u32,
+    pub url: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UploadTarget {
+    Single {
+        url: String,
+        headers: Vec<RequestHeader>,
+        expires_at: Timestamp,
+    },
+    Parts {
+        parts: Vec<PresignedPart>,
+        expires_at: Timestamp,
+    },
+    Relay {
+        part_count: u32,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewUpload {
+    pub parent: Option<EntryId>,
+    pub name: EntryName,
+    pub size: u64,
+    pub media_type: MediaType,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Upload {
+    pub id: UploadId,
+    pub part_size: u64,
+    pub target: UploadTarget,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CompletedPart {
+    pub number: u32,
+    pub etag: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Quota {
+    pub used: u64,
+    pub total: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EntryUpdate {
+    pub name: Option<EntryName>,
+    pub parent: Edit<EntryId>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DriveTerm {
+    Name(SearchText),
+    Type(EntryKind),
+    Media(SearchText),
+    In(EntryId),
+    After(Date),
+    Before(Date),
+}
+
+search_rules! {
+    DriveTerm;
+    defaults: Name;
+    "name" => text Name,
+    "type" => words {
+        "file" => Type(EntryKind::File),
+        "folder" => Type(EntryKind::Folder),
+    },
+    "media" => text Media,
+    "in" => checked In,
+    "after" => date After,
+    "before" => date Before,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum DriveError {
+    #[error("no entry has that id")]
+    NotFound,
+    #[error("no upload has that id")]
+    UploadNotFound,
+    #[error("the folder already holds an entry with that name")]
+    NameTaken,
+    #[error("the parent is not a folder")]
+    NotAFolder,
+    #[error("a folder cannot move into itself or its own subfolders")]
+    Cycle,
+    #[error("the drive has no room for the file")]
+    QuotaExceeded,
+    #[error("the upload is missing parts or their tags do not match")]
+    UploadIncomplete,
+    #[error(transparent)]
+    Backend(#[from] BackendError),
+}
+
+#[async_trait]
+pub trait Drive: Send + Sync {
+    fn transfer(&self) -> Transfer;
+    async fn list(
+        &self,
+        account: &AccountId,
+        parent: Option<&EntryId>,
+        cursor: Option<Cursor>,
+        limit: Limit,
+    ) -> Result<Page<Entry>, DriveError>;
+    async fn get(&self, account: &AccountId, id: &EntryId) -> Result<Entry, DriveError>;
+    async fn quota(&self, account: &AccountId) -> Result<Quota, DriveError>;
+    async fn search(
+        &self,
+        account: &AccountId,
+        query: SearchQuery<DriveTerm>,
+        cursor: Option<Cursor>,
+        limit: Limit,
+    ) -> Result<Page<Entry>, DriveError>;
+    async fn create_folder(
+        &self,
+        account: &AccountId,
+        parent: Option<&EntryId>,
+        name: EntryName,
+    ) -> Result<Entry, DriveError>;
+    async fn update(
+        &self,
+        account: &AccountId,
+        id: &EntryId,
+        update: EntryUpdate,
+    ) -> Result<UpdatedEntry, DriveError>;
+    async fn copy(
+        &self,
+        account: &AccountId,
+        id: &EntryId,
+        parent: Option<&EntryId>,
+        name: Option<EntryName>,
+    ) -> Result<Entry, DriveError>;
+    async fn delete(&self, account: &AccountId, id: &EntryId) -> Result<EntryLocation, DriveError>;
+    async fn download(
+        &self,
+        account: &AccountId,
+        id: &EntryId,
+    ) -> Result<DownloadTarget, DriveError>;
+    async fn read(&self, account: &AccountId, id: &EntryId) -> Result<Blob, DriveError>;
+    async fn start_upload(
+        &self,
+        account: &AccountId,
+        upload: NewUpload,
+    ) -> Result<Upload, DriveError>;
+    async fn write_part(
+        &self,
+        account: &AccountId,
+        upload: &UploadId,
+        number: u32,
+        body: Body,
+    ) -> Result<CompletedPart, DriveError>;
+    async fn complete_upload(
+        &self,
+        account: &AccountId,
+        upload: &UploadId,
+        parts: Vec<CompletedPart>,
+    ) -> Result<Entry, DriveError>;
+    async fn purge(&self, account: &AccountId) -> Result<(), DriveError>;
+}
+
+#[cfg(test)]
+mod tests;

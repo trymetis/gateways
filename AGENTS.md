@@ -14,7 +14,7 @@
 
 ## 3. Toolchain and verifying
 
-- **One pinned stable toolchain in `rust-toolchain.toml`; rustup installs it on first use, and it moves only on request** ([toolchain.md](agent-docs/toolchain.md)).
+- **One pinned stable toolchain in `rust-toolchain.toml`; rustup installs it on first use, and it changes only on request** ([toolchain.md](agent-docs/toolchain.md)).
 - **After a change to Rust code, run these five and fix what they report**; `cargo test -p <crate>` is the fast loop. The comment gate passes when it prints nothing.
 
 ```bash
@@ -29,7 +29,7 @@ cargo deny check
 
 - **A dependency used by more than one crate is declared once, in the root `Cargo.toml`'s `[workspace.dependencies]`, and each crate takes it with `cargo add -p <crate> <dep>`, which inherits the root entry as `dep = { workspace = true }`.**
   - A root entry carries only the features every crate using it needs, and `default-features = false` where any crate turns them off; a crate adds features with `-F`, never removes them.
-  - A dependency only one crate uses is added to that crate with `cargo add -p <crate>`, and moves to the root table when a second crate needs it.
+  - A dependency only one crate uses is added to that crate with `cargo add -p <crate>`, and belongs in the root table once a second crate needs it.
   - The root table is the only dependency block edited by hand; every other change goes through `cargo add` and `cargo rm`. `Cargo.lock` is committed.
 - **A new dependency's licence is checked for AGPL-3.0-or-later compatibility and added to `deny.toml`'s `allow` in the same change**, which allows only the licences the graph holds ([toolchain.md](agent-docs/toolchain.md)).
 - **Facts about a crate come from its documentation or source**, at the version the lockfile holds, never from memory.
@@ -37,7 +37,7 @@ cargo deny check
 ## 5. Code
 
 - **No doc comments and no explanatory inline comments.** The only comments are decisions a reader cannot recover from the code, prefixed `NOTE:`, `TODO:` or `FIXME:`, two lines at most.
-  - The prefix is not a loophole: a `NOTE:` that paraphrases the code, restates a fact visible in the code or the tests, or justifies an obvious choice is deleted, and its reasoning moves to the commit message or a test name.
+  - A `NOTE:` that paraphrases the code, restates a fact visible in the code or the tests, or justifies an obvious choice is deleted, and its reasoning goes in the commit message or a test name.
   - A comment that needs a third line means the code under it changes. When in doubt, rename or restructure.
 - **`clippy::pedantic` and `clippy::nursery` are denied, and `unsafe_code` is forbidden.** No line is added to the workspace allows ([toolchain.md](agent-docs/toolchain.md)); `#[allow]` is not used, and a lint restructuring cannot satisfy takes `#[expect(lint, reason = "…")]` on the one item it concerns.
 - **Imports and formatting are `cargo fmt --all`'s**, never done by hand.
@@ -49,6 +49,7 @@ cargo deny check
 
 - **Red, then green.** A test fails for the right reason before the code makes it pass, and no test is trivial.
 - **A change to a parser, a wire format or a public interface carries a test that fails before it and passes after.**
+- **A module's unit tests live in `<module>/tests.rs`, declared at the end of `<module>.rs` as `#[cfg(test)] mod tests;`**, so a module file holds only its code.
 - **Names are sentences about behaviour**: `an_expired_token_is_refused`, never `test_token`. One subject per test.
 - **No mocking framework.** Dependencies are traits, with handwritten fakes, a fixed clock and a temporary directory.
 - **Tests never touch a real service, account or secret.**
@@ -69,7 +70,7 @@ cargo deny check
 | [toolchain.md](agent-docs/toolchain.md) | the stable pin, lint allows, formatting, the comment gate, `deny.toml` |
 | [contract.md](agent-docs/contract.md)   | the `/v2` contract: resources, accounts, sign-in, routes, subscriptions, errors, spec |
 | [architecture.md](agent-docs/architecture.md) | the crates, the `Gateway` value, trait objects, the Worker's `Send` rule |
-| [db.md](agent-docs/db.md)               | the `Database` trait, the SQL implementations, drivers, migrations   |
+| [db.md](agent-docs/db.md)               | the `Database` trait, the `Sql*` structs, drivers, migrations        |
 
 ### Writing AGENTS.md and agent-docs
 

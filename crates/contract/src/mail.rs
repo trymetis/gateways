@@ -1,0 +1,395 @@
+use std::ops::Range;
+
+use async_trait::async_trait;
+use bytes::Bytes;
+use jiff::Timestamp;
+use jiff::civil::Date;
+
+use crate::address::{HeaderText, Mailbox};
+use crate::backend::BackendError;
+use crate::body::{Blob, MediaType};
+use crate::bounded::Bounded;
+use crate::checked::checked_string;
+use crate::id::{AccountId, AttachmentId, MessageId, ThreadId};
+use crate::page::{Cursor, Limit, Page};
+use crate::search::{SearchQuery, SearchText, search_rules};
+
+mod parse;
+
+pub use parse::{MAX_BODY_CHARS, ParseError, ParsedAttachment, ParsedMail, parse_mail};
+
+pub const MAX_BATCH_IDS: usize = 1000;
+pub const MAX_IDS_PAGE: usize = 1000;
+pub const MAX_MESSAGE_ID_BYTES: usize = 998;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Folder {
+    Inbox,
+    Sent,
+    Drafts,
+    Archive,
+    Spam,
+    Trash,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error(
+    "a Message-ID is <…> with no spaces or control characters, at most {MAX_MESSAGE_ID_BYTES} bytes"
+)]
+pub struct MessageIdHeaderError;
+
+fn check_message_id_header(value: String) -> Result<String, MessageIdHeaderError> {
+    let bytes = value.as_bytes();
+    let last = bytes.len().saturating_sub(1);
+    let well_formed = value.len() > 2
+        && value.len() <= MAX_MESSAGE_ID_BYTES
+        && bytes.iter().enumerate().all(|(index, &byte)| match index {
+            0 => byte == b'<',
+            i if i == last => byte == b'>',
+            _ => byte.is_ascii_graphic() && byte != b'<' && byte != b'>',
+        });
+    if !well_formed {
+        return Err(MessageIdHeaderError);
+    }
+    Ok(value)
+}
+
+checked_string!(
+    MessageIdHeader,
+    MessageIdHeaderError,
+    check_message_id_header
+);
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum HeaderNameError {
+    #[error("a header name cannot be empty")]
+    Empty,
+    #[error("a header name holds only visible ASCII characters other than a colon")]
+    Character,
+}
+
+fn normalize_header_name(mut value: String) -> Result<String, HeaderNameError> {
+    if value.is_empty() {
+        return Err(HeaderNameError::Empty);
+    }
+    if !value
+        .bytes()
+        .all(|byte| byte.is_ascii_graphic() && byte != b':')
+    {
+        return Err(HeaderNameError::Character);
+    }
+    value.make_ascii_lowercase();
+    Ok(value)
+}
+
+checked_string!(HeaderName, HeaderNameError, normalize_header_name);
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MessageHeader {
+    pub position: u32,
+    pub name: HeaderName,
+    pub name_range: Range<u32>,
+    pub value: String,
+    pub raw: Range<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InvalidHeader {
+    pub position: u32,
+    pub name_range: Range<u32>,
+    pub raw: Range<u32>,
+    pub reason: HeaderNameError,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HeaderBlock {
+    pub range: Range<u32>,
+    pub headers: Vec<MessageHeader>,
+    pub invalid: Vec<InvalidHeader>,
+}
+
+pub type MessageIds = Bounded<MessageId, 1, MAX_BATCH_IDS>;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoredAttachment {
+    pub id: AttachmentId,
+    pub filename: Option<HeaderText>,
+    pub media_type: MediaType,
+    pub content_id: Option<HeaderText>,
+    pub inline: bool,
+    pub size: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MessageHead {
+    pub from: Mailbox,
+    pub to: Vec<Mailbox>,
+    pub subject: HeaderText,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MessageBody {
+    pub cc: Vec<Mailbox>,
+    pub bcc: Vec<Mailbox>,
+    pub reply_to: Vec<Mailbox>,
+    pub html: Option<String>,
+    pub text: Option<String>,
+    pub in_reply_to: Option<MessageIdHeader>,
+    pub references: Vec<MessageIdHeader>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unsubscribe {
+    pub url: Option<String>,
+    pub mailto: Option<String>,
+    pub one_click: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeliveryStatus {
+    Queued,
+    Sent,
+    Delivered,
+    Deferred,
+    Bounced,
+    Failed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Delivery {
+    pub status: DeliveryStatus,
+    pub detail: Option<String>,
+    pub at: Timestamp,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MessageSummary {
+    pub id: MessageId,
+    pub thread: ThreadId,
+    pub folder: Folder,
+    pub head: MessageHead,
+    pub snippet: String,
+    pub date: Timestamp,
+    pub read: bool,
+    pub starred: bool,
+    pub has_attachments: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Message {
+    pub summary: MessageSummary,
+    pub body: MessageBody,
+    pub attachments: Vec<StoredAttachment>,
+    pub received_at: Option<Timestamp>,
+    pub message_id_header: Option<MessageIdHeader>,
+    pub unsubscribe: Option<Unsubscribe>,
+    pub delivery: Option<Delivery>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Placement {
+    pub folder: Folder,
+    pub read: bool,
+    pub starred: bool,
+    pub received_at: Option<Timestamp>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ThreadSummary {
+    pub id: ThreadId,
+    pub subject: HeaderText,
+    pub snippet: String,
+    pub participants: Vec<Mailbox>,
+    pub latest_at: Timestamp,
+    pub messages: u32,
+    pub unread: u32,
+    pub starred: bool,
+    pub has_attachments: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Sent {
+    pub message_id_header: MessageIdHeader,
+    pub id: Option<MessageId>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MessageFolder {
+    pub id: MessageId,
+    pub folder: Folder,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Flags {
+    pub read: Option<bool>,
+    pub starred: Option<bool>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MailState {
+    Read,
+    Unread,
+    Starred,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MailTerm {
+    From(SearchText),
+    To(SearchText),
+    Cc(SearchText),
+    Subject(SearchText),
+    Body(SearchText),
+    Filename(SearchText),
+    Folder(Folder),
+    HasAttachment,
+    Is(MailState),
+    After(Date),
+    Before(Date),
+}
+
+search_rules! {
+    MailTerm;
+    defaults: Subject, Body, From;
+    "from" => text From,
+    "to" => text To,
+    "cc" => text Cc,
+    "subject" => text Subject,
+    "body" => text Body,
+    "filename" => text Filename,
+    "folder" => words {
+        "inbox" => Folder(Folder::Inbox),
+        "sent" => Folder(Folder::Sent),
+        "drafts" => Folder(Folder::Drafts),
+        "archive" => Folder(Folder::Archive),
+        "spam" => Folder(Folder::Spam),
+        "trash" => Folder(Folder::Trash),
+    },
+    "has" => words { "attachment" => HasAttachment },
+    "is" => words {
+        "read" => Is(MailState::Read),
+        "unread" => Is(MailState::Unread),
+        "starred" => Is(MailState::Starred),
+    },
+    "after" => date After,
+    "before" => date Before,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum MailError {
+    #[error("no message has that id")]
+    NotFound,
+    #[error("no attachment has that id")]
+    AttachmentNotFound,
+    #[error("the mail provider refused the message: {0}")]
+    Rejected(String),
+    #[error("the message could not be read: {reason}")]
+    Unparsed {
+        id: Option<MessageId>,
+        reason: ParseError,
+    },
+    #[error(transparent)]
+    Backend(#[from] BackendError),
+}
+
+#[async_trait]
+pub trait Mail: Send + Sync {
+    async fn list(
+        &self,
+        account: &AccountId,
+        folder: Folder,
+        cursor: Option<Cursor>,
+        limit: Limit,
+    ) -> Result<Page<MessageSummary>, MailError>;
+    async fn ids(
+        &self,
+        account: &AccountId,
+        folder: Folder,
+        cursor: Option<Cursor>,
+    ) -> Result<Page<MessageId>, MailError>;
+    async fn get(&self, account: &AccountId, id: &MessageId) -> Result<Message, MailError>;
+    async fn threads(
+        &self,
+        account: &AccountId,
+        folder: Folder,
+        cursor: Option<Cursor>,
+        limit: Limit,
+    ) -> Result<Page<ThreadSummary>, MailError>;
+    async fn thread(&self, account: &AccountId, id: &ThreadId) -> Result<Vec<Message>, MailError>;
+    async fn search(
+        &self,
+        account: &AccountId,
+        query: SearchQuery<MailTerm>,
+        cursor: Option<Cursor>,
+        limit: Limit,
+    ) -> Result<Page<MessageSummary>, MailError>;
+    async fn find_by_message_id(
+        &self,
+        account: &AccountId,
+        header: &MessageIdHeader,
+    ) -> Result<Option<MessageId>, MailError>;
+    async fn headers(
+        &self,
+        account: &AccountId,
+        id: &MessageId,
+        names: &[HeaderName],
+    ) -> Result<Vec<MessageHeader>, MailError>;
+    async fn send(
+        &self,
+        account: &AccountId,
+        raw: Bytes,
+        copy: Placement,
+        draft: Option<&MessageId>,
+    ) -> Result<Sent, MailError>;
+    async fn store(
+        &self,
+        account: &AccountId,
+        raw: Bytes,
+        placement: Placement,
+    ) -> Result<MessageId, MailError>;
+    async fn replace(
+        &self,
+        account: &AccountId,
+        id: &MessageId,
+        raw: Bytes,
+        placement: Placement,
+    ) -> Result<(), MailError>;
+    async fn set_flags(
+        &self,
+        account: &AccountId,
+        ids: &MessageIds,
+        flags: Flags,
+    ) -> Result<(), MailError>;
+    async fn folders(
+        &self,
+        account: &AccountId,
+        ids: &MessageIds,
+    ) -> Result<Vec<MessageFolder>, MailError>;
+    async fn move_to(
+        &self,
+        account: &AccountId,
+        ids: &MessageIds,
+        folder: Folder,
+    ) -> Result<Vec<MessageFolder>, MailError>;
+    async fn delete(
+        &self,
+        account: &AccountId,
+        ids: &MessageIds,
+    ) -> Result<Vec<MessageFolder>, MailError>;
+    async fn raw(&self, account: &AccountId, id: &MessageId) -> Result<Blob, MailError>;
+    async fn attachment(
+        &self,
+        account: &AccountId,
+        id: &MessageId,
+        attachment: &AttachmentId,
+    ) -> Result<Blob, MailError>;
+    async fn set_delivery(
+        &self,
+        account: &AccountId,
+        id: &MessageId,
+        delivery: Delivery,
+    ) -> Result<(), MailError>;
+    async fn purge(&self, account: &AccountId) -> Result<(), MailError>;
+}
+
+#[cfg(test)]
+mod tests;

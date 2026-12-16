@@ -1,0 +1,120 @@
+use std::fmt;
+use std::marker::PhantomData;
+use std::net::{Ipv4Addr, Ipv6Addr};
+use std::str::FromStr;
+
+use url::{Host, Url};
+
+pub const MAX_URL_BYTES: usize = 2048;
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum WebUrlError {
+    #[error("a URL is at most {MAX_URL_BYTES} bytes")]
+    TooLong,
+    #[error("a URL cannot be read")]
+    Invalid,
+    #[error("a URL must use https, or http to this machine where allowed")]
+    Scheme,
+    #[error("a URL must name a host")]
+    NoHost,
+    #[error("a URL cannot carry a user name or password")]
+    Credentials,
+    #[error("a URL cannot carry a fragment")]
+    Fragment,
+}
+
+pub(crate) const LOOPBACK_HOSTS: [&str; 3] = ["localhost", "127.0.0.1", "[::1]"];
+
+pub trait UrlRule {
+    const LOOPBACK_HTTP: bool;
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct HttpsOnly;
+
+impl UrlRule for HttpsOnly {
+    const LOOPBACK_HTTP: bool = false;
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct HttpsOrLoopbackHttp;
+
+impl UrlRule for HttpsOrLoopbackHttp {
+    const LOOPBACK_HTTP: bool = true;
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct WebUrl<R>(Url, PhantomData<R>);
+
+impl<R> WebUrl<R> {
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        self.0.as_str()
+    }
+
+    #[must_use]
+    pub fn host(&self) -> String {
+        self.0.host_str().unwrap_or_default().to_owned()
+    }
+}
+
+impl<R: UrlRule> TryFrom<String> for WebUrl<R> {
+    type Error = WebUrlError;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        check(&value, R::LOOPBACK_HTTP).map(|url| Self(url, PhantomData))
+    }
+}
+
+impl<R: UrlRule> FromStr for WebUrl<R> {
+    type Err = WebUrlError;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        check(value, R::LOOPBACK_HTTP).map(|url| Self(url, PhantomData))
+    }
+}
+
+impl<R> From<WebUrl<R>> for String {
+    fn from(value: WebUrl<R>) -> Self {
+        value.0.into()
+    }
+}
+
+impl<R> fmt::Display for WebUrl<R> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.0.as_str())
+    }
+}
+
+fn is_loopback(host: &Host<&str>) -> bool {
+    match host {
+        Host::Domain(domain) => domain.eq_ignore_ascii_case("localhost"),
+        Host::Ipv4(address) => *address == Ipv4Addr::LOCALHOST,
+        Host::Ipv6(address) => *address == Ipv6Addr::LOCALHOST,
+    }
+}
+
+fn check(value: &str, loopback_http: bool) -> Result<Url, WebUrlError> {
+    if value.len() > MAX_URL_BYTES {
+        return Err(WebUrlError::TooLong);
+    }
+    let url = Url::parse(value).map_err(|error| match error {
+        url::ParseError::EmptyHost => WebUrlError::NoHost,
+        _ => WebUrlError::Invalid,
+    })?;
+    if !url.username().is_empty() || url.password().is_some() {
+        return Err(WebUrlError::Credentials);
+    }
+    if url.fragment().is_some() {
+        return Err(WebUrlError::Fragment);
+    }
+    let host = url.host().ok_or(WebUrlError::NoHost)?;
+    match url.scheme() {
+        "https" => Ok(url),
+        "http" if loopback_http && is_loopback(&host) => Ok(url),
+        _ => Err(WebUrlError::Scheme),
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -17,18 +17,18 @@ The everyday commands and the dependency rules are in [AGENTS.md](../AGENTS.md).
 ## Rules
 
 - **The toolchain is one exact stable release, never the floating `stable` channel**, with `rustfmt` and `clippy` on the minimal profile, so every machine and CI build with the same compiler and lints.
-  - A move changes `channel` in `rust-toolchain.toml` and every CI toolchain step in one change, and fixes what the new lints report in the same change.
+  - A toolchain update changes `channel` in `rust-toolchain.toml` and every CI toolchain step in one change, and fixes what the lints report in the same change.
 - **The toolchain carries the `wasm32-unknown-unknown` target**, which the Cloudflare Worker builds for; `deny.toml`'s `[graph]` lists it with the two Linux targets.
 - **Every crate takes the workspace's package fields and lints** (`edition.workspace = true` and the rest, `[lints] workspace = true`), so no crate sets its own edition, licence or lint level.
   - A library crate sets no `version`, so Cargo reads it as `0.0.0`; each gateway crate sets its own ([architecture.md](architecture.md)).
-- **`unsafe_code` is forbidden and `clippy::pedantic` and `clippy::nursery` are denied in the workspace, with these added on top**:
+- **`unsafe_code` is forbidden and `clippy::pedantic` and `clippy::nursery` are denied in the workspace, with these also set**:
   - Rust's `missing_debug_implementations`, so every public type implements `Debug`;
   - Clippy's `as_conversions`, so no number is converted with `as`;
   - Clippy's `allow_attributes` and `allow_attributes_without_reason`, so an exception is an `#[expect(…, reason = "…")]` on its item.
 - **Four allows are permanent, and no line is added to them**:
   - `missing_errors_doc` and `missing_panics_doc`, which ask for doc comments the comment rule bans;
   - `too_many_lines`, since a dispatch over many cases is one long match;
-  - `module_name_repetitions`, since each module names its error enum after itself (`StoreError` in `store`).
+  - `module_name_repetitions`, since each module names its error enum after itself (`MailError` in `mail`).
 - **`rustfmt.toml` holds only options stable `rustfmt` applies**; an unstable option is ignored with a warning on stable, so it is never added.
 - **The comment gate has one spelling per place it runs**: the `rg` line in AGENTS.md and the matching CI step. A change to the allowed prefixes changes both.
 - **`deny.toml` works the licences out for the targets the workspace ships, listed in `[graph]`**, so a licence only another platform pulls in never counts.

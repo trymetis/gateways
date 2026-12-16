@@ -1,18 +1,18 @@
 # Architecture
 
 The crates, what each holds, which depends on which, how a gateway is assembled from trait objects, and the rule for the Worker's types that are not `Send`. Paths are relative to the repository root.
-The `/v2` contract is in [contract.md](contract.md), the SQL implementations and migrations in [db.md](db.md), and the toolchain in [toolchain.md](toolchain.md).
+The `/v2` contract is in [contract.md](contract.md), the `Sql*` structs and migrations in [db.md](db.md), and the toolchain in [toolchain.md](toolchain.md).
 
 ## Code map
 
 | Crate                                          | Path                                       | Holds                                                                                                  |
 | ---------------------------------------------- | ------------------------------------------ | ------------------------------------------------------------------------------------------------------ |
-| `metis-gateway-contract`                       | `crates/contract`                          | wire types; `Mail`, `Drive`, `Calendar`, `Contacts`; `Accounts`, `OAuthStore`, `SubscriptionStore`; `Platform`; `Transport` |
+| `metis-gateway-contract`                       | `crates/contract`                          | the traits, the types they take and return, `parse_mail` and `parse_search`                            |
 | `metis-gateway-api`                            | `crates/api`                               | `Gateway`, `build_router`, handlers, OAuth, pages, subscriptions and notifications, avatars, ingest, `ApiDoc` |
 | `metis-gateway-api`, bin `openapi`             | `crates/api/src/bin/openapi.rs`            | writes `spec/openapi.json` from `ApiDoc`                                                               |
 | `metis-gateway-blob`                           | `crates/blob`                              | `BlobStore` and the key scheme its drivers share                                                       |
 | `metis-gateway-blob-{local,s3,r2}`             | `crates/blob-local`, `blob-s3`, `blob-r2`  | `BlobStore` over a local directory, the S3 API, and the R2 binding                                     |
-| `metis-gateway-db`                             | `crates/db`                                | `Database`, the `Sql*` implementations and the migration runner ([db.md](db.md))                       |
+| `metis-gateway-db`                             | `crates/db`                                | `Database`, the `Sql*` structs and the migration runner ([db.md](db.md))                              |
 | `metis-gateway-db-{sqlite,libsql,d1}`          | `crates/db-sqlite`, `db-libsql`, `db-d1`   | `Database` over a SQLite file, libSQL, and the D1 binding                                              |
 | `metis-gateway-resend`                         | `crates/resend`                            | the container gateway                                                                                  |
 | `metis-gateway-ses`                            | `crates/ses`                               | the Lambda gateway                                                                                     |
@@ -20,14 +20,31 @@ The `/v2` contract is in [contract.md](contract.md), the SQL implementations and
 
 ## Rules
 
-- **`contract` holds only what `api` needs: the wire types and the traits a gateway fills.** `Database` and `BlobStore` stay out of it, so a storage change never breaks a git dependent that only implements the capability traits.
-- **`api` depends only on `contract`.** Its tests take `db`, `db-sqlite` in memory and `blob-local` as dev-dependencies, with handwritten fakes only for `Transport` and `Platform`.
+- **`contract` holds the traits, the plain types and checked values their signatures use, `parse_mail` and `parse_search`; every wire type lives in `api`.**
+  - `contract` depends on neither serde nor utoipa, and `Database` and `BlobStore` stay out of it, so neither an HTTP change nor a storage change breaks a git dependent that only implements the traits.
+- **The traits work at the level of storage, and `api` composes them**: one route calls as many trait methods as it needs.
+  - `api` writes every change it makes to `ChangeLog`, so no store keeps a log; restore reads a message's last move from it.
+  - `api` records locations the store reports: `Mail::folders` gives each message's folder before `api` chooses between Trash and deleting for good, and `Mail::move_to`, `Mail::delete`, `Drive::update` and `Drive::delete` return where each item was.
+  - `api` expands recurring events from the series and overrides a store returns.
+  - `api` builds the raw message for every draft and send, and `Mail` takes only raw messages, which its implementation reads with `parse_mail`.
+  - `Mail::send` hands the message to the provider before storing anything; given a draft's id, it then replaces that draft with the Sent copy under the same id, in one batch.
+  - The raw message `api` builds carries Bcc; `Mail::send` delivers to those recipients without the header and keeps it on the Sent copy.
+  - `parse_mail` returns the header block: each header's decoded value and position, and byte ranges into the raw message for its name and value, plus the lines it skipped and why.
+  - An implementation can store the block when a message arrives and answer `Mail::headers` without reading the raw message; the exact bytes stay in the raw message, reached through the ranges.
+  - `Calendar::list` also returns the overrides whose original start falls in the range, so `api` hides an occurrence an override moved away; `Calendar::override_of` finds one override by its original start.
+  - `AccountProfile::credential_stamp` changes whenever a password is set; `api` signs it into the sign-in cookie.
+  - A second authorization calls `OAuthStore::extend_grant`, which widens the grant's scopes and stores a new token pair while the existing tokens stay valid.
+  - `parse_mail` only parses; whether a message that fails to parse is kept is the implementation's choice, and `MailError::Unparsed` carries the id of one it kept.
+  - A store receives a parsed search query for its own resource and runs all of it.
+- **`api` depends only on `contract`.** Its tests take `db`, `db-sqlite` in memory and `blob-local` as dev-dependencies and implement the traits over them, with a `Mail::send` that records the message and a handwritten `Platform`.
 - **A gateway is one `Gateway` value built from `Arc<dyn …>` trait objects, and no function is generic over the gateway.**
   - Every trait method returns a boxed `Send` future through `async-trait`, so every trait is usable as `dyn`.
   - Handlers are plain functions over `State<Arc<Gateway>>`, so a route is registered without naming a type parameter.
 - **A resource field set to `None` is not served.** `build_router` mounts only the resources present, and `/v2/capabilities` reports exactly those.
 - **What a gateway serves is fixed in its `main`, from the crates it links.** No configuration value turns a resource on or off.
-- **The capability traits are the extension point; `db` and `blob` are one optional way to fill them.** An implementor may fill `Calendar` from a directory of `.ics` files and never link `db`.
+- **Each gateway implements the traits itself; `db`'s `Sql*` structs and `blob`'s `BlobStore` are building blocks it may call inside them.**
+  - No `Sql*` struct implements a `contract` trait, so `SqlMail` holds mail's SQL and a gateway's `Mail` adds sending around it.
+  - An implementor may fill `Calendar` from a directory of `.ics` files and never link `db`.
 - **Each storage driver is its own crate implementing one trait, with no features.** A gateway depends only on the drivers it uses.
 - **`blob-r2` uses the Worker's R2 binding; `blob-s3` speaks the S3 API**, which also reaches R2 from outside a Worker.
 - **`Drive::transfer()` says whether a drive hands out links or relays bytes through Metis.** It is a method, not an associated const, because a const makes `Drive` unusable as `dyn` and cannot come from configuration.
@@ -35,10 +52,12 @@ The `/v2` contract is in [contract.md](contract.md), the SQL implementations and
   - With `links`, `blob-s3` hands out presigned links, and `blob-local` and `blob-r2` hand out URLs signed by the gateway, because neither a directory nor the R2 binding can presign.
   - Whether an upload is one PUT or parts stays a per-request answer, because it depends on the file's size and the runtime's limits.
 - **A value that the wire accepts is a type that checks it on construction**, so an id, an address, a password or a search tree that reaches a trait is already valid.
+  - A check uses an established crate wherever one exists: `email_address`, `mime`, `url`, `imagesize`, `base32`, `mail-parser`, `winnow` and jiff's time zone database. Only rules of the contract's own, such as account names or bounded lists, are written by hand.
+  - A checked string type is declared with `checked_string!` (`crates/contract/src/checked.rs`), and a resource's search tags and defaults with `search_rules!` (`crates/contract/src/search.rs`).
 - **Times and dates are `jiff` types.**
   - `chrono` is never added: it carries an unmaintained advisory that `cargo deny` refuses.
-- **`Transport` lives in `contract`**, because mail leaves through it whatever the storage, so `SqlMail` and any other `Mail` implementation share it.
-- **A mail transport's implementation lives in the gateway that uses it**: the `send_email` binding in `cloudflare`, the Resend API in `resend`, SES in `ses`.
+  - `contract` bundles jiff's time zone database (`tzdb-bundle-always`), so every runtime checks zones against the same data.
+- **Each gateway's `Mail::send` hands the message to its provider and stores the Sent copy**: the `send_email` binding in `cloudflare`, the Resend API in `resend`, SES in `ses`.
 - **Only `db-d1`, `blob-r2` and `cloudflare` touch Worker types, and each wraps every binding future in `worker::send::SendFuture`.** A Worker runs on one thread, so the wrapper is sound, and every other crate requires `Send`.
 - **`contract`, `api`, `blob` and `db` build for `wasm32-unknown-unknown`**, because the Worker links them; none of them depends on tokio or a native-only crate.
 - **Each gateway crate is its own release track, and its `version` in `Cargo.toml` is that track's version.**
@@ -62,4 +81,4 @@ The `/v2` contract is in [contract.md](contract.md), the SQL implementations and
 ## Deliberate limits
 
 - **Every trait call allocates one boxed future.** Every such call does database, storage or network work, which outweighs the allocation.
-- **A Rust binary runs on one CPU architecture**, so the SES gateway's Lambda build names its architecture, unlike v1's single zip that ran on both.
+- **A Rust binary runs on one CPU architecture**, so the SES gateway's Lambda build names its architecture.
