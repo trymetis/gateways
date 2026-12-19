@@ -3,6 +3,8 @@ use std::fmt::Write;
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use jiff::SignedDuration;
+use metis_gateway_accounts::{Policy, Throttle};
 use metis_gateway_api::{PublicUrl, Settings, SettingsError, SigningKeys, TokenKey, hash_token};
 use metis_gateway_contract::address::{Domain, DomainError};
 use metis_gateway_contract::drive::Transfer;
@@ -17,8 +19,12 @@ pub const TOKEN_KEY: &str = "GATEWAY_TOKEN_KEY";
 pub const SIGNING_KEYS: &str = "GATEWAY_SIGNING_KEYS";
 pub const MAX_BODY_BYTES: &str = "GATEWAY_MAX_BODY_BYTES";
 pub const DRIVE_TRANSFER: &str = "DRIVE_TRANSFER";
+pub const SIGN_IN_FREE_ATTEMPTS: &str = "GATEWAY_SIGN_IN_FREE_ATTEMPTS";
+pub const SIGN_IN_FIRST_WAIT_SECONDS: &str = "GATEWAY_SIGN_IN_FIRST_WAIT_SECONDS";
+pub const SIGN_IN_LONGEST_WAIT_SECONDS: &str = "GATEWAY_SIGN_IN_LONGEST_WAIT_SECONDS";
+pub const LINK_LIFETIME_SECONDS: &str = "GATEWAY_LINK_LIFETIME_SECONDS";
 
-pub const NAMES: [&str; 7] = [
+pub const NAMES: [&str; 11] = [
     DOMAIN,
     URL,
     ADMIN_KEY_SHA256,
@@ -26,6 +32,10 @@ pub const NAMES: [&str; 7] = [
     SIGNING_KEYS,
     MAX_BODY_BYTES,
     DRIVE_TRANSFER,
+    SIGN_IN_FREE_ATTEMPTS,
+    SIGN_IN_FIRST_WAIT_SECONDS,
+    SIGN_IN_LONGEST_WAIT_SECONDS,
+    LINK_LIFETIME_SECONDS,
 ];
 
 #[derive(Debug, thiserror::Error)]
@@ -48,6 +58,14 @@ pub enum ConfigError {
     MaxBodyBytes,
     #[error("{DRIVE_TRANSFER} is links or relay")]
     DriveTransfer,
+    #[error("{SIGN_IN_FREE_ATTEMPTS} is a whole number")]
+    FreeAttempts,
+    #[error("{SIGN_IN_FIRST_WAIT_SECONDS} is a whole number of seconds above zero")]
+    FirstWait,
+    #[error("{SIGN_IN_LONGEST_WAIT_SECONDS} is a whole number of seconds, at least the first wait")]
+    LongestWait,
+    #[error("{LINK_LIFETIME_SECONDS} is a whole number of seconds above zero")]
+    LinkLifetime,
 }
 
 #[derive(Debug, Deserialize)]
@@ -59,12 +77,17 @@ struct Raw {
     gateway_signing_keys: String,
     gateway_max_body_bytes: Option<String>,
     drive_transfer: Option<String>,
+    gateway_sign_in_free_attempts: Option<String>,
+    gateway_sign_in_first_wait_seconds: Option<String>,
+    gateway_sign_in_longest_wait_seconds: Option<String>,
+    gateway_link_lifetime_seconds: Option<String>,
 }
 
 #[derive(Debug, Clone)]
 pub struct GatewayConfig {
     pub settings: Settings,
     pub drive_transfer: Transfer,
+    pub accounts: Policy,
 }
 
 fn bytes32(value: &str) -> Option<[u8; 32]> {
@@ -87,6 +110,56 @@ fn hex32(value: &str) -> Option<[u8; 32]> {
     Some(out)
 }
 
+fn seconds(value: Option<&str>, default: SignedDuration) -> Option<SignedDuration> {
+    value.map_or(Some(default), |value| {
+        value
+            .trim()
+            .parse::<i64>()
+            .ok()
+            .filter(|seconds| *seconds > 0)
+            .map(SignedDuration::from_secs)
+    })
+}
+
+fn policy(raw: &Raw) -> Result<Policy, ConfigError> {
+    let defaults = Policy::default();
+    let free_attempts = raw
+        .gateway_sign_in_free_attempts
+        .as_deref()
+        .map(|value| {
+            value
+                .trim()
+                .parse::<u32>()
+                .map_err(|_| ConfigError::FreeAttempts)
+        })
+        .transpose()?
+        .unwrap_or(defaults.throttle.free_attempts);
+    let first_wait = seconds(
+        raw.gateway_sign_in_first_wait_seconds.as_deref(),
+        defaults.throttle.first_wait,
+    )
+    .ok_or(ConfigError::FirstWait)?;
+    let longest_wait = seconds(
+        raw.gateway_sign_in_longest_wait_seconds.as_deref(),
+        defaults.throttle.longest_wait,
+    )
+    .filter(|longest| *longest >= first_wait)
+    .ok_or(ConfigError::LongestWait)?;
+    let link_lifetime = seconds(
+        raw.gateway_link_lifetime_seconds.as_deref(),
+        defaults.link_lifetime,
+    )
+    .ok_or(ConfigError::LinkLifetime)?;
+    Ok(Policy {
+        throttle: Throttle {
+            free_attempts,
+            first_wait,
+            longest_wait,
+        },
+        link_lifetime,
+    })
+}
+
 pub fn load(
     vars: impl IntoIterator<Item = (String, String)>,
     default_max_body_bytes: usize,
@@ -96,6 +169,7 @@ pub fn load(
         .add_source(config::Environment::default().source(Some(vars)))
         .build()?
         .try_deserialize()?;
+    let accounts = policy(&raw)?;
     let seeds = raw
         .gateway_signing_keys
         .split(',')
@@ -129,6 +203,7 @@ pub fn load(
             max_body_bytes,
         },
         drive_transfer,
+        accounts,
     })
 }
 

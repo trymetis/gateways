@@ -10,6 +10,8 @@ workspace = true
 [dependencies]
 base64.workspace = true
 config = { version = "0.15.27", default-features = false }
+jiff.workspace = true
+metis-gateway-accounts = { version = "0.0.0", path = "../accounts" }
 metis-gateway-api = { version = "0.0.0", path = "../api" }
 metis-gateway-contract.workspace = true
 serde.workspace = true

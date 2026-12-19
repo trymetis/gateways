@@ -90,6 +90,69 @@ fn each_bad_value_is_refused_by_its_own_error() {
 }
 
 #[test]
+fn the_sign_in_and_link_settings_default_when_unset() {
+    let loaded = load(vars(&[]), 1).unwrap();
+    assert_eq!(
+        loaded.accounts,
+        Policy {
+            throttle: Throttle {
+                free_attempts: 10,
+                first_wait: SignedDuration::from_secs(60),
+                longest_wait: SignedDuration::from_secs(3600),
+            },
+            link_lifetime: SignedDuration::from_secs(86_400),
+        }
+    );
+}
+
+#[test]
+fn the_sign_in_and_link_settings_can_be_set() {
+    let loaded = load(
+        vars(&[
+            (SIGN_IN_FREE_ATTEMPTS, "5"),
+            (SIGN_IN_FIRST_WAIT_SECONDS, "45"),
+            (SIGN_IN_LONGEST_WAIT_SECONDS, " 900 "),
+            (LINK_LIFETIME_SECONDS, "7200"),
+        ]),
+        1,
+    )
+    .unwrap();
+    assert_eq!(
+        loaded.accounts,
+        Policy {
+            throttle: Throttle {
+                free_attempts: 5,
+                first_wait: SignedDuration::from_secs(45),
+                longest_wait: SignedDuration::from_secs(900),
+            },
+            link_lifetime: SignedDuration::from_secs(7200),
+        }
+    );
+}
+
+#[test]
+fn each_bad_sign_in_or_link_value_is_refused_by_its_own_error() {
+    let refused = |extra: &[(&str, &str)]| load(vars(extra), 1).unwrap_err().to_string();
+    assert_eq!(
+        [
+            refused(&[(SIGN_IN_FREE_ATTEMPTS, "many")]),
+            refused(&[(SIGN_IN_FIRST_WAIT_SECONDS, "0")]),
+            refused(&[
+                (SIGN_IN_FIRST_WAIT_SECONDS, "45"),
+                (SIGN_IN_LONGEST_WAIT_SECONDS, "30"),
+            ]),
+            refused(&[(LINK_LIFETIME_SECONDS, "-5")]),
+        ],
+        [
+            ConfigError::FreeAttempts.to_string(),
+            ConfigError::FirstWait.to_string(),
+            ConfigError::LongestWait.to_string(),
+            ConfigError::LinkLifetime.to_string(),
+        ]
+    );
+}
+
+#[test]
 fn a_missing_variable_is_refused() {
     let mut missing = vars(&[]);
     missing.retain(|(name, _)| name != DOMAIN);
