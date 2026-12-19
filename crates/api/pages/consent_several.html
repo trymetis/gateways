@@ -1,0 +1,285 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Allow access</title>
+<link rel="preload" href="fonts/inter-3100e775e861.woff2" as="font" type="font/woff2" crossorigin>
+<style>
+@font-face {
+  font-family: "Inter Variable";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("fonts/inter-3100e775e861.woff2") format("woff2");
+}
+@font-face {
+  font-family: "JetBrains Mono Variable";
+  font-style: normal;
+  font-weight: 100 800;
+  font-display: swap;
+  src: url("fonts/jetbrains-mono-18be452724bf.woff2") format("woff2");
+}
+:root {
+  color-scheme: light dark;
+  --background: #ffffff;
+  --foreground: #171717;
+  --muted: #737373;
+  --faint: #a3a3a3;
+  --border: #e5e5e5;
+  --panel: #fafafa;
+  --field: #ffffff;
+  --field-border: #e5e5e5;
+  --locked: #f5f5f5;
+  --focus: #171717;
+  --ring: rgba(23, 23, 23, 0.15);
+  --primary: #171717;
+  --on-primary: #ffffff;
+  --soft: rgba(23, 23, 23, 0.05);
+  --soft-strong: rgba(23, 23, 23, 0.1);
+  --soft-border: rgba(23, 23, 23, 0.2);
+  --error: #dc2626;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --background: #0a0a0a;
+    --foreground: #f5f5f5;
+    --muted: #a3a3a3;
+    --faint: #737373;
+    --border: #262626;
+    --panel: #121212;
+    --field: #171717;
+    --field-border: #404040;
+    --locked: #121212;
+    --focus: #d4d4d4;
+    --ring: rgba(250, 250, 250, 0.2);
+    --primary: #fafafa;
+    --on-primary: #171717;
+    --soft: rgba(250, 250, 250, 0.06);
+    --soft-strong: rgba(250, 250, 250, 0.12);
+    --soft-border: rgba(250, 250, 250, 0.22);
+    --error: #f87171;
+  }
+}
+*, *::before, *::after { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body {
+  margin: 0;
+  background: var(--background);
+  color: var(--foreground);
+  font-family: "Inter Variable", system-ui, sans-serif;
+  font-size: 14px;
+  line-height: 1.6;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+.mono { font-family: "JetBrains Mono Variable", ui-monospace, monospace; font-feature-settings: "liga" 0, "calt" 0; }
+main { display: flex; min-height: 100vh; min-height: 100dvh; flex-direction: column; align-items: center; justify-content: center; padding: 1rem; }
+.column { width: 100%; max-width: 24rem; }
+header { margin-bottom: 2rem; text-align: center; }
+header:last-child { margin-bottom: 0; }
+.mark { display: block; width: 3rem; height: 3rem; margin: 0 auto 1rem; border-radius: 1rem; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05); }
+.mark rect { fill: var(--primary); }
+.mark path { fill: var(--on-primary); }
+h1 { margin: 0; font-size: 1.5rem; line-height: 2rem; font-weight: 600; letter-spacing: -0.025em; }
+.lead { margin: 0.375rem 0 0; font-size: 0.875rem; color: var(--muted); }
+form, .stack { display: flex; flex-direction: column; gap: 0.75rem; margin: 0; }
+form.busy button { pointer-events: none; opacity: 0.7; }
+label { display: flex; flex-direction: column; gap: 0.375rem; }
+.caption { font-size: 0.75rem; font-weight: 500; text-transform: uppercase; letter-spacing: 1.5px; color: var(--muted); }
+.field {
+  display: flex;
+  align-items: center;
+  background: var(--field);
+  border: 1px solid var(--field-border);
+  border-radius: 0.75rem;
+  transition: border-color 120ms, box-shadow 120ms;
+}
+.field:focus-within { border-color: var(--focus); box-shadow: 0 0 0 3px var(--ring); }
+.field input {
+  flex: 1;
+  min-width: 0;
+  padding: 0.75rem 1rem;
+  font: inherit;
+  font-size: 0.875rem;
+  color: var(--foreground);
+  background: transparent;
+  border: none;
+  border-radius: 0.75rem;
+  outline: none;
+}
+.field input::placeholder { color: var(--faint); }
+.field input.mono { font-family: "JetBrains Mono Variable", ui-monospace, monospace; }
+.field .suffix { padding-right: 1rem; font-size: 0.875rem; color: var(--muted); white-space: nowrap; }
+.field.locked { background: var(--locked); }
+.field.locked input { color: var(--muted); cursor: default; }
+.field .lock { margin-right: 1rem; color: var(--faint); }
+.reveal { display: flex; align-items: center; align-self: stretch; padding: 0 1rem 0 0.5rem; color: var(--faint); background: none; border: none; border-radius: 0.75rem; }
+.reveal:hover { color: var(--foreground); }
+.reveal:active { transform: none; }
+.reveal .icon + .icon, .reveal[aria-pressed="true"] .icon { display: none; }
+.reveal[aria-pressed="true"] .icon + .icon { display: block; }
+.aside { align-self: flex-start; font-size: 0.75rem; color: var(--muted); text-decoration: none; text-underline-offset: 4px; }
+.aside:hover { text-decoration: underline; }
+button { font: inherit; cursor: pointer; transition: background-color 120ms, opacity 120ms, transform 60ms; }
+button:active { transform: translateY(1px); }
+button:focus-visible, a:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--ring); }
+.primary, .secondary { width: 100%; padding: 0.75rem 1rem; font-size: 0.875rem; font-weight: 600; border-radius: 0.75rem; }
+.primary { margin-top: 0.25rem; color: var(--on-primary); background: var(--primary); border: 1px solid var(--primary); }
+.primary:hover { opacity: 0.9; }
+.secondary { color: var(--foreground); background: var(--background); border: 1px solid var(--border); }
+.secondary:hover { background: var(--panel); }
+.row { display: flex; gap: 0.75rem; }
+.row > * { flex: 1; margin-top: 0; }
+.icon { display: block; width: 1rem; height: 1rem; flex-shrink: 0; }
+.error { display: flex; gap: 0.375rem; align-items: flex-start; margin: 0; font-size: 0.75rem; color: var(--error); }
+.error .icon { width: 0.875rem; height: 0.875rem; margin-top: 0.15rem; }
+.badge { display: flex; align-items: center; justify-content: center; width: 3rem; height: 3rem; margin: 0 auto 1rem; color: var(--foreground); background: var(--soft-strong); border-radius: 1rem; }
+.badge .icon { width: 1.5rem; height: 1.5rem; }
+.note { margin: 0; font-size: 0.75rem; color: var(--muted); }
+.note strong { font-weight: 500; color: var(--foreground); }
+.links { display: flex; flex-direction: row; align-items: center; justify-content: space-between; gap: 0.75rem; margin-top: 0.5rem; font-size: 0.75rem; }
+.links a, .link { padding: 0; font-size: 0.75rem; color: var(--muted); text-decoration: none; text-underline-offset: 4px; background: none; border: none; border-radius: 0.25rem; }
+.links a:hover, .link:hover { color: var(--foreground); text-decoration: underline; }
+.link:active { transform: none; }
+.card { padding: 1rem 1.25rem; background: var(--background); border: 1px solid var(--border); border-radius: 0.75rem; }
+.access { display: flex; flex-direction: column; gap: 0.75rem; margin: 0; padding: 0; list-style: none; }
+.access li { display: flex; gap: 0.75rem; align-items: flex-start; }
+.tile { display: flex; align-items: center; justify-content: center; width: 2rem; height: 2rem; flex-shrink: 0; color: var(--muted); background: var(--panel); border: 1px solid var(--border); border-radius: 0.5rem; }
+.access strong { display: block; font-size: 0.875rem; font-weight: 500; }
+.access small { display: block; font-size: 0.75rem; color: var(--muted); }
+.saved { padding: 1rem; background: var(--soft); border: 1px solid var(--soft-border); border-radius: 0.75rem; }
+.saved p { margin: 0; font-size: 0.75rem; font-weight: 600; }
+.codes { display: grid; grid-template-columns: 1fr 1fr; gap: 0.375rem 1.5rem; margin: 0.75rem 0 0; padding: 0; list-style: none; font-size: 0.8125rem; }
+.codes code { font: inherit; letter-spacing: 0.04em; }
+@media (max-width: 340px) { .codes { grid-template-columns: 1fr; } }
+.tools { display: flex; gap: 0.5rem; margin-top: 1rem; }
+.tool {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  padding: 0.3rem 0.75rem;
+  font-size: 0.8rem;
+  font-weight: 500;
+  color: var(--foreground);
+  background: transparent;
+  border: 1px solid var(--soft-border);
+  border-radius: 0.5rem;
+}
+.tool:hover { background: var(--soft-strong); }
+.tool .icon { width: 0.875rem; height: 0.875rem; }
+.tool .icon + .icon, .tool.done .icon { display: none; }
+.tool.done .icon + .icon { display: block; }
+</style>
+</head>
+<body>
+<main>
+<div class="column">
+<header>
+<svg class="mark" viewBox="0 0 256 256" role="img" aria-label="Metis"><rect width="256" height="256"/><path d="M128 127.5L49.25 193.751L49.25 61.2491L128 127.5Z"/><path d="M128 127.5L206.75 61.2491V193.751L128 127.5Z"/></svg>
+<h1>Allow Lantern Metis?</h1>
+<p class="lead">Lantern Metis wants access to your account</p>
+</header>
+
+<div class="stack">
+<div class="card">
+<ul class="access">
+<li><span class="tile"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m22 7-8.991 5.727a2 2 0 0 1-2.009 0L2 7"/><rect x="2" y="4" width="20" height="16" rx="2"/></svg></span><span><strong>Your mail</strong><small>Read, send, move and delete your messages</small></span></li>
+<li><span class="tile"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 16h.01"/><path d="M2.212 11.577a2 2 0 0 0-.212.896V18a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-5.527a2 2 0 0 0-.212-.896L18.55 5.11A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/><path d="M21.946 12.013H2.054"/><path d="M6 16h.01"/></svg></span><span><strong>Your drive</strong><small>Read, upload, change and delete your files</small></span></li>
+<li><span class="tile"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2v3"/><path d="M16 2v3"/><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18"/></svg></span><span><strong>Your calendar</strong><small>Read, create, change and delete your events, and answer invitations</small></span></li>
+<li><span class="tile"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 2v2"/><path d="M7 21v-2a2 2 0 012-2h6a2 2 0 012 2v2"/><path d="M8 2v2"/><circle cx="12" cy="10" r="3"/><rect x="3" y="3" width="18" height="18" rx="2"/></svg></span><span><strong>Your contacts</strong><small>Read, create, change and delete your contacts</small></span></li>
+</ul>
+</div>
+<form method="post" action="/oauth/authorize">
+<input type="hidden" name="consent" value="kiln-consent-81.mac">
+<div class="row">
+<button class="secondary" name="action" value="deny">Deny</button>
+<button class="primary" name="action" value="allow">Allow</button>
+</div>
+</form>
+<p class="note">Either way, you go back to <span class="mono">lantern.quillfeather.org</span>.</p>
+<form class="links" method="post" action="/oauth/authorize">
+<input type="hidden" name="response_type" value="code">
+<input type="hidden" name="client_id" value="client-lantern">
+<input type="hidden" name="redirect_uri" value="https://lantern.quillfeather.org/callback">
+<input type="hidden" name="state" value="kiln-81">
+<input type="hidden" name="scope" value="mail calendar">
+<span class="note">Signed in as <strong>ana.rivas@quillfeather.org</strong></span>
+<button class="link" name="action" value="switch">Use another account</button>
+</form>
+</div>
+
+</div>
+</main>
+<script>"use strict";
+(() => {
+  const count = (n, one, many) => (n === 1 ? `1 ${one}` : `${n} ${many}`);
+  const after = (minutes) => {
+    if (minutes < 60) return `in ${count(minutes, "minute", "minutes")}`;
+    const hours = count(Math.floor(minutes / 60), "hour", "hours");
+    const rest = minutes % 60;
+    return rest === 0 ? `in ${hours}` : `in ${hours} ${count(rest, "minute", "minutes")}`;
+  };
+  for (const time of document.querySelectorAll("time[data-until]")) {
+    const until = Date.parse(time.dateTime);
+    if (Number.isNaN(until)) continue;
+    const clock = new Date(until).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+    const show = () => {
+      const left = Math.ceil((until - Date.now()) / 60000);
+      time.textContent = left > 0 ? `at ${clock}, ${after(left)}` : "now";
+    };
+    show();
+    setInterval(show, 15000);
+  }
+  for (const button of document.querySelectorAll("[data-reveal]")) {
+    const input = button.parentElement.querySelector("input");
+    button.hidden = false;
+    button.addEventListener("click", () => {
+      const shown = input.type === "password";
+      input.type = shown ? "text" : "password";
+      button.setAttribute("aria-pressed", String(shown));
+      button.setAttribute("aria-label", shown ? "Hide password" : "Show password");
+    });
+  }
+  for (const form of document.querySelectorAll("form")) {
+    form.addEventListener("submit", () => form.classList.add("busy"));
+  }
+  addEventListener("pageshow", () => {
+    for (const form of document.querySelectorAll("form.busy")) form.classList.remove("busy");
+  });
+  const list = document.querySelector("[data-codes]");
+  if (!list) return;
+  const codes = Array.from(list.querySelectorAll("code"), (code) => code.textContent);
+  const download = document.querySelector("[data-download]");
+  download.hidden = false;
+  download.addEventListener("click", () => {
+    const text = `Recovery codes for ${list.dataset.account}\nEach code sets a new password once.\n\n${codes.join("\n")}\n`;
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(new Blob([text], { type: "text/plain" }));
+    link.download = "recovery-codes.txt";
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+  });
+  const copy = document.querySelector("[data-copy]");
+  if (!navigator.clipboard) return;
+  copy.hidden = false;
+  copy.addEventListener("click", () => {
+    navigator.clipboard.writeText(codes.join("\n")).then(
+      () => {
+        const label = copy.querySelector("span");
+        copy.classList.add("done");
+        label.textContent = "Copied";
+        setTimeout(() => {
+          copy.classList.remove("done");
+          label.textContent = "Copy";
+        }, 2000);
+      },
+      () => {},
+    );
+  });
+})();
+</script>
+</body>
+</html>

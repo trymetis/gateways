@@ -1,0 +1,126 @@
+use std::sync::Arc;
+
+use bytes::Bytes;
+use metis_gateway_contract::account::{AccountName, AccountsError};
+use metis_gateway_contract::address::EmailAddress;
+use metis_gateway_contract::id::{AccountId, MessageId};
+use metis_gateway_contract::mail::{Folder, MailError, Placement, parse_mail};
+
+use super::created;
+use crate::error::ApiError;
+use crate::gateway::Gateway;
+use crate::metrics;
+use crate::notify;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Verdict {
+    Clean,
+    Spam,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Incoming {
+    pub raw: Bytes,
+    pub recipients: Vec<EmailAddress>,
+    pub verdict: Verdict,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct IngestReport {
+    pub stored: Vec<(AccountId, MessageId)>,
+    pub duplicates: Vec<AccountId>,
+    pub unparsed: Vec<(AccountId, Option<MessageId>)>,
+    pub dropped: Vec<EmailAddress>,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum IngestError {
+    #[error("this gateway does not serve mail")]
+    NotServed,
+    #[error(transparent)]
+    Accounts(#[from] AccountsError),
+    #[error(transparent)]
+    Mail(#[from] MailError),
+    #[error(transparent)]
+    Record(#[from] ApiError),
+}
+
+async fn recipient(
+    gateway: &Gateway,
+    address: &EmailAddress,
+) -> Result<Option<AccountId>, IngestError> {
+    if !address
+        .domain()
+        .eq_ignore_ascii_case(gateway.settings.domain.as_str())
+    {
+        return Ok(None);
+    }
+    let Ok(name) = address.local().parse::<AccountName>() else {
+        return Ok(None);
+    };
+    let Some(account) = gateway.accounts.find(&name).await? else {
+        return Ok(None);
+    };
+    match gateway.accounts.profile(&account).await {
+        Ok(_) => Ok(Some(account)),
+        Err(AccountsError::NotFound | AccountsError::Deleted) => Ok(None),
+        Err(error) => Err(error.into()),
+    }
+}
+
+pub async fn ingest(
+    gateway: &Arc<Gateway>,
+    incoming: Incoming,
+) -> Result<IngestReport, IngestError> {
+    let store = gateway.mail.as_ref().ok_or(IngestError::NotServed)?;
+    let header = parse_mail(&incoming.raw)
+        .ok()
+        .and_then(|parsed| parsed.message_id_header);
+    let folder = match incoming.verdict {
+        Verdict::Clean => Folder::Inbox,
+        Verdict::Spam => Folder::Spam,
+    };
+    let mut report = IngestReport::default();
+    let mut seen: Vec<AccountId> = Vec::new();
+    for address in incoming.recipients {
+        let Some(account) = recipient(gateway, &address).await? else {
+            metrics::arrival("dropped");
+            report.dropped.push(address);
+            continue;
+        };
+        if seen.contains(&account) {
+            continue;
+        }
+        seen.push(account.clone());
+        if let Some(header) = &header
+            && store.find_by_message_id(&account, header).await?.is_some()
+        {
+            metrics::arrival("duplicate");
+            report.duplicates.push(account);
+            continue;
+        }
+        let now = gateway.platform.now();
+        let placement = Placement {
+            folder,
+            read: false,
+            starred: false,
+            received_at: Some(now),
+        };
+        match store.store(&account, incoming.raw.clone(), placement).await {
+            Ok(id) => {
+                notify::record(gateway, &account, vec![created(id.clone(), folder, now)]).await?;
+                metrics::arrival("stored");
+                report.stored.push((account, id));
+            }
+            Err(MailError::Unparsed { id, .. }) => {
+                metrics::arrival("unparsed");
+                report.unparsed.push((account, id));
+            }
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Ok(report)
+}
+
+#[cfg(test)]
+mod tests;

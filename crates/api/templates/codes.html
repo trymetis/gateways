@@ -1,0 +1,19 @@
+{% extends "layout.html" %}
+{% block title %}Password set{% endblock %}
+{% block heading %}Your password is set{% endblock %}
+{% block lead %}Save these recovery codes. Each sets a new password once, and they are not shown again.{% endblock %}
+{% block body %}
+<div class="stack">
+<div class="saved">
+<p>Recovery codes for {{ account }}</p>
+<ul class="codes mono" data-codes data-account="{{ account }}">
+{% for code in codes %}<li><code>{{ code }}</code></li>
+{% endfor %}</ul>
+<div class="tools">
+<button class="tool" type="button" data-download hidden>{% include "icons/download.svg" %}Download .txt</button>
+<button class="tool" type="button" data-copy hidden>{% include "icons/copy.svg" %}{% include "icons/check.svg" %}<span>Copy</span></button>
+</div>
+</div>
+<p class="note">You can close this page and sign in from your app.</p>
+</div>
+{% endblock %}

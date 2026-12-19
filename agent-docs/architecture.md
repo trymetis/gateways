@@ -10,6 +10,8 @@ The `/v2` contract is in [contract.md](contract.md), the `Sql*` structs and migr
 | `metis-gateway-contract`                       | `crates/contract`                          | the traits, the types they take and return, `parse_mail` and `parse_search`                            |
 | `metis-gateway-api`                            | `crates/api`                               | `Gateway`, `build_router`, handlers, OAuth, pages, subscriptions and notifications, avatars, ingest, `ApiDoc` |
 | `metis-gateway-api`, bin `openapi`             | `crates/api/src/bin/openapi.rs`            | writes `spec/openapi.json` from `ApiDoc`                                                               |
+| `metis-gateway-api`, bin `pages`               | `crates/api/src/bin/pages/main.rs`         | renders each page with invented data into `crates/api/pages/`                                          |
+| `metis-gateway-config`                         | `crates/config`                            | reads the settings every gateway shares from its environment into `Settings`                           |
 | `metis-gateway-blob`                           | `crates/blob`                              | `BlobStore` and the key scheme its drivers share                                                       |
 | `metis-gateway-blob-{local,s3,r2}`             | `crates/blob-local`, `blob-s3`, `blob-r2`  | `BlobStore` over a local directory, the S3 API, and the R2 binding                                     |
 | `metis-gateway-db`                             | `crates/db`                                | `Database`, the `Sql*` structs and the migration runner ([db.md](db.md))                              |
@@ -36,11 +38,16 @@ The `/v2` contract is in [contract.md](contract.md), the `Sql*` structs and migr
   - A second authorization calls `OAuthStore::extend_grant`, which widens the grant's scopes and stores a new token pair while the existing tokens stay valid.
   - `parse_mail` only parses; whether a message that fails to parse is kept is the implementation's choice, and `MailError::Unparsed` carries the id of one it kept.
   - A store receives a parsed search query for its own resource and runs all of it.
-- **`api` depends only on `contract`.** Its tests take `db`, `db-sqlite` in memory and `blob-local` as dev-dependencies and implement the traits over them, with a `Mail::send` that records the message and a handwritten `Platform`.
+- **`api` depends only on `contract` among the workspace crates.** Its tests run on handwritten in-memory fakes of every `contract` trait and a scripted `Platform` (`crates/api/src/fakes.rs`), never on `db`.
+- **Each gateway reads its shared settings through `crates/config` → `load`**, from a map of variables the gateway gathers from its runtime, because a Worker's variables come from bindings rather than a process environment.
+  - The names are `crates/config/src/lib.rs` → `NAMES`; a gateway's provider settings stay in that gateway.
+- **`api` logs through `tracing`, and its `metrics` feature records OpenTelemetry instruments** (`crates/api/src/metrics.rs`); a gateway installs the subscriber and the exporter.
 - **A gateway is one `Gateway` value built from `Arc<dyn …>` trait objects, and no function is generic over the gateway.**
   - Every trait method returns a boxed `Send` future through `async-trait`, so every trait is usable as `dyn`.
-  - Handlers are plain functions over `State<Arc<Gateway>>`, so a route is registered without naming a type parameter.
+  - Handlers are plain functions over axum `State`, so a route is registered without naming a type parameter.
 - **A resource field set to `None` is not served.** `build_router` mounts only the resources present, and `/v2/capabilities` reports exactly those.
+- **Each served resource is its own sub-router with its own state, holding its store unwrapped beside the `Gateway`** (`crates/api/src/router.rs` → `build_router`), so a resource handler never meets a missing store.
+  - One `route_layer` per sub-router checks the account token and the resource's scope (`crates/api/src/auth.rs` → `scoped`) and hands the handler an `Account`; no handler checks a scope itself.
 - **What a gateway serves is fixed in its `main`, from the crates it links.** No configuration value turns a resource on or off.
 - **Each gateway implements the traits itself; `db`'s `Sql*` structs and `blob`'s `BlobStore` are building blocks it may call inside them.**
   - No `Sql*` struct implements a `contract` trait, so `SqlMail` holds mail's SQL and a gateway's `Mail` adds sending around it.
@@ -59,11 +66,12 @@ The `/v2` contract is in [contract.md](contract.md), the `Sql*` structs and migr
   - `contract` bundles jiff's time zone database (`tzdb-bundle-always`), so every runtime checks zones against the same data.
 - **Each gateway's `Mail::send` hands the message to its provider and stores the Sent copy**: the `send_email` binding in `cloudflare`, the Resend API in `resend`, SES in `ses`.
 - **Only `db-d1`, `blob-r2` and `cloudflare` touch Worker types, and each wraps every binding future in `worker::send::SendFuture`.** A Worker runs on one thread, so the wrapper is sound, and every other crate requires `Send`.
-- **`contract`, `api`, `blob` and `db` build for `wasm32-unknown-unknown`**, because the Worker links them; none of them depends on tokio or a native-only crate.
+- **`contract`, `api`, `config`, `blob` and `db` build for `wasm32-unknown-unknown`**, because the Worker links them; none of them depends on tokio or a native-only crate.
 - **Each gateway crate is its own release track, and its `version` in `Cargo.toml` is that track's version.**
   - The tracks continue v1's `gateway-cloudflare`, `gateway-resend` and `gateway-ses`; `/v2` is a breaking change, so each starts at `0.2.0`, the next minor after v1's `0.1.1`.
   - Library crates carry no version, because git dependents pin a commit.
 - **The spec comes from `ApiDoc` through the `openapi` binary**; its rules are in [contract.md](contract.md).
+- **The committed `crates/api/pages/` comes from the `pages` binary, and its tests fail when a file differs from its template**, so a template change regenerates them with `cargo run -p metis-gateway-api --bin pages`.
 - **A crate takes a dependency, a workspace crate included, with the first code that uses it.** Cargo warns on an unused dependency, and the clippy check turns that output into noise.
 
 ## How it works

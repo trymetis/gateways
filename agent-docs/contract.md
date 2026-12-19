@@ -1,6 +1,6 @@
 # Gateway contract
 
-The `/v2` HTTP contract every gateway in this repository serves: resources and accounts, discovery, clients and sign-in, password recovery, the profile and avatar, search, each resource's rules and routes, subscriptions and notifications, errors, the admin routes, and how the spec is published and versioned.
+The `/v2` HTTP contract every gateway in this repository serves: resources and accounts, discovery, clients and sign-in, password recovery, the profile and avatar, search, each resource's rules, subscriptions and notifications, errors, and how the spec is published and versioned. The routes themselves are in `spec/openapi.json`.
 Paths are relative to the repository root.
 Workspace rules are in [AGENTS.md](../AGENTS.md), the crates in [architecture.md](architecture.md); `/v1` lives in the Metis repo's `agent-docs/gateways.md`.
 
@@ -11,7 +11,8 @@ Workspace rules are in [AGENTS.md](../AGENTS.md), the crates in [architecture.md
 | The traits and their types      | `crates/contract`                                            |
 | Reading arriving mail           | `crates/contract/src/mail/parse.rs` → `parse_mail`           |
 | Reading a search query          | `crates/contract/src/search.rs` → `parse_search`, `SearchRules` |
-| Routes, wire types, OAuth, pages, `ApiDoc` | `crates/api`                                    |
+| Routes, wire types, OAuth, pages, `ApiDoc` | `crates/api` → `build_router`, `ApiDoc`         |
+| The routes                      | `spec/openapi.json`                                          |
 | Writing the spec                | `crates/api/src/bin/openapi.rs` → `spec/openapi.json`        |
 
 ## Rules
@@ -123,10 +124,11 @@ Workspace rules are in [AGENTS.md](../AGENTS.md), the crates in [architecture.md
 - **A refresh token is replaced on every use.** For a short grace period after that, the replaced token answers with the same new pair, so two workers refreshing at once both succeed; after it, using it again revokes the whole grant.
   - The gateway derives each new pair from the old refresh token with its token key, a secret from its environment, so it can answer the same pair again while storing only hashes.
 - **The client credentials grant gives a short-lived token that stands for the client, with the `subscriptions` scope only.** It manages the client's subscriptions and reads capabilities, and every account and resource route refuses it.
-- **The gateway serves two pages, both minimal HTML with no JavaScript**, served the same way on the Worker, Lambda and the container.
+- **The gateway serves two pages, rendered on the server with no JavaScript framework**, served the same way on the Worker, Lambda and the container.
   - `GET /oauth/authorize`: the user signs in with the account name and password, then consents on a step naming the client and the requested scopes, with Allow and Deny.
   - A user signed in on the gateway within the sign-in cookie's lifetime goes straight to consent; the page offers another account.
   - `GET /account/password?token=`: the user sets a new password with the account name, a token and the new password; `token` prefills the token field.
+- **The pages' fonts, Inter and JetBrains Mono under the SIL Open Font Licence, are served from `GET /fonts/{file}`**, each file named with a hash of its content and cached for a year, so the pages load nothing from another site.
 - **`/account/password` takes either a one-time link token from the admin or a recovery code, and tells them apart by format.**
   - A link token is `link_` and random bytes in base64url; it belongs to one account, expires, and works once.
   - A recovery code is Crockford base32 with no separators, and works once. It reads in either case and maps `O` to `0` and `I` and `L` to `1`, so a code copied by eye still works.
@@ -166,6 +168,7 @@ Workspace rules are in [AGENTS.md](../AGENTS.md), the crates in [architecture.md
   - The client's push flag is on, the client holds a live grant for the account covering that resource, and `url` is `https` on the client's authorised domain, or the gateway refuses it.
 - **A subscription expires; `PATCH /v2/subscriptions/{id}` renews it for another period.** An expired one receives nothing, checked when a change happens.
 - **A subscription ends with the access behind it**: revoking a grant ends the client's subscriptions for that account, and deleting the client or the account ends all of theirs.
+  - A notification is sent only while the client still holds a grant covering its resource; otherwise the subscription ends unsent, because a grant revoked by refresh-token reuse names no account to end subscriptions by.
 - **A notification is `{ "subscription", "account", "resource", "changes", "missedSince" }`, sent to the subscription's URL.**
   - `changes` holds the change items one request made in that scope, up to 100 a notification; nothing waits to fill a batch, because Lambda and the Worker cannot hold a batch across requests.
 - **A change item says what changed and where**: `{ id, kind, at }`, where `kind` is `created`, `updated` or `deleted`, plus the item's location.
@@ -228,117 +231,12 @@ Workspace rules are in [AGENTS.md](../AGENTS.md), the crates in [architecture.md
   1. The admin creates the account either with a first password, handing the user the password and the recovery codes the response returns, or without one, asking for a link to `/account/password?token=link_…`.
   2. With a link, the user types the account name and a new password, and keeps the recovery codes the page shows.
   3. A user who forgets the password, or wants to change it, opens `/account/password` and enters a recovery code, or asks the admin for a new link.
-- **Admin routes** take the admin key:
-
-| Route                                   | Does                                                                          |
-| --------------------------------------- | ----------------------------------------------------------------------------- |
-| `POST /v2/admin/clients`                | `{ name }` → `{ clientId, clientSecret }`                                     |
-| `PATCH /v2/admin/clients/{id}`          | `{ domain, redirectUri, push }`                                               |
-| `GET /v2/admin/clients`                 | lists clients with their domain, redirect URI and push flag, without secrets |
-| `DELETE /v2/admin/clients/{id}`         | removes a client, revokes its grants and ends its subscriptions               |
-| `POST /v2/admin/accounts`               | `{ name, displayName?, password? }` → `{ id, name, recoveryCodes? }`, codes when a password is set |
-| `GET /v2/admin/accounts`                | lists accounts with their display names and whether they are deleted          |
-| `POST /v2/admin/accounts/{name}/link`   | → `{ url, expiresAt }`, a one-time link to `/account/password?token=link_…`   |
-| `DELETE /v2/admin/accounts/{name}`      | soft-deletes an account                                                       |
-| `POST /v2/admin/accounts/{name}/purge`  | removes a deleted account's data and files                                    |
-
-- **Account routes** take the account's access token:
-
-| Route                         | Does                                                          |
-| ----------------------------- | ------------------------------------------------------------- |
-| `GET /v2/account`             | `{ id, name, displayName, email, image }`                     |
-| `PATCH /v2/account`           | `{ displayName }`; `null` clears it                           |
-| `PUT /v2/account/avatar`      | a WebP; replaces the generated one                            |
-| `DELETE /v2/account/avatar`   | goes back to the generated avatar                             |
-
-- **Client routes** take a client token:
-
-| Route                               | Does                                                          |
-| ----------------------------------- | ------------------------------------------------------------- |
-| `GET /v2/capabilities`              | `{ domain, resources }`                                       |
-| `POST /v2/subscriptions`            | `{ account, resource, scope, url }` → `{ id, expiresAt }`     |
-| `GET /v2/subscriptions`             | lists the client's subscriptions                              |
-| `PATCH /v2/subscriptions/{id}`      | renews it → `{ expiresAt }`                                   |
-| `DELETE /v2/subscriptions/{id}`     | ends it                                                       |
-
-- **OAuth routes** take the client's id and secret, in an `Authorization: Basic` header or as `client_id` and `client_secret` form fields:
-
-| Route                 | Does                                                                         |
-| --------------------- | ---------------------------------------------------------------------------- |
-| `POST /oauth/token`   | exchanges a code or a refresh token for tokens, or gives a client token      |
-| `POST /oauth/revoke`  | revokes a token                                                              |
-
-- **Public routes**: `GET /v2/health`, `GET /.well-known/oauth-authorization-server`, `GET /.well-known/jwks.json`, and the pages `GET /oauth/authorize` and `GET /account/password`.
-- **Mail** (`/v2/mail`):
-
-| Route                                          | Does                                                                     |
-| ---------------------------------------------- | ------------------------------------------------------------------------ |
-| `GET /v2/mail/messages?folder&cursor&limit`    | lists a folder                                                           |
-| `GET /v2/mail/messages/ids?folder&cursor`      | a folder's ids                                                           |
-| `GET /v2/mail/messages/{id}`                   | one message, with unsubscribe info and delivery status where reported   |
-| `PATCH /v2/mail/messages/{id}`                 | `{ read?, starred?, folder? }`; archive, restore and trash are moves     |
-| `POST /v2/mail/messages/batch`                 | `{ ids, update: { read, starred, folder } }`                             |
-| `DELETE /v2/mail/messages/{id}`                | moves to trash, or deletes for good from trash                           |
-| `POST /v2/mail/messages/delete`                | `{ ids }`, each like `DELETE`                                            |
-| `POST /v2/mail/messages/{id}/restore`          | back to the folder it left, or the inbox → `{ folder }`                  |
-| `GET /v2/mail/messages/{id}/raw`               | the raw message                                                          |
-| `GET /v2/mail/messages/{id}/headers?name=`     | named headers                                                            |
-| `GET /v2/mail/messages/{id}/attachments/{aid}` | one attachment                                                           |
-| `GET /v2/mail/threads?folder&cursor`           | lists threads                                                            |
-| `GET /v2/mail/threads/{id}`                    | one thread                                                               |
-| `POST /v2/mail/search`                         | search query                                                             |
-| `POST /v2/mail/drafts`                         | creates a draft                                                          |
-| `PUT /v2/mail/drafts/{id}`                     | replaces a draft                                                         |
-| `DELETE /v2/mail/drafts/{id}`                  | moves a draft to Trash                                                   |
-| `POST /v2/mail/drafts/{id}/send`               | sends a draft, which moves to Sent                                       |
-| `POST /v2/mail/send`                           | sends a message                                                          |
-| `GET /v2/mail/changes?since=`                  | catch-up listing                                                         |
-
-- **Drive** (`/v2/drive`):
-
-| Route                                   | Does                                                                   |
-| --------------------------------------- | ---------------------------------------------------------------------- |
-| `GET /v2/drive/entries?parent&cursor`   | lists a folder; no `parent` is the root                                |
-| `GET /v2/drive/entries/{id}`            | one entry                                                              |
-| `POST /v2/drive/folders`                | `{ parent, name }`                                                     |
-| `PATCH /v2/drive/entries/{id}`          | `{ name?, parent? }`; rename and move in one call                      |
-| `POST /v2/drive/entries/{id}/copy`      | `{ parent, name? }`                                                    |
-| `DELETE /v2/drive/entries/{id}`         | deletes an entry                                                       |
-| `GET /v2/drive/entries/{id}/download`   | `{ kind: "link", url, expiresAt }` or `{ kind: "relay" }`              |
-| `GET /v2/drive/entries/{id}/content`    | streams the file through the gateway                                   |
-| `POST /v2/drive/uploads`                | `{ parent, name, size, contentType }` → a `single`, `parts` or `relay` target |
-| `PUT /v2/drive/uploads/{id}/parts/{n}`  | one part, when the target is `relay`                                   |
-| `POST /v2/drive/uploads/{id}/complete`  | finishes the upload → the new entry                                    |
-| `POST /v2/drive/search`                 | search query                                                           |
-| `GET /v2/drive/quota`                   | used and total bytes                                                   |
-| `GET /v2/drive/changes?since=`          | catch-up listing                                                       |
-
-- **Calendar** (`/v2/calendar`):
-
-| Route                                        | Does                          |
-| -------------------------------------------- | ----------------------------- |
-| `GET /v2/calendar/events?from&to&cursor`     | lists events in a range       |
-| `POST /v2/calendar/events`                   | creates an event              |
-| `GET /v2/calendar/events/{id}`               | one event                     |
-| `PATCH /v2/calendar/events/{id}`             | changes an event              |
-| `DELETE /v2/calendar/events/{id}`            | deletes an event              |
-| `POST /v2/calendar/events/{id}/respond`      | answers an invitation         |
-| `POST /v2/calendar/search`                   | search query in a range       |
-| `GET /v2/calendar/changes?since=`            | catch-up listing              |
-
-- **Contacts** (`/v2/contacts`):
-
-| Route                                  | Does                                 |
-| -------------------------------------- | ------------------------------------ |
-| `GET /v2/contacts/cards?cursor`        | lists contacts                       |
-| `POST /v2/contacts/cards`              | creates a contact                    |
-| `GET /v2/contacts/cards/{id}`          | one contact                          |
-| `PUT /v2/contacts/cards/{id}`          | replaces a contact; needs `If-Match` |
-| `DELETE /v2/contacts/cards/{id}`       | deletes a contact; needs `If-Match`  |
-| `POST /v2/contacts/lookup`             | `{ emails }` → matching contacts     |
-| `GET /v2/contacts/groups`              | lists groups                         |
-| `POST /v2/contacts/search`             | search query                         |
-| `GET /v2/contacts/changes?since=`      | catch-up listing                     |
+- **Routes and their credentials** are listed in `spec/openapi.json`, each with its security scheme:
+  - the admin routes under `/v2/admin` take the admin key;
+  - `/v2/account` and every resource route take the account's access token;
+  - `/v2/capabilities` and `/v2/subscriptions` take a client token;
+  - `/oauth/token` and `/oauth/revoke` take the client's id and secret, in an `Authorization: Basic` header or as `client_id` and `client_secret` form fields;
+  - `/v2/health`, the OAuth metadata, the key set and the two pages are public.
 
 ## Deliberate limits
 

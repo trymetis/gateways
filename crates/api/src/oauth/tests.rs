@@ -1,0 +1,691 @@
+use futures_executor::block_on;
+use metis_gateway_contract::oauth::OAuthStore;
+use serde_json::json;
+
+use crate::fakes::{Answer, Fakes, at, call, client, form_request, gateway, id, json_request};
+
+const REDIRECT: &str = "https://metis.lanternworks.net/api/connect/gateway";
+const SECRET: &str = "mgs_lantern-secret";
+
+fn authorize_uri(scope: &str, state: &str) -> String {
+    let query = url::form_urlencoded::Serializer::new(String::new())
+        .extend_pairs([
+            ("response_type", "code"),
+            ("client_id", "client-lantern"),
+            ("redirect_uri", REDIRECT),
+            ("state", state),
+            ("scope", scope),
+        ])
+        .finish();
+    format!("/oauth/authorize?{query}")
+}
+
+fn params<'a>(scope: &'a str, state: &'a str) -> Vec<(&'a str, &'a str)> {
+    vec![
+        ("response_type", "code"),
+        ("client_id", "client-lantern"),
+        ("redirect_uri", REDIRECT),
+        ("state", state),
+        ("scope", scope),
+    ]
+}
+
+fn setup() -> (std::sync::Arc<crate::gateway::Gateway>, Fakes) {
+    let (gateway, fakes) = gateway();
+    fakes
+        .accounts
+        .add("ana.rivas", Some("Ana Rivas"), Some("glaze-and-fire-2026"));
+    client(&fakes, true);
+    (gateway, fakes)
+}
+
+fn query_of(answer: &Answer) -> Vec<(String, String)> {
+    let location = answer.header("location").unwrap();
+    url::Url::parse(&location)
+        .unwrap()
+        .query_pairs()
+        .map(|(key, value)| (key.into_owned(), value.into_owned()))
+        .collect()
+}
+
+fn value(pairs: &[(String, String)], key: &str) -> Option<String> {
+    pairs
+        .iter()
+        .find(|(name, _)| name == key)
+        .map(|(_, value)| value.clone())
+}
+
+fn consent_field(answer: &Answer) -> String {
+    let html = answer.text();
+    let start = html.find(r#"name="consent" value=""#).unwrap() + r#"name="consent" value=""#.len();
+    html[start..].split('"').next().unwrap().to_owned()
+}
+
+fn cookie_of(answer: &Answer) -> String {
+    answer
+        .header("set-cookie")
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .to_owned()
+}
+
+fn sign_in(gateway: &std::sync::Arc<crate::gateway::Gateway>, scope: &str) -> Answer {
+    let mut form = params(scope, "kiln-81");
+    form.extend([
+        ("action", "sign_in"),
+        ("name", "ana.rivas"),
+        ("password", "glaze-and-fire-2026"),
+    ]);
+    call(gateway, form_request("/oauth/authorize", &form, None))
+}
+
+fn allow(gateway: &std::sync::Arc<crate::gateway::Gateway>, consent: &str) -> Answer {
+    call(
+        gateway,
+        form_request(
+            "/oauth/authorize",
+            &[("action", "allow"), ("consent", consent)],
+            None,
+        ),
+    )
+}
+
+fn exchange(gateway: &std::sync::Arc<crate::gateway::Gateway>, code: &str) -> Answer {
+    call(
+        gateway,
+        form_request(
+            "/oauth/token",
+            &[
+                ("grant_type", "authorization_code"),
+                ("code", code),
+                ("redirect_uri", REDIRECT),
+                ("client_id", "client-lantern"),
+                ("client_secret", SECRET),
+            ],
+            None,
+        ),
+    )
+}
+
+fn code_after_sign_in(
+    gateway: &std::sync::Arc<crate::gateway::Gateway>,
+    scope: &str,
+) -> (String, String) {
+    let consent = sign_in(gateway, scope);
+    let cookie = cookie_of(&consent);
+    let redirected = allow(gateway, &consent_field(&consent));
+    (value(&query_of(&redirected), "code").unwrap(), cookie)
+}
+
+#[test]
+fn signing_in_and_allowing_gives_tokens_that_open_the_account() {
+    let (gateway, _) = setup();
+    let page = call(
+        &gateway,
+        json_request("GET", &authorize_uri("mail", "kiln-81"), None, None),
+    );
+    let consent = sign_in(&gateway, "mail");
+    let redirected = allow(&gateway, &consent_field(&consent));
+    let pairs = query_of(&redirected);
+    let tokens = exchange(&gateway, &value(&pairs, "code").unwrap()).json();
+    let access = tokens["access_token"].as_str().unwrap();
+    let profile = call(
+        &gateway,
+        json_request("GET", "/v2/account", Some(access), None),
+    );
+    assert_eq!(
+        (
+            page.status.as_u16(),
+            page.text().contains("Lantern Metis wants to connect"),
+            consent.text().contains("Your mail"),
+            redirected.status.as_u16(),
+            value(&pairs, "state"),
+            access.starts_with("mga_"),
+            tokens["refresh_token"]
+                .as_str()
+                .unwrap()
+                .starts_with("mgr_"),
+            tokens["expires_in"].clone(),
+            tokens["scope"].clone(),
+            profile.json()["email"].clone(),
+        ),
+        (
+            200,
+            true,
+            true,
+            303,
+            Some("kiln-81".to_owned()),
+            true,
+            true,
+            json!(900),
+            json!("mail"),
+            json!("ana.rivas@quillfeather.org"),
+        )
+    );
+}
+
+#[test]
+fn an_unknown_app_is_refused_before_any_page() {
+    let (gateway, _) = setup();
+    let uri = authorize_uri("mail", "kiln-81").replace("client-lantern", "client-stranger");
+    let answer = call(&gateway, json_request("GET", &uri, None, None));
+    assert_eq!(
+        (
+            answer.status.as_u16(),
+            answer.text().contains("not registered")
+        ),
+        (400, true)
+    );
+}
+
+#[test]
+fn a_redirect_other_than_the_registered_one_is_refused() {
+    let (gateway, _) = setup();
+    let uri = authorize_uri("mail", "kiln-81").replace("api%2Fconnect", "api%2Fsteal");
+    assert_eq!(
+        call(&gateway, json_request("GET", &uri, None, None))
+            .status
+            .as_u16(),
+        400
+    );
+}
+
+#[test]
+fn a_request_without_state_is_sent_back_with_an_error() {
+    let (gateway, _) = setup();
+    let answer = call(
+        &gateway,
+        json_request("GET", &authorize_uri("mail", ""), None, None),
+    );
+    assert_eq!(
+        value(&query_of(&answer), "error"),
+        Some("invalid_request".to_owned())
+    );
+}
+
+#[test]
+fn a_scope_the_gateway_does_not_serve_is_sent_back_with_an_error() {
+    let (gateway, _) = setup();
+    let answer = call(
+        &gateway,
+        json_request("GET", &authorize_uri("mail subscriptions", "s"), None, None),
+    );
+    assert_eq!(
+        value(&query_of(&answer), "error"),
+        Some("invalid_scope".to_owned())
+    );
+}
+
+#[test]
+fn a_wrong_password_shows_the_page_again() {
+    let (gateway, _) = setup();
+    let mut form = params("mail", "kiln-81");
+    form.extend([
+        ("action", "sign_in"),
+        ("name", "ana.rivas"),
+        ("password", "not-the-glaze-password"),
+    ]);
+    let answer = call(&gateway, form_request("/oauth/authorize", &form, None));
+    assert_eq!(
+        (
+            answer.status.as_u16(),
+            answer
+                .text()
+                .contains("The account name or password is wrong.")
+        ),
+        (401, true)
+    );
+}
+
+#[test]
+fn a_throttled_sign_in_says_how_long_to_wait() {
+    let (gateway, fakes) = setup();
+    fakes.accounts.throttle_until(at("2026-03-04T12:04:00Z"));
+    let answer = sign_in(&gateway, "mail");
+    assert_eq!(
+        (
+            answer.status.as_u16(),
+            answer.text().contains(
+                r#"Try again <time datetime="2026-03-04T12:04:00Z" data-until>in 4 minutes</time>."#
+            )
+        ),
+        (429, true)
+    );
+}
+
+#[test]
+fn a_throttled_password_change_says_how_long_to_wait() {
+    let (gateway, fakes) = setup();
+    fakes.accounts.throttle_until(at("2026-03-04T13:30:00Z"));
+    let code = metis_gateway_contract::account::RecoveryCode::from_random([4, 4, 3, 4, 5, 6, 7, 8])
+        .to_string();
+    let answer = call(
+        &gateway,
+        form_request(
+            "/account/password",
+            &[
+                ("name", "ana.rivas"),
+                ("token", &code),
+                ("password", "a-new-kiln-password-26"),
+            ],
+            None,
+        ),
+    );
+    assert_eq!(
+        (
+            answer.status.as_u16(),
+            answer
+                .text()
+                .contains("data-until>in 1 hour 30 minutes</time>")
+        ),
+        (429, true)
+    );
+}
+
+#[test]
+fn the_consent_page_names_where_the_app_sends_you_back() {
+    let (gateway, _) = setup();
+    let consent = sign_in(&gateway, "mail");
+    assert!(
+        consent
+            .text()
+            .contains(r#"you go back to <span class="mono">metis.lanternworks.net</span>"#)
+    );
+}
+
+#[test]
+fn an_expired_consent_shows_the_clock_above_its_message() {
+    let (gateway, _) = setup();
+    let answer = allow(&gateway, "kiln-consent-forged");
+    let html = answer.text();
+    assert_eq!(
+        (
+            answer.status.as_u16(),
+            html.contains("Sign-in expired"),
+            html.contains(r#"<span class="badge"><svg class="icon""#),
+            html.contains(r#"<path d="M12 6v6l4 2"/>"#),
+        ),
+        (400, true, true, true)
+    );
+}
+
+#[test]
+fn denying_sends_the_user_back_with_access_denied() {
+    let (gateway, _) = setup();
+    let consent = sign_in(&gateway, "mail");
+    let answer = call(
+        &gateway,
+        form_request(
+            "/oauth/authorize",
+            &[("action", "deny"), ("consent", &consent_field(&consent))],
+            None,
+        ),
+    );
+    let pairs = query_of(&answer);
+    assert_eq!(
+        (value(&pairs, "error"), value(&pairs, "state")),
+        (Some("access_denied".to_owned()), Some("kiln-81".to_owned()))
+    );
+}
+
+#[test]
+fn a_signed_in_user_asking_for_granted_scopes_skips_sign_in_and_consent() {
+    let (gateway, _) = setup();
+    let (code, cookie) = code_after_sign_in(&gateway, "mail");
+    exchange(&gateway, &code);
+    let mut request = json_request("GET", &authorize_uri("mail", "kiln-82"), None, None);
+    request
+        .headers_mut()
+        .insert("cookie", cookie.parse().unwrap());
+    let answer = call(&gateway, request);
+    let pairs = query_of(&answer);
+    assert_eq!(
+        (value(&pairs, "state"), value(&pairs, "code").is_some()),
+        (Some("kiln-82".to_owned()), true)
+    );
+}
+
+#[test]
+fn a_second_authorization_adds_its_scope_to_the_one_grant() {
+    let (gateway, fakes) = setup();
+    let (code, cookie) = code_after_sign_in(&gateway, "mail");
+    exchange(&gateway, &code);
+    let mut request = json_request("GET", &authorize_uri("drive", "kiln-83"), None, None);
+    request
+        .headers_mut()
+        .insert("cookie", cookie.parse().unwrap());
+    let consent = call(&gateway, request);
+    let redirected = allow(&gateway, &consent_field(&consent));
+    let tokens = exchange(&gateway, &value(&query_of(&redirected), "code").unwrap()).json();
+    let grants = fakes.oauth.grants();
+    assert_eq!(
+        (
+            consent.text().contains("Your drive"),
+            consent.text().contains("Your mail"),
+            tokens["scope"].clone(),
+            grants.len(),
+            grants.first().unwrap().authorization.scopes.to_string(),
+        ),
+        (true, false, json!("mail drive"), 1, "mail drive".to_owned())
+    );
+}
+
+#[test]
+fn setting_a_password_ends_the_sign_in() {
+    let (gateway, fakes) = setup();
+    let (_, cookie) = code_after_sign_in(&gateway, "mail");
+    fakes
+        .accounts
+        .change_password(&id("account-ana.rivas"), "a-new-kiln-password-26");
+    let mut request = json_request("GET", &authorize_uri("mail", "kiln-84"), None, None);
+    request
+        .headers_mut()
+        .insert("cookie", cookie.parse().unwrap());
+    let answer = call(&gateway, request);
+    assert!(answer.text().contains(r#"name="password""#));
+}
+
+fn refresh(gateway: &std::sync::Arc<crate::gateway::Gateway>, token: &str) -> Answer {
+    call(
+        gateway,
+        form_request(
+            "/oauth/token",
+            &[
+                ("grant_type", "refresh_token"),
+                ("refresh_token", token),
+                ("client_id", "client-lantern"),
+                ("client_secret", SECRET),
+            ],
+            None,
+        ),
+    )
+}
+
+#[test]
+fn a_refresh_repeated_within_the_grace_period_answers_the_same_pair() {
+    let (gateway, _) = setup();
+    let (code, _) = code_after_sign_in(&gateway, "mail");
+    let first = exchange(&gateway, &code).json();
+    let old = first["refresh_token"].as_str().unwrap();
+    let rotated = refresh(&gateway, old).json();
+    let repeated = refresh(&gateway, old).json();
+    assert_eq!(
+        (
+            rotated["access_token"].clone(),
+            rotated["refresh_token"].clone(),
+            rotated["access_token"] == first["access_token"],
+        ),
+        (
+            repeated["access_token"].clone(),
+            repeated["refresh_token"].clone(),
+            false
+        )
+    );
+}
+
+#[test]
+fn a_replaced_refresh_token_used_after_the_grace_period_revokes_the_grant() {
+    let (gateway, fakes) = setup();
+    let (code, _) = code_after_sign_in(&gateway, "mail");
+    let first = exchange(&gateway, &code).json();
+    let old = first["refresh_token"].as_str().unwrap();
+    refresh(&gateway, old);
+    fakes.platform.advance(jiff::SignedDuration::from_mins(2));
+    let answer = refresh(&gateway, old);
+    assert_eq!(
+        (
+            answer.status.as_u16(),
+            answer.json()["error"].clone(),
+            fakes.oauth.grants().len()
+        ),
+        (400, json!("invalid_grant"), 0)
+    );
+}
+
+#[test]
+fn a_used_code_cannot_be_exchanged_twice() {
+    let (gateway, _) = setup();
+    let (code, _) = code_after_sign_in(&gateway, "mail");
+    exchange(&gateway, &code);
+    assert_eq!(
+        exchange(&gateway, &code).json()["error"],
+        json!("invalid_grant")
+    );
+}
+
+#[test]
+fn an_expired_code_is_refused() {
+    let (gateway, fakes) = setup();
+    let (code, _) = code_after_sign_in(&gateway, "mail");
+    fakes.platform.advance(jiff::SignedDuration::from_mins(6));
+    assert_eq!(
+        exchange(&gateway, &code).json()["error"],
+        json!("invalid_grant")
+    );
+}
+
+#[test]
+fn a_client_token_comes_from_the_secret_in_a_basic_header() {
+    let (gateway, _) = setup();
+    let mut request = form_request(
+        "/oauth/token",
+        &[("grant_type", "client_credentials")],
+        None,
+    );
+    let basic = base64::Engine::encode(
+        &base64::engine::general_purpose::STANDARD,
+        format!("client-lantern:{SECRET}"),
+    );
+    request
+        .headers_mut()
+        .insert("authorization", format!("Basic {basic}").parse().unwrap());
+    let tokens = call(&gateway, request).json();
+    assert_eq!(
+        (
+            tokens["access_token"].as_str().unwrap().starts_with("mgc_"),
+            tokens["scope"].clone(),
+            tokens["expires_in"].clone(),
+            tokens.get("refresh_token").is_none(),
+        ),
+        (true, json!("subscriptions"), json!(300), true)
+    );
+}
+
+#[test]
+fn a_wrong_secret_is_refused_as_an_unknown_client() {
+    let (gateway, _) = setup();
+    let answer = call(
+        &gateway,
+        form_request(
+            "/oauth/token",
+            &[
+                ("grant_type", "client_credentials"),
+                ("client_id", "client-lantern"),
+                ("client_secret", "mgs_guessed"),
+            ],
+            None,
+        ),
+    );
+    assert_eq!(
+        (answer.status.as_u16(), answer.json()["error"].clone()),
+        (401, json!("invalid_client"))
+    );
+}
+
+#[test]
+fn a_revoked_access_token_no_longer_opens_the_account() {
+    let (gateway, _) = setup();
+    let (code, _) = code_after_sign_in(&gateway, "mail");
+    let access = exchange(&gateway, &code).json()["access_token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    call(
+        &gateway,
+        form_request(
+            "/oauth/revoke",
+            &[
+                ("token", &access),
+                ("client_id", "client-lantern"),
+                ("client_secret", SECRET),
+            ],
+            None,
+        ),
+    );
+    assert_eq!(
+        call(
+            &gateway,
+            json_request("GET", "/v2/account", Some(&access), None)
+        )
+        .status
+        .as_u16(),
+        401
+    );
+}
+
+#[test]
+fn the_metadata_lists_the_served_scopes_and_the_key_set() {
+    let (gateway, _) = setup();
+    let metadata = call(
+        &gateway,
+        json_request("GET", "/.well-known/oauth-authorization-server", None, None),
+    )
+    .json();
+    assert_eq!(
+        (
+            metadata["scopes_supported"].clone(),
+            metadata["jwks_uri"].clone(),
+            metadata["issuer"].clone()
+        ),
+        (
+            json!(["mail", "drive", "calendar", "contacts", "subscriptions"]),
+            json!("https://gw.quillfeather.org/.well-known/jwks.json"),
+            json!("https://gw.quillfeather.org"),
+        )
+    );
+}
+
+#[test]
+fn the_key_set_publishes_the_signing_key() {
+    let (gateway, _) = setup();
+    assert_eq!(
+        call(
+            &gateway,
+            json_request("GET", "/.well-known/jwks.json", None, None)
+        )
+        .json(),
+        json!({"keys": [{
+            "kty": "OKP",
+            "crv": "Ed25519",
+            "x": "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo",
+            "kid": "kPrK_qmxVWaYVA9wwBF6Iuo3vVzz7TxHCTwXBygrS4k",
+            "use": "sig",
+            "alg": "EdDSA",
+        }]})
+    );
+}
+
+#[test]
+fn a_recovery_code_sets_a_new_password_and_shows_new_codes() {
+    let (gateway, fakes) = setup();
+    let code = metis_gateway_contract::account::RecoveryCode::from_random([1, 1, 3, 4, 5, 6, 7, 8])
+        .to_string();
+    let answer = call(
+        &gateway,
+        form_request(
+            "/account/password",
+            &[
+                ("name", "ana.rivas"),
+                ("token", &code),
+                ("password", "a-new-kiln-password-26"),
+            ],
+            None,
+        ),
+    );
+    let signed_in = block_on(metis_gateway_contract::account::Accounts::sign_in(
+        fakes.accounts.as_ref(),
+        &id("ana.rivas"),
+        &id("a-new-kiln-password-26"),
+    ));
+    assert_eq!(
+        (
+            answer.status.as_u16(),
+            answer.text().matches("<code>").count(),
+            answer
+                .text()
+                .contains("Recovery codes for ana.rivas@quillfeather.org"),
+            signed_in.is_ok()
+        ),
+        (200, 10, true, true)
+    );
+}
+
+#[test]
+fn a_wrong_recovery_code_leaves_the_password() {
+    let (gateway, _) = setup();
+    let answer = call(
+        &gateway,
+        form_request(
+            "/account/password",
+            &[
+                ("name", "ana.rivas"),
+                ("token", "0000000000000"),
+                ("password", "a-new-kiln-password-26"),
+            ],
+            None,
+        ),
+    );
+    assert_eq!(answer.status.as_u16(), 400);
+}
+
+#[test]
+fn the_password_page_prefills_the_token() {
+    let (gateway, _) = setup();
+    let answer = call(
+        &gateway,
+        json_request("GET", "/account/password?token=link_abc", None, None),
+    );
+    assert!(answer.text().contains(r#"readonly value="link_abc""#));
+}
+
+#[test]
+fn the_password_page_without_a_link_asks_for_a_recovery_code() {
+    let (gateway, _) = setup();
+    let answer = call(
+        &gateway,
+        json_request("GET", "/account/password", None, None),
+    );
+    assert_eq!(
+        (
+            answer.text().contains("Recovery code</span>"),
+            answer.text().contains("readonly"),
+        ),
+        (true, false)
+    );
+}
+
+#[test]
+fn a_client_without_a_redirect_cannot_start_sign_in() {
+    let (gateway, fakes) = gateway();
+    let mut lantern = block_on(fakes.oauth.client(&id("client-lantern"))).unwrap();
+    if lantern.is_none() {
+        client(&fakes, true);
+        lantern = block_on(fakes.oauth.client(&id("client-lantern"))).unwrap();
+    }
+    let mut lantern = lantern.unwrap();
+    lantern.redirect_uri = None;
+    block_on(fakes.oauth.update_client(lantern)).unwrap();
+    let answer = call(
+        &gateway,
+        json_request("GET", &authorize_uri("mail", "s"), None, None),
+    );
+    assert_eq!(
+        (
+            answer.status.as_u16(),
+            answer.text().contains("redirect address is set")
+        ),
+        (400, true)
+    );
+}

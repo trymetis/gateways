@@ -1,0 +1,352 @@
+use metis_gateway_contract::change::{Change, ItemChange, LocatedKind};
+use metis_gateway_contract::mail::Folder;
+use serde_json::json;
+
+use crate::fakes::{ACCOUNT_TOKEN, Fakes, at, call, gateway, id, json_request, signed_in_account};
+
+const ARRIVED: &[u8] = b"From: Odile Marchetti <odile@lanternworks.net>\r\n\
+To: Ana Rivas <ana.rivas@quillfeather.org>\r\n\
+Subject: Kiln schedule\r\n\
+Date: Tue, 03 Mar 2026 09:30:00 +0000\r\n\
+Message-ID: <kiln-7@lanternworks.net>\r\n\
+List-Id: Kiln crew <kiln.lanternworks.net>\r\n\
+List-Id: Second list <other.lanternworks.net>\r\n\
+\r\n\
+Firing starts at noon.\r\n";
+
+fn setup() -> (
+    std::sync::Arc<crate::gateway::Gateway>,
+    Fakes,
+    metis_gateway_contract::id::AccountId,
+) {
+    let (gateway, fakes) = gateway();
+    let (account, _) = signed_in_account(&fakes);
+    (gateway, fakes, account)
+}
+
+#[test]
+fn deleting_outside_trash_moves_to_trash_and_records_where_it_was() {
+    let (gateway, fakes, account) = setup();
+    let message = fakes.mail.put(&account, ARRIVED, Folder::Archive);
+    let answer = call(
+        &gateway,
+        json_request(
+            "DELETE",
+            &format!("/v2/mail/messages/{message}"),
+            Some(ACCOUNT_TOKEN),
+            None,
+        ),
+    );
+    assert_eq!(
+        (
+            answer.status.as_u16(),
+            fakes.mail.folder_of(&message),
+            fakes.changes.all()
+        ),
+        (
+            204,
+            Some(Folder::Trash),
+            vec![Change::Mail(ItemChange {
+                id: message,
+                kind: LocatedKind::Updated {
+                    location: Folder::Trash,
+                    previous: Folder::Archive
+                },
+                at: at("2026-03-04T12:00:00Z"),
+            })]
+        )
+    );
+}
+
+#[test]
+fn deleting_from_trash_deletes_for_good() {
+    let (gateway, fakes, account) = setup();
+    let message = fakes.mail.put(&account, ARRIVED, Folder::Trash);
+    call(
+        &gateway,
+        json_request(
+            "DELETE",
+            &format!("/v2/mail/messages/{message}"),
+            Some(ACCOUNT_TOKEN),
+            None,
+        ),
+    );
+    assert_eq!(
+        (fakes.mail.folder_of(&message), fakes.changes.all()),
+        (
+            None,
+            vec![Change::Mail(ItemChange {
+                id: message,
+                kind: LocatedKind::Deleted(Folder::Trash),
+                at: at("2026-03-04T12:00:00Z"),
+            })]
+        )
+    );
+}
+
+#[test]
+fn restoring_returns_a_message_to_the_folder_it_left() {
+    let (gateway, fakes, account) = setup();
+    let message = fakes.mail.put(&account, ARRIVED, Folder::Archive);
+    call(
+        &gateway,
+        json_request(
+            "DELETE",
+            &format!("/v2/mail/messages/{message}"),
+            Some(ACCOUNT_TOKEN),
+            None,
+        ),
+    );
+    let answer = call(
+        &gateway,
+        json_request(
+            "POST",
+            &format!("/v2/mail/messages/{message}/restore"),
+            Some(ACCOUNT_TOKEN),
+            None,
+        ),
+    );
+    assert_eq!(
+        (answer.json(), fakes.mail.folder_of(&message)),
+        (json!({"folder": "archive"}), Some(Folder::Archive))
+    );
+}
+
+#[test]
+fn restoring_with_no_known_move_returns_to_the_inbox() {
+    let (gateway, fakes, account) = setup();
+    let message = fakes.mail.put(&account, ARRIVED, Folder::Trash);
+    let answer = call(
+        &gateway,
+        json_request(
+            "POST",
+            &format!("/v2/mail/messages/{message}/restore"),
+            Some(ACCOUNT_TOKEN),
+            None,
+        ),
+    );
+    assert_eq!(answer.json(), json!({"folder": "inbox"}));
+}
+
+#[test]
+fn named_headers_answer_the_first_value_by_lowercase_name() {
+    let (gateway, fakes, account) = setup();
+    let message = fakes.mail.put(&account, ARRIVED, Folder::Inbox);
+    let answer = call(
+        &gateway,
+        json_request(
+            "GET",
+            &format!("/v2/mail/messages/{message}/headers?name=List-Id&name=Subject&name=X-Absent"),
+            Some(ACCOUNT_TOKEN),
+            None,
+        ),
+    );
+    assert_eq!(
+        answer.json(),
+        json!({"headers": {"list-id": "Kiln crew <kiln.lanternworks.net>", "subject": "Kiln schedule"}})
+    );
+}
+
+fn draft() -> serde_json::Value {
+    json!({
+        "to": [{"address": "tomas@lanternworks.net", "name": "Tomás Brandvold"}],
+        "bcc": [{"address": "odile@kilnhouse.example"}],
+        "subject": "Glaze test results",
+        "text": "The celadon held.",
+        "attachments": [{"filename": "log.csv", "mediaType": "text/csv", "contentBase64": "Y29uZSw2Cg=="}],
+    })
+}
+
+#[test]
+fn sending_a_draft_keeps_its_id_and_moves_it_to_sent() {
+    let (gateway, fakes, _) = setup();
+    let saved = call(
+        &gateway,
+        json_request(
+            "POST",
+            "/v2/mail/drafts",
+            Some(ACCOUNT_TOKEN),
+            Some(&draft()),
+        ),
+    )
+    .json();
+    let draft_id = saved["id"].as_str().unwrap().to_owned();
+    let sent = call(
+        &gateway,
+        json_request(
+            "POST",
+            &format!("/v2/mail/drafts/{draft_id}/send"),
+            Some(ACCOUNT_TOKEN),
+            None,
+        ),
+    )
+    .json();
+    let raw = String::from_utf8(fakes.mail.sent().pop().unwrap().to_vec()).unwrap();
+    assert_eq!(
+        (
+            sent["id"].clone(),
+            fakes.mail.folder_of(&id(&draft_id)),
+            raw.contains("From: \"Ana Rivas\" <ana.rivas@quillfeather.org>"),
+            raw.contains("Bcc: <odile@kilnhouse.example>"),
+            raw.contains("log.csv"),
+        ),
+        (json!(draft_id), Some(Folder::Sent), true, true, true)
+    );
+}
+
+#[test]
+fn deleting_a_draft_moves_it_to_trash() {
+    let (gateway, fakes, _) = setup();
+    let saved = call(
+        &gateway,
+        json_request(
+            "POST",
+            "/v2/mail/drafts",
+            Some(ACCOUNT_TOKEN),
+            Some(&draft()),
+        ),
+    )
+    .json();
+    let draft_id = saved["id"].as_str().unwrap().to_owned();
+    call(
+        &gateway,
+        json_request(
+            "DELETE",
+            &format!("/v2/mail/drafts/{draft_id}"),
+            Some(ACCOUNT_TOKEN),
+            None,
+        ),
+    );
+    assert_eq!(fakes.mail.folder_of(&id(&draft_id)), Some(Folder::Trash));
+}
+
+#[test]
+fn a_message_outside_drafts_cannot_be_sent_as_a_draft() {
+    let (gateway, fakes, account) = setup();
+    let message = fakes.mail.put(&account, ARRIVED, Folder::Inbox);
+    let answer = call(
+        &gateway,
+        json_request(
+            "POST",
+            &format!("/v2/mail/drafts/{message}/send"),
+            Some(ACCOUNT_TOKEN),
+            None,
+        ),
+    );
+    assert_eq!(answer.status.as_u16(), 404);
+}
+
+#[test]
+fn forwarding_by_reference_copies_the_stored_attachment() {
+    let (gateway, fakes, _) = setup();
+    let saved = call(
+        &gateway,
+        json_request(
+            "POST",
+            "/v2/mail/drafts",
+            Some(ACCOUNT_TOKEN),
+            Some(&draft()),
+        ),
+    )
+    .json();
+    let original = saved["id"].as_str().unwrap();
+    let forward = json!({
+        "to": [{"address": "ines@lanternworks.net"}],
+        "subject": "Fwd: Glaze test results",
+        "attachments": [{"message": original, "attachment": "part-0"}],
+    });
+    call(
+        &gateway,
+        json_request("POST", "/v2/mail/send", Some(ACCOUNT_TOKEN), Some(&forward)),
+    );
+    let sent = metis_gateway_contract::mail::parse_mail(&fakes.mail.sent().pop().unwrap()).unwrap();
+    let attachment = sent.attachments.first().unwrap();
+    assert_eq!(
+        (
+            attachment
+                .filename
+                .as_ref()
+                .map(|name| name.as_str().to_owned()),
+            attachment.bytes.clone(),
+        ),
+        (
+            Some("log.csv".to_owned()),
+            bytes::Bytes::from_static(b"cone,6\n")
+        )
+    );
+}
+
+#[test]
+fn a_refused_message_answers_502() {
+    let (gateway, fakes, _) = setup();
+    fakes
+        .mail
+        .refuse_sending("the recipient domain refuses mail");
+    let answer = call(
+        &gateway,
+        json_request("POST", "/v2/mail/send", Some(ACCOUNT_TOKEN), Some(&draft())),
+    );
+    assert_eq!(answer.status.as_u16(), 502);
+}
+
+#[test]
+fn a_subject_with_a_line_break_is_refused() {
+    let (gateway, _, _) = setup();
+    let mut bad = draft();
+    bad["subject"] = json!("Glaze\r\nBcc: everyone@lanternworks.net");
+    let answer = call(
+        &gateway,
+        json_request("POST", "/v2/mail/send", Some(ACCOUNT_TOKEN), Some(&bad)),
+    );
+    assert_eq!(answer.status.as_u16(), 400);
+}
+
+#[test]
+fn a_search_with_an_unknown_zone_is_refused() {
+    let (gateway, _, _) = setup();
+    let answer = call(
+        &gateway,
+        json_request(
+            "POST",
+            "/v2/mail/search",
+            Some(ACCOUNT_TOKEN),
+            Some(&json!({"query": "kiln", "timeZone": "Europe/Nowhere"})),
+        ),
+    );
+    assert_eq!(answer.status.as_u16(), 400);
+}
+
+#[test]
+fn a_search_with_an_unknown_tag_is_refused() {
+    let (gateway, _, _) = setup();
+    let answer = call(
+        &gateway,
+        json_request(
+            "POST",
+            "/v2/mail/search",
+            Some(ACCOUNT_TOKEN),
+            Some(&json!({"query": "colour:blue", "timeZone": "Europe/Lisbon"})),
+        ),
+    );
+    assert_eq!(answer.status.as_u16(), 400);
+}
+
+#[test]
+fn a_token_without_the_mail_scope_is_refused() {
+    let (gateway, fakes) = gateway();
+    let account = fakes.accounts.add("ines", None, None);
+    let client = crate::fakes::client(&fakes, false);
+    fakes
+        .oauth
+        .issue_access(&client, &account, "drive", "mga_drive-only");
+    let answer = call(
+        &gateway,
+        json_request(
+            "GET",
+            "/v2/mail/messages?folder=inbox",
+            Some("mga_drive-only"),
+            None,
+        ),
+    );
+    assert_eq!(answer.status.as_u16(), 403);
+}

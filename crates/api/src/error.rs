@@ -1,0 +1,224 @@
+use std::fmt::Display;
+
+use axum::Json;
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use metis_gateway_contract::account::AccountsError;
+use metis_gateway_contract::calendar::CalendarError;
+use metis_gateway_contract::change::ChangeLogError;
+use metis_gateway_contract::contacts::ContactsError;
+use metis_gateway_contract::drive::DriveError;
+use metis_gateway_contract::mail::MailError;
+use metis_gateway_contract::oauth::OAuthStoreError;
+use metis_gateway_contract::platform::PlatformError;
+use metis_gateway_contract::subscription::SubscriptionError;
+use serde::Serialize;
+use utoipa::ToSchema;
+
+const UNAVAILABLE: &str = "The gateway's storage or mail provider cannot be reached.";
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ErrorBody {
+    pub error: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ApiError {
+    status: StatusCode,
+    message: String,
+}
+
+pub fn sentence(text: impl Display) -> String {
+    let text = text.to_string();
+    let mut chars = text.chars();
+    let mut out: String = chars
+        .next()
+        .map_or_default(|first| first.to_uppercase().collect());
+    out.push_str(chars.as_str());
+    if !out.ends_with('.') {
+        out.push('.');
+    }
+    out
+}
+
+impl ApiError {
+    pub fn new(status: StatusCode, message: impl Display) -> Self {
+        Self {
+            status,
+            message: sentence(message),
+        }
+    }
+
+    pub fn bad_request(message: impl Display) -> Self {
+        Self::new(StatusCode::BAD_REQUEST, message)
+    }
+
+    pub fn invalid(field: &str, error: impl Display) -> Self {
+        Self::bad_request(format!("{field}: {error}"))
+    }
+
+    pub fn unauthorized(message: impl Display) -> Self {
+        Self::new(StatusCode::UNAUTHORIZED, message)
+    }
+
+    pub fn forbidden(message: impl Display) -> Self {
+        Self::new(StatusCode::FORBIDDEN, message)
+    }
+
+    pub fn not_found(message: impl Display) -> Self {
+        Self::new(StatusCode::NOT_FOUND, message)
+    }
+
+    pub fn conflict(message: impl Display) -> Self {
+        Self::new(StatusCode::CONFLICT, message)
+    }
+
+    pub fn gone(message: impl Display) -> Self {
+        Self::new(StatusCode::GONE, message)
+    }
+
+    pub fn precondition_failed(message: impl Display) -> Self {
+        Self::new(StatusCode::PRECONDITION_FAILED, message)
+    }
+
+    pub fn too_large(message: impl Display) -> Self {
+        Self::new(StatusCode::PAYLOAD_TOO_LARGE, message)
+    }
+
+    pub fn throttled(message: impl Display) -> Self {
+        Self::new(StatusCode::TOO_MANY_REQUESTS, message)
+    }
+
+    pub fn bad_gateway(message: impl Display) -> Self {
+        Self::new(StatusCode::BAD_GATEWAY, message)
+    }
+
+    pub fn unavailable(error: &dyn Display) -> Self {
+        tracing::error!(%error, "a store or service failed");
+        Self::new(StatusCode::SERVICE_UNAVAILABLE, UNAVAILABLE)
+    }
+
+    #[must_use]
+    pub const fn status(&self) -> StatusCode {
+        self.status
+    }
+
+    #[must_use]
+    pub fn message(&self) -> &str {
+        &self.message
+    }
+}
+
+impl std::fmt::Display for ApiError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for ApiError {}
+
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response {
+        (
+            self.status,
+            Json(ErrorBody {
+                error: self.message,
+            }),
+        )
+            .into_response()
+    }
+}
+
+impl From<PlatformError> for ApiError {
+    fn from(error: PlatformError) -> Self {
+        Self::unavailable(&error)
+    }
+}
+
+impl From<AccountsError> for ApiError {
+    fn from(error: AccountsError) -> Self {
+        match error {
+            AccountsError::NotFound | AccountsError::Deleted => Self::not_found(error),
+            AccountsError::AlreadyExists | AccountsError::NotDeleted => Self::conflict(error),
+            AccountsError::WrongPassword => Self::unauthorized(error),
+            AccountsError::InvalidToken => Self::bad_request(error),
+            AccountsError::Throttled { .. } => Self::throttled(error),
+            AccountsError::Backend(_) => Self::unavailable(&error),
+        }
+    }
+}
+
+impl From<OAuthStoreError> for ApiError {
+    fn from(error: OAuthStoreError) -> Self {
+        match error {
+            OAuthStoreError::ClientNotFound | OAuthStoreError::GrantNotFound => {
+                Self::not_found(error)
+            }
+            OAuthStoreError::ClientExists => Self::conflict(error),
+            OAuthStoreError::Backend(_) => Self::unavailable(&error),
+        }
+    }
+}
+
+impl From<SubscriptionError> for ApiError {
+    fn from(error: SubscriptionError) -> Self {
+        match error {
+            SubscriptionError::NotFound => Self::not_found(error),
+            SubscriptionError::Backend(_) => Self::unavailable(&error),
+        }
+    }
+}
+
+impl From<ChangeLogError> for ApiError {
+    fn from(error: ChangeLogError) -> Self {
+        Self::unavailable(&error)
+    }
+}
+
+impl From<MailError> for ApiError {
+    fn from(error: MailError) -> Self {
+        match error {
+            MailError::NotFound | MailError::AttachmentNotFound => Self::not_found(error),
+            MailError::Rejected(_) => Self::bad_gateway(error),
+            MailError::Unparsed { .. } => Self::bad_request(error),
+            MailError::Backend(_) => Self::unavailable(&error),
+        }
+    }
+}
+
+impl From<DriveError> for ApiError {
+    fn from(error: DriveError) -> Self {
+        match error {
+            DriveError::NotFound | DriveError::UploadNotFound => Self::not_found(error),
+            DriveError::NameTaken
+            | DriveError::NotAFolder
+            | DriveError::Cycle
+            | DriveError::UploadIncomplete => Self::conflict(error),
+            DriveError::QuotaExceeded => Self::too_large(error),
+            DriveError::Backend(_) => Self::unavailable(&error),
+        }
+    }
+}
+
+impl From<CalendarError> for ApiError {
+    fn from(error: CalendarError) -> Self {
+        match error {
+            CalendarError::NotFound => Self::not_found(error),
+            CalendarError::NotInvited => Self::conflict(error),
+            CalendarError::Backend(_) => Self::unavailable(&error),
+        }
+    }
+}
+
+impl From<ContactsError> for ApiError {
+    fn from(error: ContactsError) -> Self {
+        match error {
+            ContactsError::NotFound | ContactsError::GroupNotFound => Self::not_found(error),
+            ContactsError::EtagMismatch => Self::precondition_failed(error),
+            ContactsError::Backend(_) => Self::unavailable(&error),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

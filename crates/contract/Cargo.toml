@@ -5,10 +5,10 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
-async-trait = "0.1.92"
+async-trait.workspace = true
 base32 = "0.5.1"
-base64 = "0.23.1"
-bytes = "1.12.2"
+base64.workspace = true
+bytes.workspace = true
 email_address = { version = "0.3.0", default-features = false }
 futures-core = "0.3.34"
 imagesize = { version = "0.15.0", default-features = false, features = ["webp"] }
@@ -16,7 +16,7 @@ jiff = { workspace = true, features = ["tzdb-bundle-always"] }
 mail-parser = { version = "1.0.5", features = ["full_encoding"] }
 mime = "0.3.18"
 thiserror.workspace = true
-url = "2.5.9"
+url.workspace = true
 winnow = { version = "1.0.5", default-features = false, features = ["std", "ascii"] }
 
 [lints]

@@ -8,9 +8,14 @@ license = "AGPL-3.0-or-later"
 publish = false
 
 [workspace.dependencies]
+async-trait = "0.1.92"
+base64 = "0.23.1"
+bytes = "1.12.2"
 jiff = { version = "1", default-features = false, features = ["std"] }
+metis-gateway-contract = { path = "crates/contract" }
 serde = { version = "1", features = ["derive"] }
 thiserror = "2"
+url = "2.5.9"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

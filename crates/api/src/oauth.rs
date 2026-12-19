@@ -1,0 +1,1096 @@
+use std::sync::Arc;
+
+use axum::Form;
+use axum::Json;
+use axum::extract::State;
+use axum::http::header::{CACHE_CONTROL, WWW_AUTHENTICATE};
+use axum::http::{HeaderMap, HeaderValue, StatusCode};
+use axum::response::{IntoResponse, Redirect, Response};
+use axum_extra::extract::CookieJar;
+use axum_extra::extract::cookie::{Cookie, SameSite};
+use axum_extra::headers::authorization::Basic;
+use axum_extra::headers::{Authorization, HeaderMapExt};
+use metis_gateway_contract::account::{
+    AccountName, AccountsError, LINK_TOKEN_PREFIX, MIN_PASSWORD_CHARS, Password, PasswordToken,
+};
+use metis_gateway_contract::id::{AccountId, ClientId};
+use metis_gateway_contract::oauth::{
+    Access, Authorization as Granted, AuthorizationCode, Client, ClientAccess, ClientToken, Grant,
+    RedirectUri, Refreshed, Scope, ScopeSet, TokenPair,
+};
+use serde::{Deserialize, Serialize};
+use utoipa::{IntoParams, ToSchema};
+
+use crate::error::ApiError;
+use crate::extract::Params;
+use crate::gateway::Gateway;
+use crate::metrics;
+use crate::pages::{
+    self, CodesPage, ConsentPage, Icon, PasswordPage, Permission, SignInPage, Wait,
+};
+use crate::session::{self, Consent, SIGN_IN_COOKIE, SignIn, SignInClaim};
+use crate::settings::encode_x;
+use crate::token::{
+    self, ACCESS_LABEL, ACCESS_LIFETIME, ACCESS_PREFIX, CLIENT_TOKEN_LIFETIME, CLIENT_TOKEN_PREFIX,
+    CODE_LIFETIME, CODE_PREFIX, CONSENT_LIFETIME, REFRESH_LABEL, REFRESH_PREFIX, SIGN_IN_LIFETIME,
+};
+
+const WRONG_SIGN_IN: &str = "The account name or password is wrong.";
+const EXPIRED_CONSENT: &str = "This sign-in has expired. Start again from the app.";
+
+#[derive(Debug, Default, Clone, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct AuthorizeParams {
+    response_type: Option<String>,
+    client_id: Option<String>,
+    redirect_uri: Option<String>,
+    state: Option<String>,
+    scope: Option<String>,
+}
+
+#[derive(Debug, Default, Deserialize, ToSchema)]
+pub struct AuthorizeForm {
+    action: String,
+    response_type: Option<String>,
+    client_id: Option<String>,
+    redirect_uri: Option<String>,
+    state: Option<String>,
+    scope: Option<String>,
+    name: Option<String>,
+    password: Option<String>,
+    consent: Option<String>,
+}
+
+impl AuthorizeForm {
+    fn params(&self) -> AuthorizeParams {
+        AuthorizeParams {
+            response_type: self.response_type.clone(),
+            client_id: self.client_id.clone(),
+            redirect_uri: self.redirect_uri.clone(),
+            state: self.state.clone(),
+            scope: self.scope.clone(),
+        }
+    }
+}
+
+#[derive(Debug)]
+struct Authorize {
+    client: Client,
+    redirect_uri: RedirectUri,
+    state: String,
+    scopes: ScopeSet,
+    scope: String,
+}
+
+#[derive(Debug)]
+enum Refusal {
+    Page(&'static str),
+    Redirect(Box<RedirectRefusal>),
+    Failed(ApiError),
+}
+
+#[derive(Debug)]
+struct RedirectRefusal {
+    to: RedirectUri,
+    state: Option<String>,
+    error: &'static str,
+    description: &'static str,
+}
+
+impl From<ApiError> for Refusal {
+    fn from(error: ApiError) -> Self {
+        Self::Failed(error)
+    }
+}
+
+impl IntoResponse for Refusal {
+    fn into_response(self) -> Response {
+        match self {
+            Self::Page(text) => pages::message(
+                StatusCode::BAD_REQUEST,
+                Icon::Alert,
+                "Sign-in refused",
+                text,
+            ),
+            Self::Redirect(refusal) => {
+                let mut pairs = vec![
+                    ("error", refusal.error),
+                    ("error_description", refusal.description),
+                ];
+                if let Some(state) = refusal.state.as_deref() {
+                    pairs.push(("state", state));
+                }
+                redirect(&refusal.to, &pairs)
+            }
+            Self::Failed(error) => pages::message(
+                error.status(),
+                if error.status() == StatusCode::SERVICE_UNAVAILABLE {
+                    Icon::Unavailable
+                } else {
+                    Icon::Alert
+                },
+                "Something went wrong",
+                error.message(),
+            ),
+        }
+    }
+}
+
+fn redirect(to: &RedirectUri, pairs: &[(&str, &str)]) -> Response {
+    let Ok(mut url) = url::Url::parse(to.as_str()) else {
+        return pages::message(
+            StatusCode::BAD_REQUEST,
+            Icon::Alert,
+            "Sign-in refused",
+            "The client's redirect address cannot be read.",
+        );
+    };
+    url.query_pairs_mut().extend_pairs(pairs);
+    Redirect::to(url.as_str()).into_response()
+}
+
+async fn validate(gateway: &Gateway, params: &AuthorizeParams) -> Result<Authorize, Refusal> {
+    let client_id = params
+        .client_id
+        .as_deref()
+        .and_then(|id| id.parse::<ClientId>().ok())
+        .ok_or(Refusal::Page(
+            "The app is not registered with this gateway.",
+        ))?;
+    let client = gateway
+        .oauth
+        .client(&client_id)
+        .await
+        .map_err(ApiError::from)?
+        .ok_or(Refusal::Page(
+            "The app is not registered with this gateway.",
+        ))?;
+    let registered = client.redirect_uri.clone().ok_or(Refusal::Page(
+        "The app cannot sign in until its redirect address is set.",
+    ))?;
+    if let Some(given) = params.redirect_uri.as_deref()
+        && given != registered.as_str()
+    {
+        return Err(Refusal::Page(
+            "The redirect address does not match the app's registered one.",
+        ));
+    }
+    let refuse = |error, description| {
+        Refusal::Redirect(Box::new(RedirectRefusal {
+            to: registered.clone(),
+            state: params.state.clone(),
+            error,
+            description,
+        }))
+    };
+    if params.response_type.as_deref() != Some("code") {
+        return Err(refuse(
+            "unsupported_response_type",
+            "Only the code response type is served.",
+        ));
+    }
+    let state = params
+        .state
+        .clone()
+        .filter(|state| !state.is_empty())
+        .ok_or_else(|| refuse("invalid_request", "The state parameter is required."))?;
+    let scope = params.scope.clone().unwrap_or_default();
+    let scopes = scope
+        .parse::<ScopeSet>()
+        .ok()
+        .filter(|scopes| {
+            scopes.iter().all(|scope| {
+                scope
+                    .resource()
+                    .is_some_and(|resource| gateway.serves(resource))
+            })
+        })
+        .ok_or_else(|| {
+            refuse(
+                "invalid_scope",
+                "The scopes name resources this gateway does not serve.",
+            )
+        })?;
+    Ok(Authorize {
+        client,
+        redirect_uri: registered,
+        state,
+        scopes,
+        scope,
+    })
+}
+
+async fn signed_in(gateway: &Gateway, jar: &CookieJar) -> Result<Option<AccountId>, ApiError> {
+    let Some(claim) = jar
+        .get(SIGN_IN_COOKIE)
+        .and_then(|cookie| SignInClaim::read(cookie.value(), gateway.platform.now()).ok())
+    else {
+        return Ok(None);
+    };
+    match gateway.accounts.profile(claim.account()).await {
+        Ok(profile) => Ok(claim
+            .verify(&gateway.settings.token_key, &profile.credential_stamp)
+            .ok()
+            .map(|sign_in| sign_in.account)),
+        Err(AccountsError::NotFound | AccountsError::Deleted) => Ok(None),
+        Err(error) => Err(error.into()),
+    }
+}
+
+fn sign_in_cookie(value: &str) -> Cookie<'static> {
+    let written = format!(
+        "{SIGN_IN_COOKIE}={value}; Max-Age={}; Path=/; HttpOnly; Secure; SameSite=Lax",
+        SIGN_IN_LIFETIME.as_secs()
+    );
+    Cookie::parse(written).unwrap_or_else(|_| {
+        Cookie::build((SIGN_IN_COOKIE, value.to_owned()))
+            .path("/")
+            .http_only(true)
+            .secure(true)
+            .same_site(SameSite::Lax)
+            .build()
+    })
+}
+
+fn sign_in_page(
+    gateway: &Gateway,
+    request: &Authorize,
+    error: Option<&str>,
+    wait: Option<Wait>,
+    name: &str,
+) -> Response {
+    pages::page(
+        if wait.is_some() {
+            StatusCode::TOO_MANY_REQUESTS
+        } else if error.is_some() {
+            StatusCode::UNAUTHORIZED
+        } else {
+            StatusCode::OK
+        },
+        &SignInPage {
+            domain: gateway.settings.domain.as_str(),
+            client_name: request.client.name.as_str(),
+            error,
+            wait,
+            name,
+            client_id: request.client.id.as_str(),
+            redirect_uri: request.redirect_uri.as_str(),
+            state: &request.state,
+            scope: &request.scope,
+        },
+    )
+}
+
+async fn issue_code(
+    gateway: &Gateway,
+    client: ClientId,
+    account: AccountId,
+    redirect_uri: RedirectUri,
+    state: &str,
+    scopes: ScopeSet,
+) -> Result<Response, ApiError> {
+    let code = token::random(gateway.platform.as_ref(), CODE_PREFIX)?;
+    gateway
+        .oauth
+        .save_code(AuthorizationCode {
+            code: token::hash(&code),
+            authorization: Granted {
+                client,
+                account,
+                scopes,
+            },
+            redirect_uri: redirect_uri.clone(),
+            expires_at: token::after(gateway.platform.now(), CODE_LIFETIME),
+        })
+        .await?;
+    Ok(redirect(
+        &redirect_uri,
+        &[("code", &code), ("state", state)],
+    ))
+}
+
+async fn continue_as(
+    gateway: &Gateway,
+    request: Authorize,
+    account: AccountId,
+) -> Result<Response, ApiError> {
+    let granted = gateway
+        .oauth
+        .grant(&request.client.id, &account)
+        .await?
+        .map(|grant| grant.authorization.scopes);
+    if granted
+        .as_ref()
+        .is_some_and(|granted| request.scopes.is_subset(granted))
+    {
+        return issue_code(
+            gateway,
+            request.client.id,
+            account,
+            request.redirect_uri,
+            &request.state,
+            request.scopes,
+        )
+        .await;
+    }
+    let profile = gateway.accounts.profile(&account).await?;
+    let email = format!(
+        "{}@{}",
+        profile.identity.name.as_str(),
+        gateway.settings.domain.as_str()
+    );
+    let scopes = request
+        .scopes
+        .iter()
+        .filter(|scope| {
+            !granted
+                .as_ref()
+                .is_some_and(|granted| granted.contains(*scope))
+        })
+        .map(Permission::of)
+        .collect();
+    let consent = session::consent_value(
+        &gateway.settings.token_key,
+        &Consent {
+            client: request.client.id.clone(),
+            account,
+            redirect_uri: request.redirect_uri.clone(),
+            state: request.state.clone(),
+            scopes: request.scopes.clone(),
+            expires_at: token::after(gateway.platform.now(), CONSENT_LIFETIME),
+        },
+    );
+    let back_to = url::Url::parse(request.redirect_uri.as_str())
+        .ok()
+        .and_then(|url| url.host_str().map(str::to_owned))
+        .unwrap_or_else(|| request.redirect_uri.as_str().to_owned());
+    Ok(pages::page(
+        StatusCode::OK,
+        &ConsentPage {
+            client_name: request.client.name.as_str(),
+            email: &email,
+            access: scopes,
+            back_to: &back_to,
+            consent: &consent,
+            client_id: request.client.id.as_str(),
+            redirect_uri: request.redirect_uri.as_str(),
+            state: &request.state,
+            scope: &request.scope,
+        },
+    ))
+}
+
+#[utoipa::path(
+    get,
+    path = "/oauth/authorize",
+    params(AuthorizeParams),
+    responses(
+        (status = 200, description = "The sign-in or consent page", content_type = "text/html"),
+        (status = 303, description = "Back to the client with a code or an error"),
+        (status = 400, description = "The client or its redirect address is refused", content_type = "text/html"),
+    ),
+    tag = "oauth"
+)]
+pub async fn authorize(
+    State(gateway): State<Arc<Gateway>>,
+    jar: CookieJar,
+    Params(params): Params<AuthorizeParams>,
+) -> Response {
+    let request = match validate(&gateway, &params).await {
+        Ok(request) => request,
+        Err(refusal) => return refusal.into_response(),
+    };
+    let account = match signed_in(&gateway, &jar).await {
+        Ok(account) => account,
+        Err(error) => return Refusal::Failed(error).into_response(),
+    };
+    match account {
+        Some(account) => continue_as(&gateway, request, account)
+            .await
+            .unwrap_or_else(|error| Refusal::Failed(error).into_response()),
+        None => sign_in_page(&gateway, &request, None, None, ""),
+    }
+}
+
+#[utoipa::path(
+    post,
+    path = "/oauth/authorize",
+    request_body(content = AuthorizeForm, content_type = "application/x-www-form-urlencoded"),
+    responses(
+        (status = 200, description = "The consent or sign-in page", content_type = "text/html"),
+        (status = 303, description = "Back to the client with a code or an error"),
+        (status = 400, description = "The request is refused", content_type = "text/html"),
+        (status = 401, description = "The name or password is wrong", content_type = "text/html"),
+        (status = 429, description = "Too many failed attempts", content_type = "text/html"),
+    ),
+    tag = "oauth"
+)]
+pub async fn authorize_form(
+    State(gateway): State<Arc<Gateway>>,
+    jar: CookieJar,
+    Form(form): Form<AuthorizeForm>,
+) -> Response {
+    match form.action.as_str() {
+        "allow" | "deny" => decide(&gateway, &form)
+            .await
+            .unwrap_or_else(|error| Refusal::Failed(error).into_response()),
+        "sign_in" => sign_in(&gateway, jar, &form).await,
+        "switch" => match validate(&gateway, &form.params()).await {
+            Ok(request) => (
+                jar.remove(Cookie::build(SIGN_IN_COOKIE).path("/").build()),
+                sign_in_page(&gateway, &request, None, None, ""),
+            )
+                .into_response(),
+            Err(refusal) => refusal.into_response(),
+        },
+        _ => pages::message(
+            StatusCode::BAD_REQUEST,
+            Icon::Alert,
+            "Sign-in refused",
+            "The form asked for something this page does not do.",
+        ),
+    }
+}
+
+async fn sign_in(gateway: &Gateway, jar: CookieJar, form: &AuthorizeForm) -> Response {
+    let request = match validate(gateway, &form.params()).await {
+        Ok(request) => request,
+        Err(refusal) => return refusal.into_response(),
+    };
+    let typed = form.name.as_deref().unwrap_or_default();
+    let credentials = (
+        typed.parse::<AccountName>(),
+        form.password
+            .as_deref()
+            .unwrap_or_default()
+            .parse::<Password>(),
+    );
+    let (Ok(name), Ok(password)) = credentials else {
+        return sign_in_page(gateway, &request, Some(WRONG_SIGN_IN), None, typed);
+    };
+    let account = match gateway.accounts.sign_in(&name, &password).await {
+        Ok(account) => account,
+        Err(AccountsError::Throttled { until }) => {
+            let wait = Wait::between(gateway.platform.now(), until);
+            return sign_in_page(gateway, &request, None, Some(wait), typed);
+        }
+        Err(AccountsError::Backend(error)) => {
+            return Refusal::Failed(ApiError::unavailable(&error)).into_response();
+        }
+        Err(_) => {
+            metrics::sign_in_failure();
+            return sign_in_page(gateway, &request, Some(WRONG_SIGN_IN), None, typed);
+        }
+    };
+    let stamp = match gateway.accounts.profile(&account).await {
+        Ok(profile) => profile.credential_stamp,
+        Err(error) => return Refusal::Failed(error.into()).into_response(),
+    };
+    let value = session::sign_in_value(
+        &gateway.settings.token_key,
+        &SignIn {
+            account: account.clone(),
+            expires_at: token::after(gateway.platform.now(), SIGN_IN_LIFETIME),
+        },
+        &stamp,
+    );
+    let jar = jar.add(sign_in_cookie(&value));
+    match continue_as(gateway, request, account).await {
+        Ok(response) => (jar, response).into_response(),
+        Err(error) => Refusal::Failed(error).into_response(),
+    }
+}
+
+async fn decide(gateway: &Gateway, form: &AuthorizeForm) -> Result<Response, ApiError> {
+    let Some(consent) = form.consent.as_deref().and_then(|value| {
+        session::read_consent(&gateway.settings.token_key, value, gateway.platform.now()).ok()
+    }) else {
+        return Ok(pages::message(
+            StatusCode::BAD_REQUEST,
+            Icon::Expired,
+            "Sign-in expired",
+            EXPIRED_CONSENT,
+        ));
+    };
+    if form.action == "deny" {
+        return Ok(redirect(
+            &consent.redirect_uri,
+            &[
+                ("error", "access_denied"),
+                ("error_description", "The user denied access."),
+                ("state", &consent.state),
+            ],
+        ));
+    }
+    issue_code(
+        gateway,
+        consent.client,
+        consent.account,
+        consent.redirect_uri,
+        &consent.state,
+        consent.scopes,
+    )
+    .await
+}
+
+#[derive(Debug, Default, Deserialize, ToSchema)]
+pub struct TokenForm {
+    grant_type: Option<String>,
+    code: Option<String>,
+    redirect_uri: Option<String>,
+    refresh_token: Option<String>,
+    scope: Option<String>,
+    client_id: Option<String>,
+    client_secret: Option<String>,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct TokenResponse {
+    access_token: String,
+    token_type: &'static str,
+    expires_in: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    refresh_token: Option<String>,
+    scope: String,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct OAuthErrorBody {
+    error: &'static str,
+    error_description: String,
+}
+
+#[derive(Debug)]
+pub struct OAuthError {
+    status: StatusCode,
+    body: OAuthErrorBody,
+}
+
+impl OAuthError {
+    fn new(error: &'static str, description: impl Into<String>) -> Self {
+        Self {
+            status: if error == "invalid_client" {
+                StatusCode::UNAUTHORIZED
+            } else {
+                StatusCode::BAD_REQUEST
+            },
+            body: OAuthErrorBody {
+                error,
+                error_description: description.into(),
+            },
+        }
+    }
+}
+
+impl From<ApiError> for OAuthError {
+    fn from(error: ApiError) -> Self {
+        Self {
+            status: error.status(),
+            body: OAuthErrorBody {
+                error: "server_error",
+                error_description: error.message().to_owned(),
+            },
+        }
+    }
+}
+
+impl IntoResponse for OAuthError {
+    fn into_response(self) -> Response {
+        let mut response = (self.status, Json(self.body)).into_response();
+        response
+            .headers_mut()
+            .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+        if self.status == StatusCode::UNAUTHORIZED {
+            response
+                .headers_mut()
+                .insert(WWW_AUTHENTICATE, HeaderValue::from_static("Basic"));
+        }
+        response
+    }
+}
+
+fn form_decoded(value: &str) -> String {
+    url::form_urlencoded::parse(format!("v={value}").as_bytes())
+        .next()
+        .map_or_default(|(_, decoded)| decoded.into_owned())
+}
+
+async fn authenticate(
+    gateway: &Gateway,
+    headers: &HeaderMap,
+    form: &TokenForm,
+) -> Result<Client, OAuthError> {
+    let (id, secret) = match headers.typed_get::<Authorization<Basic>>() {
+        Some(Authorization(basic)) => (
+            form_decoded(basic.username()),
+            form_decoded(basic.password()),
+        ),
+        None => (
+            form.client_id.clone().unwrap_or_default(),
+            form.client_secret.clone().unwrap_or_default(),
+        ),
+    };
+    let refused = || OAuthError::new("invalid_client", "The client id or secret is wrong.");
+    let id = id.parse::<ClientId>().map_err(|_| refused())?;
+    let client = gateway
+        .oauth
+        .client(&id)
+        .await
+        .map_err(ApiError::from)?
+        .ok_or_else(refused)?;
+    if token::same(token::hash(&secret).bytes(), client.secret.bytes()) {
+        Ok(client)
+    } else {
+        Err(refused())
+    }
+}
+
+fn merged(left: &ScopeSet, right: &ScopeSet) -> ScopeSet {
+    ScopeSet::new(left.iter().chain(right.iter())).unwrap_or_else(|_| left.clone())
+}
+
+fn bearer(access: String, expires_in: i64, refresh: Option<String>, scopes: &ScopeSet) -> Response {
+    let mut response = Json(TokenResponse {
+        access_token: access,
+        token_type: "Bearer",
+        expires_in,
+        refresh_token: refresh,
+        scope: scopes.to_string(),
+    })
+    .into_response();
+    response
+        .headers_mut()
+        .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response
+}
+
+#[utoipa::path(
+    post,
+    path = "/oauth/token",
+    request_body(content = TokenForm, content_type = "application/x-www-form-urlencoded"),
+    responses(
+        (status = 200, description = "Tokens", body = TokenResponse),
+        (status = 400, description = "The grant is refused", body = OAuthErrorBody),
+        (status = 401, description = "The client id or secret is wrong", body = OAuthErrorBody),
+    ),
+    security(("client" = [])),
+    tag = "oauth"
+)]
+pub async fn token_endpoint(
+    State(gateway): State<Arc<Gateway>>,
+    headers: HeaderMap,
+    Form(form): Form<TokenForm>,
+) -> Result<Response, OAuthError> {
+    let client = authenticate(&gateway, &headers, &form).await?;
+    match form.grant_type.as_deref() {
+        Some("authorization_code") => exchange_code(&gateway, &client, &form).await,
+        Some("refresh_token") => refresh(&gateway, &client, &form).await,
+        Some("client_credentials") => client_credentials(&gateway, &client, &form).await,
+        _ => Err(OAuthError::new(
+            "unsupported_grant_type",
+            "The grant type is not one this gateway serves.",
+        )),
+    }
+}
+
+async fn exchange_code(
+    gateway: &Gateway,
+    client: &Client,
+    form: &TokenForm,
+) -> Result<Response, OAuthError> {
+    let refused = || OAuthError::new("invalid_grant", "The code is wrong, used or expired.");
+    let presented = form.code.as_deref().unwrap_or_default();
+    let code = gateway
+        .oauth
+        .take_code(&token::hash(presented))
+        .await
+        .map_err(ApiError::from)?
+        .ok_or_else(refused)?;
+    let now = gateway.platform.now();
+    if code.expires_at <= now
+        || code.authorization.client != client.id
+        || form.redirect_uri.as_deref() != Some(code.redirect_uri.as_str())
+    {
+        return Err(refused());
+    }
+    let access = token::random(gateway.platform.as_ref(), ACCESS_PREFIX).map_err(ApiError::from)?;
+    let refresh =
+        token::random(gateway.platform.as_ref(), REFRESH_PREFIX).map_err(ApiError::from)?;
+    let tokens = TokenPair {
+        access: token::hash(&access),
+        access_expires_at: token::after(now, ACCESS_LIFETIME),
+        refresh: token::hash(&refresh),
+    };
+    let account = code.authorization.account.clone();
+    let existing = gateway
+        .oauth
+        .grant(&client.id, &account)
+        .await
+        .map_err(ApiError::from)?;
+    let scopes = if let Some(grant) = existing {
+        let scopes = merged(&grant.authorization.scopes, &code.authorization.scopes);
+        gateway
+            .oauth
+            .extend_grant(&grant.id, scopes.clone(), tokens)
+            .await
+            .map_err(ApiError::from)?;
+        scopes
+    } else {
+        let scopes = code.authorization.scopes.clone();
+        let id = token::new_id(gateway.platform.as_ref())
+            .map_err(ApiError::from)?
+            .parse()
+            .map_err(|error| ApiError::invalid("grant id", error))?;
+        gateway
+            .oauth
+            .create_grant(
+                Grant {
+                    id,
+                    authorization: code.authorization,
+                    created_at: now,
+                },
+                tokens,
+            )
+            .await
+            .map_err(ApiError::from)?;
+        scopes
+    };
+    Ok(bearer(
+        access,
+        ACCESS_LIFETIME.as_secs(),
+        Some(refresh),
+        &scopes,
+    ))
+}
+
+async fn refresh(
+    gateway: &Gateway,
+    client: &Client,
+    form: &TokenForm,
+) -> Result<Response, OAuthError> {
+    let refused = || OAuthError::new("invalid_grant", "The refresh token is unknown or revoked.");
+    let old = form
+        .refresh_token
+        .as_deref()
+        .filter(|old| old.starts_with(REFRESH_PREFIX))
+        .ok_or_else(refused)?;
+    let key = &gateway.settings.token_key;
+    let access = token::derived(key, ACCESS_PREFIX, ACCESS_LABEL, old);
+    let refresh = token::derived(key, REFRESH_PREFIX, REFRESH_LABEL, old);
+    let now = gateway.platform.now();
+    let next = TokenPair {
+        access: token::hash(&access),
+        access_expires_at: token::after(now, ACCESS_LIFETIME),
+        refresh: token::hash(&refresh),
+    };
+    let granted: Access = match gateway
+        .oauth
+        .refresh(&token::hash(old), next, now)
+        .await
+        .map_err(ApiError::from)?
+    {
+        Refreshed::Rotated(access) | Refreshed::Repeated(access) => access,
+        Refreshed::Reused { grant } => {
+            gateway
+                .oauth
+                .revoke_grant(&grant)
+                .await
+                .map_err(ApiError::from)?;
+            return Err(refused());
+        }
+        Refreshed::Unknown => return Err(refused()),
+    };
+    if granted.authorization.client != client.id {
+        return Err(refused());
+    }
+    Ok(bearer(
+        access,
+        granted.expires_at.duration_since(now).as_secs(),
+        Some(refresh),
+        &granted.authorization.scopes,
+    ))
+}
+
+async fn client_credentials(
+    gateway: &Gateway,
+    client: &Client,
+    form: &TokenForm,
+) -> Result<Response, OAuthError> {
+    if form
+        .scope
+        .as_deref()
+        .is_some_and(|scope| scope.trim() != Scope::Subscriptions.as_str())
+    {
+        return Err(OAuthError::new(
+            "invalid_scope",
+            "A client token carries only the subscriptions scope.",
+        ));
+    }
+    let presented =
+        token::random(gateway.platform.as_ref(), CLIENT_TOKEN_PREFIX).map_err(ApiError::from)?;
+    gateway
+        .oauth
+        .save_client_token(ClientToken {
+            token: token::hash(&presented),
+            access: ClientAccess {
+                client: client.id.clone(),
+                expires_at: token::after(gateway.platform.now(), CLIENT_TOKEN_LIFETIME),
+            },
+        })
+        .await
+        .map_err(ApiError::from)?;
+    let scopes = ScopeSet::new([Scope::Subscriptions])
+        .map_err(|error| OAuthError::from(ApiError::invalid("scope", error)))?;
+    Ok(bearer(
+        presented,
+        CLIENT_TOKEN_LIFETIME.as_secs(),
+        None,
+        &scopes,
+    ))
+}
+
+#[derive(Debug, Default, Deserialize, ToSchema)]
+pub struct RevokeForm {
+    token: Option<String>,
+    client_id: Option<String>,
+    client_secret: Option<String>,
+}
+
+#[utoipa::path(
+    post,
+    path = "/oauth/revoke",
+    request_body(content = RevokeForm, content_type = "application/x-www-form-urlencoded"),
+    responses(
+        (status = 200, description = "The token is revoked, or was never valid"),
+        (status = 401, description = "The client id or secret is wrong", body = OAuthErrorBody),
+    ),
+    security(("client" = [])),
+    tag = "oauth"
+)]
+pub async fn revoke(
+    State(gateway): State<Arc<Gateway>>,
+    headers: HeaderMap,
+    Form(form): Form<RevokeForm>,
+) -> Result<StatusCode, OAuthError> {
+    let as_token_form = TokenForm {
+        client_id: form.client_id.clone(),
+        client_secret: form.client_secret.clone(),
+        ..TokenForm::default()
+    };
+    authenticate(&gateway, &headers, &as_token_form).await?;
+    if let Some(presented) = form.token.as_deref() {
+        gateway
+            .oauth
+            .revoke_token(&token::hash(presented))
+            .await
+            .map_err(ApiError::from)?;
+    }
+    Ok(StatusCode::OK)
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct Metadata {
+    issuer: String,
+    authorization_endpoint: String,
+    token_endpoint: String,
+    revocation_endpoint: String,
+    jwks_uri: String,
+    scopes_supported: Vec<&'static str>,
+    response_types_supported: [&'static str; 1],
+    grant_types_supported: [&'static str; 3],
+    token_endpoint_auth_methods_supported: [&'static str; 2],
+    revocation_endpoint_auth_methods_supported: [&'static str; 2],
+}
+
+const AUTH_METHODS: [&str; 2] = ["client_secret_basic", "client_secret_post"];
+
+#[utoipa::path(
+    get,
+    path = "/.well-known/oauth-authorization-server",
+    responses((status = 200, description = "OAuth server metadata", body = Metadata)),
+    tag = "oauth"
+)]
+pub async fn metadata(State(gateway): State<Arc<Gateway>>) -> Json<Metadata> {
+    let settings = &gateway.settings;
+    let mut scopes: Vec<&'static str> = gateway
+        .resources()
+        .into_iter()
+        .map(|resource| Scope::from(resource).as_str())
+        .collect();
+    scopes.push(Scope::Subscriptions.as_str());
+    Json(Metadata {
+        issuer: settings.url(""),
+        authorization_endpoint: settings.url("/oauth/authorize"),
+        token_endpoint: settings.url("/oauth/token"),
+        revocation_endpoint: settings.url("/oauth/revoke"),
+        jwks_uri: settings.url("/.well-known/jwks.json"),
+        scopes_supported: scopes,
+        response_types_supported: ["code"],
+        grant_types_supported: ["authorization_code", "refresh_token", "client_credentials"],
+        token_endpoint_auth_methods_supported: AUTH_METHODS,
+        revocation_endpoint_auth_methods_supported: AUTH_METHODS,
+    })
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct Jwk {
+    kty: &'static str,
+    crv: &'static str,
+    x: String,
+    kid: String,
+    #[serde(rename = "use")]
+    usage: &'static str,
+    alg: &'static str,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct Jwks {
+    keys: Vec<Jwk>,
+}
+
+#[utoipa::path(
+    get,
+    path = "/.well-known/jwks.json",
+    responses((status = 200, description = "The keys notifications are signed with", body = Jwks)),
+    tag = "oauth"
+)]
+pub async fn jwks(State(gateway): State<Arc<Gateway>>) -> Json<Jwks> {
+    Json(Jwks {
+        keys: gateway
+            .settings
+            .signing_keys
+            .all()
+            .iter()
+            .map(|pair| Jwk {
+                kty: "OKP",
+                crv: "Ed25519",
+                x: encode_x(&pair.public),
+                kid: pair.id.clone(),
+                usage: "sig",
+                alg: "EdDSA",
+            })
+            .collect(),
+    })
+}
+
+#[derive(Debug, Default, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct PasswordParams {
+    token: Option<String>,
+}
+
+#[utoipa::path(
+    get,
+    path = "/account/password",
+    params(PasswordParams),
+    responses((status = 200, description = "The password page", content_type = "text/html")),
+    tag = "pages"
+)]
+pub async fn password_page(
+    State(gateway): State<Arc<Gateway>>,
+    Params(params): Params<PasswordParams>,
+) -> Response {
+    pages::page(
+        StatusCode::OK,
+        &PasswordPage {
+            domain: gateway.settings.domain.as_str(),
+            error: None,
+            wait: None,
+            name: "",
+            token: params.token.as_deref().unwrap_or_default(),
+            from_link: params
+                .token
+                .as_deref()
+                .is_some_and(|token| token.starts_with(LINK_TOKEN_PREFIX)),
+            min_chars: MIN_PASSWORD_CHARS,
+        },
+    )
+}
+
+#[derive(Debug, Default, Deserialize, ToSchema)]
+pub struct PasswordForm {
+    name: Option<String>,
+    token: Option<String>,
+    password: Option<String>,
+}
+
+#[utoipa::path(
+    post,
+    path = "/account/password",
+    request_body(content = PasswordForm, content_type = "application/x-www-form-urlencoded"),
+    responses(
+        (status = 200, description = "The new recovery codes", content_type = "text/html"),
+        (status = 400, description = "The name, token or password is refused", content_type = "text/html"),
+        (status = 429, description = "Too many failed attempts", content_type = "text/html"),
+    ),
+    tag = "pages"
+)]
+pub async fn set_password(
+    State(gateway): State<Arc<Gateway>>,
+    Form(form): Form<PasswordForm>,
+) -> Response {
+    let name = form.name.as_deref().unwrap_or_default();
+    let presented = form.token.as_deref().unwrap_or_default();
+    let domain = gateway.settings.domain.as_str();
+    let refuse = |status: StatusCode, error: Option<&str>, wait: Option<Wait>| {
+        pages::page(
+            status,
+            &PasswordPage {
+                domain,
+                error,
+                wait,
+                name,
+                token: presented,
+                from_link: presented.starts_with(LINK_TOKEN_PREFIX),
+                min_chars: MIN_PASSWORD_CHARS,
+            },
+        )
+    };
+    let wrong = Some("The account name, link or recovery code is wrong, used or expired.");
+    let (Ok(account), Ok(secret)) = (
+        name.parse::<AccountName>(),
+        presented.parse::<PasswordToken>(),
+    ) else {
+        return refuse(StatusCode::BAD_REQUEST, wrong, None);
+    };
+    let password = match form
+        .password
+        .as_deref()
+        .unwrap_or_default()
+        .parse::<Password>()
+    {
+        Ok(password) => password,
+        Err(error) => {
+            return refuse(
+                StatusCode::BAD_REQUEST,
+                Some(&crate::error::sentence(error)),
+                None,
+            );
+        }
+    };
+    match gateway
+        .accounts
+        .set_password(&account, &secret, password)
+        .await
+    {
+        Ok(codes) => pages::page(
+            StatusCode::OK,
+            &CodesPage {
+                account: &format!("{account}@{domain}"),
+                codes: codes.codes().iter().map(ToString::to_string).collect(),
+            },
+        ),
+        Err(AccountsError::Throttled { until }) => refuse(
+            StatusCode::TOO_MANY_REQUESTS,
+            None,
+            Some(Wait::between(gateway.platform.now(), until)),
+        ),
+        Err(AccountsError::Backend(error)) => {
+            Refusal::Failed(ApiError::unavailable(&error)).into_response()
+        }
+        Err(_) => refuse(StatusCode::BAD_REQUEST, wrong, None),
+    }
+}
+
+#[cfg(test)]
+mod tests;
