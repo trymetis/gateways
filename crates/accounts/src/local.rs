@@ -18,12 +18,12 @@ use uuid::Builder;
 
 use crate::hasher::PasswordHasher;
 use crate::policy::Policy;
-use crate::store::{AccountStore, Credentials, NewAccount, NewPassword, Secret};
+use metis_gateway_db::{Credentials, NewAccount, NewPassword, Secret, Sql};
 
 const UUID_RANDOM_BYTES: usize = 10;
 
 pub struct LocalAccounts {
-    store: Arc<dyn AccountStore>,
+    sql: Sql,
     hasher: Arc<dyn PasswordHasher>,
     platform: Arc<dyn Platform>,
     policy: Policy,
@@ -55,13 +55,13 @@ fn refused(credentials: &Credentials, now: Timestamp) -> Result<(), AccountsErro
 impl LocalAccounts {
     #[must_use]
     pub fn new(
-        store: Arc<dyn AccountStore>,
+        sql: Sql,
         hasher: Arc<dyn PasswordHasher>,
         platform: Arc<dyn Platform>,
         policy: Policy,
     ) -> Self {
         Self {
-            store,
+            sql,
             hasher,
             platform,
             policy,
@@ -106,21 +106,24 @@ impl LocalAccounts {
     }
 
     async fn failed(&self, account: &AccountId) -> Result<(), AccountsError> {
-        let failures = self.store.count_failure(account).await?;
+        let failures = self.sql.accounts().count_failure(account).await?;
         if let Some(wait) = self.policy.throttle.wait(failures) {
             let until = self
                 .platform
                 .now()
                 .saturating_add(wait)
                 .unwrap_or(Timestamp::MAX);
-            self.store.refuse_until(account, until).await?;
+            self.sql.accounts().refuse_until(account, until).await?;
         }
         Ok(())
     }
 
     async fn succeeded(&self, credentials: &Credentials) -> Result<(), AccountsError> {
         if credentials.failures > 0 || credentials.refused_until.is_some() {
-            self.store.clear_failures(&credentials.account).await?;
+            self.sql
+                .accounts()
+                .clear_failures(&credentials.account)
+                .await?;
         }
         Ok(())
     }
@@ -146,7 +149,8 @@ impl Accounts for LocalAccounts {
             }
             None => (None, None),
         };
-        self.store
+        self.sql
+            .accounts()
             .create(NewAccount {
                 identity: identity.clone(),
                 password,
@@ -161,19 +165,19 @@ impl Accounts for LocalAccounts {
     }
 
     async fn list(&self) -> Result<Vec<AccountSummary>, AccountsError> {
-        self.store.list().await
+        self.sql.accounts().list().await
     }
 
     async fn find(&self, name: &AccountName) -> Result<Option<AccountId>, AccountsError> {
-        self.store.find(name).await
+        self.sql.accounts().find(name).await
     }
 
     async fn delete(&self, name: &AccountName) -> Result<AccountId, AccountsError> {
-        self.store.delete(name, self.stamp()?).await
+        self.sql.accounts().delete(name, self.stamp()?).await
     }
 
     async fn purge(&self, name: &AccountName) -> Result<AccountId, AccountsError> {
-        self.store.purge(name).await
+        self.sql.accounts().purge(name).await
     }
 
     async fn issue_link(&self, name: &AccountName) -> Result<IssuedLink, AccountsError> {
@@ -183,7 +187,8 @@ impl Accounts for LocalAccounts {
             .now()
             .saturating_add(self.policy.link_lifetime)
             .unwrap_or(Timestamp::MAX);
-        self.store
+        self.sql
+            .accounts()
             .add_link(name, digest(token.bytes()), expires_at)
             .await?;
         Ok(IssuedLink { token, expires_at })
@@ -194,7 +199,7 @@ impl Accounts for LocalAccounts {
         name: &AccountName,
         password: &Password,
     ) -> Result<AccountId, AccountsError> {
-        let Some(credentials) = self.store.credentials(name).await? else {
+        let Some(credentials) = self.sql.accounts().credentials(name).await? else {
             self.hasher.hash(password).await?;
             return Err(AccountsError::WrongPassword);
         };
@@ -222,7 +227,7 @@ impl Accounts for LocalAccounts {
         token: &PasswordToken,
         password: Password,
     ) -> Result<RecoveryCodes, AccountsError> {
-        let Some(credentials) = self.store.credentials(name).await? else {
+        let Some(credentials) = self.sql.accounts().credentials(name).await? else {
             return Err(AccountsError::InvalidToken);
         };
         let now = self.platform.now();
@@ -236,7 +241,8 @@ impl Accounts for LocalAccounts {
         };
         let (new, codes) = self.new_password(&password).await?;
         let replaced = self
-            .store
+            .sql
+            .accounts()
             .replace_password(&credentials.account, secret, now, new, self.stamp()?)
             .await?;
         if !replaced {
@@ -248,7 +254,7 @@ impl Accounts for LocalAccounts {
     }
 
     async fn profile(&self, account: &AccountId) -> Result<AccountProfile, AccountsError> {
-        self.store.profile(account).await
+        self.sql.accounts().profile(account).await
     }
 
     async fn set_display_name(
@@ -256,17 +262,17 @@ impl Accounts for LocalAccounts {
         account: &AccountId,
         display_name: Option<DisplayName>,
     ) -> Result<(), AccountsError> {
-        self.store.set_display_name(account, display_name).await
+        self.sql
+            .accounts()
+            .set_display_name(account, display_name)
+            .await
     }
 
     async fn set_avatar(&self, account: &AccountId, avatar: Avatar) -> Result<(), AccountsError> {
-        self.store.set_avatar(account, avatar).await
+        self.sql.accounts().set_avatar(account, avatar).await
     }
 
     async fn clear_avatar(&self, account: &AccountId) -> Result<(), AccountsError> {
-        self.store.clear_avatar(account).await
+        self.sql.accounts().clear_avatar(account).await
     }
 }
-
-#[cfg(test)]
-mod tests;

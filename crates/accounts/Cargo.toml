@@ -11,9 +11,9 @@ workspace = true
 async-trait.workspace = true
 jiff.workspace = true
 metis-gateway-contract.workspace = true
+metis-gateway-db = { version = "0.0.0", path = "../db" }
 sha2.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
-futures-executor.workspace = true
 proptest.workspace = true

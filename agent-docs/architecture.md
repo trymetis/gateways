@@ -12,10 +12,10 @@ The `/v2` contract is in [contract.md](contract.md), the `Sql*` structs and migr
 | `metis-gateway-api`, bin `openapi`             | `crates/api/src/bin/openapi.rs`            | writes `spec/openapi.json` from `ApiDoc`                                                               |
 | `metis-gateway-api`, bin `pages`               | `crates/api/src/bin/pages/main.rs`         | renders each page with invented data into `crates/api/pages/`                                          |
 | `metis-gateway-config`                         | `crates/config`                            | reads the settings every gateway shares from its environment into `Settings` and the accounts `Policy` |
-| `metis-gateway-accounts`                       | `crates/accounts`                          | `LocalAccounts`, which implements `Accounts` over an `AccountStore` and a `PasswordHasher`; the throttle and link lifetime |
+| `metis-gateway-accounts`                       | `crates/accounts`                          | `LocalAccounts`, which implements `Accounts` over `db`'s account queries and a `PasswordHasher`; the throttle and link lifetime |
 | `metis-gateway-blob`                           | `crates/blob`                              | `BlobStore` and the key scheme its drivers share                                                       |
 | `metis-gateway-blob-{local,s3,r2}`             | `crates/blob-local`, `blob-s3`, `blob-r2`  | `BlobStore` over a local directory, the S3 API, and the R2 binding                                     |
-| `metis-gateway-db`                             | `crates/db`                                | `Database`, the `Sql*` structs and the migration runner ([db.md](db.md))                              |
+| `metis-gateway-db`                             | `crates/db`                                | `Database`, `Sql` and its `Sql*` views, the SQLite dialect behind `dialect-sqlite`, and the migration runner ([db.md](db.md)) |
 | `metis-gateway-db-{sqlite,libsql,d1}`          | `crates/db-sqlite`, `db-libsql`, `db-d1`   | `Database` over a SQLite file, libSQL, and the D1 binding                                              |
 | `metis-gateway-resend`                         | `crates/resend`                            | the container gateway                                                                                  |
 | `metis-gateway-ses`                            | `crates/ses`                               | the Lambda gateway                                                                                     |
@@ -51,11 +51,11 @@ The `/v2` contract is in [contract.md](contract.md), the `Sql*` structs and migr
   - One `route_layer` per sub-router checks the account token and the resource's scope (`crates/api/src/auth.rs` → `scoped`) and hands the handler an `Account`; no handler checks a scope itself.
 - **What a gateway serves is fixed in its `main`, from the crates it links.** No configuration value turns a resource on or off.
 - **Each gateway implements the traits itself; `db`'s `Sql*` structs, `blob`'s `BlobStore` and `accounts`' `LocalAccounts` are building blocks it may call inside them.**
-  - No `Sql*` struct implements a `contract` trait, so `SqlMail` holds mail's SQL and a gateway's `Mail` adds sending around it.
+  - No `Sql*` view implements a `contract` trait, so `SqlMail` holds mail's SQL and a gateway's `Mail` adds sending and the blob store around it.
   - An implementor may fill `Calendar` from a directory of `.ics` files and never link `db`.
-- **`accounts` holds the password rules once: `LocalAccounts` implements `Accounts` over an `AccountStore` and a `PasswordHasher` the gateway supplies** (`crates/accounts/src/local.rs` → `LocalAccounts`).
+- **`accounts` holds the password rules once: `LocalAccounts` implements `Accounts` over `db`'s `Sql` and a `PasswordHasher` the gateway supplies** (`crates/accounts/src/local.rs` → `LocalAccounts`).
   - `Accounts` keeps `sign_in(name, password)`, so a gateway can implement it over LDAP or PAM, which check a password but never hand out its hash; such a gateway links neither `accounts` nor `db`.
-  - `accounts` and `db` each depend only on `contract`; a gateway implements `AccountStore` by forwarding to `db`'s account queries.
+  - `accounts` depends on `db` with no dialect, and `LocalAccounts` calls `SqlAccounts` on the `Sql` the gateway passes it.
   - The hasher is the gateway's, so the Worker can hash with Web Crypto and the others with Argon2id; a stored hash is a PHC string that names its algorithm.
   - `LocalAccounts` generates ids, credential stamps, recovery codes and link tokens from the `Platform`, and the store keeps only the sha256 of each code and link.
 - **Failed sign-ins and wrong password tokens count against the account, because `Accounts::sign_in` gets no client address.**

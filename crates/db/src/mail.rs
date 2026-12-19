@@ -1,0 +1,833 @@
+use std::collections::HashMap;
+
+use metis_gateway_contract::address::{HeaderText, Mailbox};
+use metis_gateway_contract::body::MediaType;
+use metis_gateway_contract::id::{AccountId, AttachmentId, MessageId, ThreadId};
+use metis_gateway_contract::mail::{
+    Delivery, Flags, Folder, HeaderName, MailError, MailTerm, Message, MessageBody, MessageFolder,
+    MessageHead, MessageHeader, MessageIdHeader, MessageIds, MessageSummary, ParsedMail, Placement,
+    StoredAttachment, ThreadSummary,
+};
+use metis_gateway_contract::page::{Cursor, Limit, Page};
+use metis_gateway_contract::search::SearchQuery;
+
+use crate::cursor::{self, Start};
+use crate::database::{DatabaseError, Row, Statement, Value};
+use crate::encode::{self, folder_name, folder_of};
+use crate::sql::{Sql, count, first, json_list, search_failed, size};
+use crate::statements::After;
+
+pub const MAX_IDS_PAGE: i64 = 1000;
+
+#[derive(Debug, Clone, Copy)]
+pub struct NewMail<'a> {
+    pub parsed: &'a ParsedMail,
+    pub placement: &'a Placement,
+    pub raw_key: &'a str,
+    pub provider_id: Option<&'a str>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeletedMessage {
+    pub id: MessageId,
+    pub folder: Folder,
+    pub raw_key: String,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct SqlMail<'a> {
+    pub(crate) sql: &'a Sql,
+}
+
+fn stored<T: TryFrom<String>>(value: String, what: &'static str) -> Result<T, DatabaseError> {
+    T::try_from(value).map_err(|_| DatabaseError::Stored(what))
+}
+
+fn summary(row: &Row) -> Result<MessageSummary, DatabaseError> {
+    let sender = encode::parse(&row.text(4)?, "an address")?;
+    Ok(MessageSummary {
+        id: stored(row.text(1)?, "a message id")?,
+        thread: stored(row.text(2)?, "a thread id")?,
+        folder: folder_of(&row.text(3)?)?,
+        head: MessageHead {
+            from: encode::mailbox_from(&sender)?,
+            to: encode::mailboxes_from(&row.text(5)?)?,
+            subject: stored(row.text(6)?, "a subject")?,
+        },
+        snippet: row.text(7)?,
+        date: row.timestamp(8)?,
+        read: row.boolean(9)?,
+        starred: row.boolean(10)?,
+        has_attachments: row.boolean(11)?,
+    })
+}
+
+fn message(row: &Row, attachments: Vec<StoredAttachment>) -> Result<Message, DatabaseError> {
+    Ok(Message {
+        summary: summary(row)?,
+        body: MessageBody {
+            cc: encode::mailboxes_from(&row.text(12)?)?,
+            bcc: encode::mailboxes_from(&row.text(13)?)?,
+            reply_to: encode::mailboxes_from(&row.text(14)?)?,
+            html: row.optional_text(15)?,
+            text: row.optional_text(16)?,
+            in_reply_to: row
+                .optional_text(17)?
+                .map(|id| stored(id, "a Message-ID"))
+                .transpose()?,
+            references: encode::message_ids_from(&row.text(18)?)?,
+        },
+        attachments,
+        received_at: row.optional_timestamp(19)?,
+        message_id_header: row
+            .optional_text(20)?
+            .map(|id| stored(id, "a Message-ID"))
+            .transpose()?,
+        unsubscribe: row
+            .optional_text(21)?
+            .map(|text| encode::unsubscribe_from(&text))
+            .transpose()?,
+        delivery: row
+            .optional_text(22)?
+            .map(|text| encode::delivery_from(&text))
+            .transpose()?,
+    })
+}
+
+fn attachment(row: &Row) -> Result<(String, StoredAttachment), DatabaseError> {
+    Ok((
+        row.text(0)?,
+        StoredAttachment {
+            id: stored(row.text(1)?, "an attachment id")?,
+            filename: row
+                .optional_text(2)?
+                .map(|name| stored(name, "a filename"))
+                .transpose()?,
+            media_type: stored::<MediaType>(row.text(3)?, "a media type")?,
+            content_id: row
+                .optional_text(4)?
+                .map(|id| stored(id, "a content id"))
+                .transpose()?,
+            inline: row.boolean(5)?,
+            size: size(row.integer(6)?)?,
+        },
+    ))
+}
+
+fn after(cursor: Option<&Cursor>) -> Option<After> {
+    match cursor::start(cursor, 2) {
+        Start::First => Some(After {
+            key: i64::MAX,
+            seq: i64::MAX,
+        }),
+        Start::After(parts) => Some(After {
+            key: cursor::integer(parts.first()?)?,
+            seq: cursor::integer(parts.get(1)?)?,
+        }),
+        Start::Unreadable => None,
+    }
+}
+
+fn date_key(row: &Row, date: usize) -> Result<Vec<String>, DatabaseError> {
+    Ok(vec![
+        row.integer(date)?.to_string(),
+        row.integer(0)?.to_string(),
+    ])
+}
+
+fn message_params(
+    account: &AccountId,
+    id: &MessageId,
+    thread: &ThreadId,
+    mail: NewMail<'_>,
+) -> Vec<Value> {
+    let parsed = mail.parsed;
+    let head = &parsed.head;
+    let body = &parsed.body;
+    let filenames = parsed
+        .attachments
+        .iter()
+        .filter_map(|attachment| attachment.filename.as_ref().map(HeaderText::as_str))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let search_body = body
+        .text
+        .as_deref()
+        .or(body.html.as_deref())
+        .unwrap_or_default()
+        .to_owned();
+    vec![
+        Value::from(account.as_str()),
+        Value::from(id.as_str()),
+        Value::from(thread.as_str()),
+        Value::from(parsed.thread_key.as_ref().map(MessageIdHeader::as_str)),
+        Value::from(folder_name(mail.placement.folder)),
+        Value::from(encode::mailbox(&head.from).to_string()),
+        Value::from(encode::mailboxes(&head.to)),
+        Value::from(head.subject.as_str()),
+        Value::from(parsed.snippet.as_str()),
+        Value::from(parsed.date),
+        Value::from(mail.placement.read),
+        Value::from(mail.placement.starred),
+        Value::from(!parsed.attachments.is_empty()),
+        Value::from(encode::mailboxes(&body.cc)),
+        Value::from(encode::mailboxes(&body.bcc)),
+        Value::from(encode::mailboxes(&body.reply_to)),
+        Value::from(body.html.clone()),
+        Value::from(body.text.clone()),
+        Value::from(body.in_reply_to.as_ref().map(MessageIdHeader::as_str)),
+        Value::from(encode::message_ids(&body.references)),
+        Value::from(mail.placement.received_at),
+        Value::from(
+            parsed
+                .message_id_header
+                .as_ref()
+                .map(MessageIdHeader::as_str),
+        ),
+        Value::from(parsed.unsubscribe.as_ref().map(encode::unsubscribe)),
+        Value::Null,
+        Value::from(encode::header_block(&parsed.header_block)),
+        Value::from(mail.raw_key),
+        Value::from(mail.provider_id),
+        Value::from(encode::mailbox_text(&head.from)),
+        Value::from(encode::mailboxes_text(&head.to)),
+        Value::from(encode::mailboxes_text(&body.cc)),
+        Value::from(search_body),
+        Value::from(filenames),
+    ]
+}
+
+fn attachment_statements(
+    sql: &'static str,
+    account: &AccountId,
+    id: &MessageId,
+    parsed: &ParsedMail,
+) -> Result<Vec<Statement>, DatabaseError> {
+    parsed
+        .attachments
+        .iter()
+        .enumerate()
+        .map(|(index, attachment)| {
+            let position = i64::try_from(index + 1)
+                .map_err(|_| DatabaseError::Stored("an attachment position"))?;
+            Ok(Statement::new(
+                sql,
+                vec![
+                    Value::from(account.as_str()),
+                    Value::from(id.as_str()),
+                    Value::from(position.to_string()),
+                    Value::from(position),
+                    Value::from(attachment.filename.as_ref().map(HeaderText::as_str)),
+                    Value::from(attachment.media_type.as_str()),
+                    Value::from(attachment.content_id.as_ref().map(HeaderText::as_str)),
+                    Value::from(attachment.inline),
+                    Value::from(count(
+                        u64::try_from(attachment.bytes.len()).unwrap_or(u64::MAX),
+                    )?),
+                ],
+            ))
+        })
+        .collect()
+}
+
+fn ids_param(ids: &MessageIds) -> Value {
+    Value::from(json_list(
+        &ids.as_slice()
+            .iter()
+            .map(MessageId::as_str)
+            .collect::<Vec<_>>(),
+    ))
+}
+
+impl SqlMail<'_> {
+    pub async fn list(
+        &self,
+        account: &AccountId,
+        folder: Folder,
+        cursor: Option<Cursor>,
+        limit: Limit,
+    ) -> Result<Page<MessageSummary>, MailError> {
+        let Some(after) = after(cursor.as_ref()) else {
+            return Ok(cursor::empty());
+        };
+        let rows = self
+            .sql
+            .query(
+                self.sql.statements().mail.list,
+                vec![
+                    Value::from(account.as_str()),
+                    Value::from(folder_name(folder)),
+                    Value::from(after.key),
+                    Value::from(after.seq),
+                    Value::from(i64::from(limit.get()) + 1),
+                ],
+            )
+            .await?;
+        Ok(cursor::page(
+            &rows,
+            usize::from(limit.get()),
+            summary,
+            |row| date_key(row, 8),
+        )?)
+    }
+
+    pub async fn ids(
+        &self,
+        account: &AccountId,
+        folder: Folder,
+        cursor: Option<Cursor>,
+    ) -> Result<Page<MessageId>, MailError> {
+        let Some(after) = after(cursor.as_ref()) else {
+            return Ok(cursor::empty());
+        };
+        let rows = self
+            .sql
+            .query(
+                self.sql.statements().mail.ids,
+                vec![
+                    Value::from(account.as_str()),
+                    Value::from(folder_name(folder)),
+                    Value::from(after.key),
+                    Value::from(after.seq),
+                    Value::from(MAX_IDS_PAGE + 1),
+                ],
+            )
+            .await?;
+        let wanted = usize::try_from(MAX_IDS_PAGE).unwrap_or(usize::MAX);
+        Ok(cursor::page(
+            &rows,
+            wanted,
+            |row| stored(row.text(1)?, "a message id"),
+            |row| date_key(row, 2),
+        )?)
+    }
+
+    async fn attachments(
+        &self,
+        account: &AccountId,
+        id: &MessageId,
+    ) -> Result<Vec<StoredAttachment>, DatabaseError> {
+        self.sql
+            .query(
+                self.sql.statements().mail.attachments,
+                vec![Value::from(account.as_str()), Value::from(id.as_str())],
+            )
+            .await?
+            .iter()
+            .map(|row| attachment(row).map(|(_, attachment)| attachment))
+            .collect()
+    }
+
+    pub async fn get(&self, account: &AccountId, id: &MessageId) -> Result<Message, MailError> {
+        let rows = self
+            .sql
+            .query(
+                self.sql.statements().mail.get,
+                vec![Value::from(account.as_str()), Value::from(id.as_str())],
+            )
+            .await?;
+        let row = first(rows).ok_or(MailError::NotFound)?;
+        let attachments = self.attachments(account, id).await?;
+        Ok(message(&row, attachments)?)
+    }
+
+    pub async fn threads(
+        &self,
+        account: &AccountId,
+        folder: Folder,
+        cursor: Option<Cursor>,
+        limit: Limit,
+    ) -> Result<Page<ThreadSummary>, MailError> {
+        let statements = &self.sql.statements().mail;
+        let Some(after) = after(cursor.as_ref()) else {
+            return Ok(cursor::empty());
+        };
+        let wanted = usize::from(limit.get());
+        let rows = self
+            .sql
+            .query(
+                statements.thread_page,
+                vec![
+                    Value::from(account.as_str()),
+                    Value::from(folder_name(folder)),
+                    Value::from(after.key),
+                    Value::from(after.seq),
+                    Value::from(i64::from(limit.get()) + 1),
+                ],
+            )
+            .await?;
+        let page = cursor::page(
+            &rows,
+            wanted,
+            |row| row.text(0),
+            |row| {
+                Ok(vec![
+                    row.integer(1)?.to_string(),
+                    row.integer(2)?.to_string(),
+                ])
+            },
+        )?;
+        if page.items.is_empty() {
+            return Ok(Page {
+                items: Vec::new(),
+                next: page.next,
+            });
+        }
+        let messages = self
+            .sql
+            .query(
+                statements.thread_summaries,
+                vec![
+                    Value::from(account.as_str()),
+                    Value::from(json_list(&page.items)),
+                ],
+            )
+            .await?;
+        let mut grouped: HashMap<String, Vec<MessageSummary>> = HashMap::new();
+        for row in &messages {
+            let found = summary(row)?;
+            grouped
+                .entry(found.thread.as_str().to_owned())
+                .or_default()
+                .push(found);
+        }
+        let items = page
+            .items
+            .iter()
+            .filter_map(|thread| grouped.remove(thread))
+            .map(|summaries| thread_summary(&summaries))
+            .collect::<Result<Vec<_>, DatabaseError>>()?;
+        Ok(Page {
+            items,
+            next: page.next,
+        })
+    }
+
+    pub async fn thread(
+        &self,
+        account: &AccountId,
+        thread: &ThreadId,
+    ) -> Result<Vec<Message>, MailError> {
+        let statements = &self.sql.statements().mail;
+        let rows = self
+            .sql
+            .query(
+                statements.thread_messages,
+                vec![Value::from(account.as_str()), Value::from(thread.as_str())],
+            )
+            .await?;
+        if rows.is_empty() {
+            return Err(MailError::NotFound);
+        }
+        let ids: Vec<String> = rows
+            .iter()
+            .map(|row| row.text(1))
+            .collect::<Result<_, _>>()?;
+        let mut attachments: HashMap<String, Vec<StoredAttachment>> = HashMap::new();
+        for row in self
+            .sql
+            .query(
+                statements.attachments_of_many,
+                vec![Value::from(account.as_str()), Value::from(json_list(&ids))],
+            )
+            .await?
+        {
+            let (message, found) = attachment(&row)?;
+            attachments.entry(message).or_default().push(found);
+        }
+        Ok(rows
+            .iter()
+            .map(|row| {
+                let id = row.text(1)?;
+                message(row, attachments.remove(&id).unwrap_or_default())
+            })
+            .collect::<Result<_, DatabaseError>>()?)
+    }
+
+    pub async fn search(
+        &self,
+        account: &AccountId,
+        query: &SearchQuery<MailTerm>,
+        cursor: Option<Cursor>,
+        limit: Limit,
+    ) -> Result<Page<MessageSummary>, MailError> {
+        let Some(after) = after(cursor.as_ref()) else {
+            return Ok(cursor::empty());
+        };
+        let statement = (self.sql.statements().search.mail)(
+            query,
+            account.as_str(),
+            after,
+            i64::from(limit.get()) + 1,
+        )
+        .map_err(search_failed)?;
+        let rows = self.sql.query_statement(statement).await?;
+        Ok(cursor::page(
+            &rows,
+            usize::from(limit.get()),
+            summary,
+            |row| date_key(row, 8),
+        )?)
+    }
+
+    async fn find(
+        &self,
+        sql: &'static str,
+        account: &AccountId,
+        value: &str,
+    ) -> Result<Option<MessageId>, MailError> {
+        let rows = self
+            .sql
+            .query(sql, vec![Value::from(account.as_str()), Value::from(value)])
+            .await?;
+        Ok(first(rows)
+            .map(|row| stored(row.text(0)?, "a message id"))
+            .transpose()?)
+    }
+
+    pub async fn find_by_message_id(
+        &self,
+        account: &AccountId,
+        header: &MessageIdHeader,
+    ) -> Result<Option<MessageId>, MailError> {
+        self.find(
+            self.sql.statements().mail.find_by_message_id,
+            account,
+            header.as_str(),
+        )
+        .await
+    }
+
+    pub async fn find_by_provider_id(
+        &self,
+        account: &AccountId,
+        provider_id: &str,
+    ) -> Result<Option<MessageId>, MailError> {
+        self.find(
+            self.sql.statements().mail.find_by_provider_id,
+            account,
+            provider_id,
+        )
+        .await
+    }
+
+    pub async fn headers(
+        &self,
+        account: &AccountId,
+        id: &MessageId,
+        names: &[HeaderName],
+    ) -> Result<Vec<MessageHeader>, MailError> {
+        let rows = self
+            .sql
+            .query(
+                self.sql.statements().mail.header_block,
+                vec![Value::from(account.as_str()), Value::from(id.as_str())],
+            )
+            .await?;
+        let row = first(rows).ok_or(MailError::NotFound)?;
+        Ok(encode::headers_from(&row.text(0)?)?
+            .into_iter()
+            .filter(|header| names.is_empty() || names.contains(&header.name))
+            .collect())
+    }
+
+    pub async fn store(
+        &self,
+        account: &AccountId,
+        id: &MessageId,
+        thread: &ThreadId,
+        mail: NewMail<'_>,
+    ) -> Result<ThreadId, MailError> {
+        let statements = &self.sql.statements().mail;
+        let thread = match &mail.parsed.thread_key {
+            Some(key) => first(
+                self.sql
+                    .query(
+                        statements.thread_of_key,
+                        vec![Value::from(account.as_str()), Value::from(key.as_str())],
+                    )
+                    .await?,
+            )
+            .map(|row| stored(row.text(0)?, "a thread id"))
+            .transpose()?
+            .unwrap_or_else(|| thread.clone()),
+            None => thread.clone(),
+        };
+        let mut batch = vec![Statement::new(
+            statements.insert,
+            message_params(account, id, &thread, mail),
+        )];
+        batch.extend(attachment_statements(
+            statements.insert_attachment,
+            account,
+            id,
+            mail.parsed,
+        )?);
+        self.sql.batch(batch).await?;
+        Ok(thread)
+    }
+
+    pub async fn replace(
+        &self,
+        account: &AccountId,
+        id: &MessageId,
+        mail: NewMail<'_>,
+    ) -> Result<String, MailError> {
+        let statements = &self.sql.statements().mail;
+        let row = first(
+            self.sql
+                .query(
+                    statements.raw_key,
+                    vec![Value::from(account.as_str()), Value::from(id.as_str())],
+                )
+                .await?,
+        )
+        .ok_or(MailError::NotFound)?;
+        let previous = row.text(0)?;
+        let current: ThreadId = stored(row.text(1)?, "a thread id")?;
+        let thread = match &mail.parsed.thread_key {
+            Some(key) => first(
+                self.sql
+                    .query(
+                        statements.thread_of_key,
+                        vec![Value::from(account.as_str()), Value::from(key.as_str())],
+                    )
+                    .await?,
+            )
+            .map(|found| stored(found.text(0)?, "a thread id"))
+            .transpose()?
+            .unwrap_or(current),
+            None => current,
+        };
+        let mut batch = vec![
+            Statement::new(
+                statements.update,
+                message_params(account, id, &thread, mail),
+            ),
+            Statement::new(
+                statements.delete_attachments,
+                vec![Value::from(account.as_str()), Value::from(id.as_str())],
+            ),
+        ];
+        batch.extend(attachment_statements(
+            statements.insert_attachment,
+            account,
+            id,
+            mail.parsed,
+        )?);
+        self.sql.batch(batch).await?;
+        Ok(previous)
+    }
+
+    pub async fn set_flags(
+        &self,
+        account: &AccountId,
+        ids: &MessageIds,
+        flags: Flags,
+    ) -> Result<(), MailError> {
+        self.sql
+            .execute(
+                self.sql.statements().mail.set_flags,
+                vec![
+                    Value::from(account.as_str()),
+                    ids_param(ids),
+                    Value::from(flags.read),
+                    Value::from(flags.starred),
+                ],
+            )
+            .await?;
+        Ok(())
+    }
+
+    async fn placed(
+        &self,
+        account: &AccountId,
+        ids: &MessageIds,
+    ) -> Result<Vec<DeletedMessage>, DatabaseError> {
+        self.sql
+            .query(
+                self.sql.statements().mail.folders,
+                vec![Value::from(account.as_str()), ids_param(ids)],
+            )
+            .await?
+            .iter()
+            .map(|row| {
+                Ok(DeletedMessage {
+                    id: stored(row.text(0)?, "a message id")?,
+                    folder: folder_of(&row.text(1)?)?,
+                    raw_key: row.text(2)?,
+                })
+            })
+            .collect()
+    }
+
+    pub async fn folders(
+        &self,
+        account: &AccountId,
+        ids: &MessageIds,
+    ) -> Result<Vec<MessageFolder>, MailError> {
+        Ok(self
+            .placed(account, ids)
+            .await?
+            .into_iter()
+            .map(|placed| MessageFolder {
+                id: placed.id,
+                folder: placed.folder,
+            })
+            .collect())
+    }
+
+    pub async fn move_to(
+        &self,
+        account: &AccountId,
+        ids: &MessageIds,
+        folder: Folder,
+    ) -> Result<Vec<MessageFolder>, MailError> {
+        let previous = self.folders(account, ids).await?;
+        self.sql
+            .execute(
+                self.sql.statements().mail.move_to,
+                vec![
+                    Value::from(account.as_str()),
+                    ids_param(ids),
+                    Value::from(folder_name(folder)),
+                ],
+            )
+            .await?;
+        Ok(previous)
+    }
+
+    pub async fn delete(
+        &self,
+        account: &AccountId,
+        ids: &MessageIds,
+    ) -> Result<Vec<DeletedMessage>, MailError> {
+        let statements = &self.sql.statements().mail;
+        let deleted = self.placed(account, ids).await?;
+        self.sql
+            .batch(vec![
+                Statement::new(
+                    statements.delete_many_attachments,
+                    vec![Value::from(account.as_str()), ids_param(ids)],
+                ),
+                Statement::new(
+                    statements.delete_many,
+                    vec![Value::from(account.as_str()), ids_param(ids)],
+                ),
+            ])
+            .await?;
+        Ok(deleted)
+    }
+
+    pub async fn raw(&self, account: &AccountId, id: &MessageId) -> Result<String, MailError> {
+        let rows = self
+            .sql
+            .query(
+                self.sql.statements().mail.raw_key,
+                vec![Value::from(account.as_str()), Value::from(id.as_str())],
+            )
+            .await?;
+        Ok(first(rows).ok_or(MailError::NotFound)?.text(0)?)
+    }
+
+    pub async fn attachment(
+        &self,
+        account: &AccountId,
+        id: &MessageId,
+        attachment_id: &AttachmentId,
+    ) -> Result<(StoredAttachment, String), MailError> {
+        let rows = self
+            .sql
+            .query(
+                self.sql.statements().mail.attachment,
+                vec![
+                    Value::from(account.as_str()),
+                    Value::from(id.as_str()),
+                    Value::from(attachment_id.as_str()),
+                ],
+            )
+            .await?;
+        let Some(row) = first(rows) else {
+            self.raw(account, id).await?;
+            return Err(MailError::AttachmentNotFound);
+        };
+        let (_, found) = attachment(&row)?;
+        Ok((found, row.text(7)?))
+    }
+
+    pub async fn set_delivery(
+        &self,
+        account: &AccountId,
+        id: &MessageId,
+        delivery: &Delivery,
+    ) -> Result<(), MailError> {
+        let changed = self
+            .sql
+            .execute(
+                self.sql.statements().mail.set_delivery,
+                vec![
+                    Value::from(account.as_str()),
+                    Value::from(id.as_str()),
+                    Value::from(encode::delivery(delivery)),
+                ],
+            )
+            .await?;
+        if changed == 0 {
+            return Err(MailError::NotFound);
+        }
+        Ok(())
+    }
+
+    pub async fn purge(&self, account: &AccountId) -> Result<Vec<String>, MailError> {
+        let statements = &self.sql.statements().mail;
+        let keys = self
+            .sql
+            .query(statements.raw_keys, vec![Value::from(account.as_str())])
+            .await?
+            .iter()
+            .map(|row| row.text(0))
+            .collect::<Result<Vec<_>, _>>()?;
+        self.sql
+            .batch(vec![
+                Statement::new(
+                    statements.purge_attachments,
+                    vec![Value::from(account.as_str())],
+                ),
+                Statement::new(statements.purge, vec![Value::from(account.as_str())]),
+            ])
+            .await?;
+        Ok(keys)
+    }
+}
+
+fn thread_summary(summaries: &[MessageSummary]) -> Result<ThreadSummary, DatabaseError> {
+    let latest = summaries
+        .iter()
+        .max_by_key(|summary| summary.date)
+        .ok_or(DatabaseError::Stored("an empty thread"))?;
+    let earliest = summaries
+        .iter()
+        .min_by_key(|summary| summary.date)
+        .ok_or(DatabaseError::Stored("an empty thread"))?;
+    let mut participants: Vec<Mailbox> = Vec::new();
+    for summary in summaries {
+        if !participants
+            .iter()
+            .any(|known| known.address == summary.head.from.address)
+        {
+            participants.push(summary.head.from.clone());
+        }
+    }
+    Ok(ThreadSummary {
+        id: latest.thread.clone(),
+        subject: earliest.head.subject.clone(),
+        snippet: latest.snippet.clone(),
+        participants,
+        latest_at: latest.date,
+        messages: u32::try_from(summaries.len()).unwrap_or(u32::MAX),
+        unread: u32::try_from(summaries.iter().filter(|summary| !summary.read).count())
+            .unwrap_or(u32::MAX),
+        starred: summaries.iter().any(|summary| summary.starred),
+        has_attachments: summaries.iter().any(|summary| summary.has_attachments),
+    })
+}

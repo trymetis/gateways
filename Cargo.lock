@@ -928,9 +928,9 @@ name = "metis-gateway-accounts"
 version = "0.0.0"
 dependencies = [
  "async-trait",
- "futures-executor",
  "jiff",
  "metis-gateway-contract",
+ "metis-gateway-db",
  "proptest",
  "sha2",
  "uuid",
@@ -1025,6 +1025,14 @@ dependencies = [
 [[package]]
 name = "metis-gateway-db"
 version = "0.0.0"
+dependencies = [
+ "async-trait",
+ "bytes",
+ "jiff",
+ "metis-gateway-contract",
+ "serde_json",
+ "thiserror",
+]
 
 [[package]]
 name = "metis-gateway-db-d1"
