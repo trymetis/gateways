@@ -1,5 +1,6 @@
 use async_trait::async_trait;
 use jiff::Timestamp;
+use strum::{EnumString, IntoStaticStr};
 
 use crate::backend::BackendError;
 use crate::id::{AccountId, ContactId, EntryId, EventId, MessageId};
@@ -9,7 +10,8 @@ use crate::page::{Cursor, Limit, Page};
 
 pub const MIN_KEPT_DAYS: i64 = 30;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, IntoStaticStr, EnumString)]
+#[strum(serialize_all = "snake_case")]
 pub enum ChangeKind {
     Created,
     Updated,

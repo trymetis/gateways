@@ -4,7 +4,7 @@ use jiff::{SignedDuration, Timestamp};
 use metis_gateway_contract::address::EmailAddress;
 use metis_gateway_contract::calendar::{
     Attendee, AttendeeResponse, CalendarError, CalendarTerm, DateTimeValue, Event, EventDetails,
-    EventDraft, EventPatch, EventStatus, EventTime, Invitee, Reply, SeriesRef,
+    EventDraft, EventPatch, EventTime, Invitee, Reply, SeriesRef,
 };
 use metis_gateway_contract::edit::Edit;
 use metis_gateway_contract::id::{AccountId, EventId};
@@ -13,7 +13,7 @@ use metis_gateway_contract::search::SearchQuery;
 
 use crate::cursor::{self, Start};
 use crate::database::{DatabaseError, Row, Statement, Value};
-use crate::encode;
+use crate::encode::{self, name, parsed};
 use crate::sql::{Sql, first, json_list, search_failed};
 use crate::statements::{After, Range};
 
@@ -22,42 +22,6 @@ const DATE_MARGIN: SignedDuration = SignedDuration::from_hours(14);
 #[derive(Debug, Clone, Copy)]
 pub struct SqlCalendar<'a> {
     pub(crate) sql: &'a Sql,
-}
-
-const fn status_name(status: EventStatus) -> &'static str {
-    match status {
-        EventStatus::Confirmed => "confirmed",
-        EventStatus::Tentative => "tentative",
-        EventStatus::Cancelled => "cancelled",
-    }
-}
-
-fn status_of(name: &str) -> Result<EventStatus, DatabaseError> {
-    match name {
-        "confirmed" => Ok(EventStatus::Confirmed),
-        "tentative" => Ok(EventStatus::Tentative),
-        "cancelled" => Ok(EventStatus::Cancelled),
-        _ => Err(DatabaseError::Stored("an event status")),
-    }
-}
-
-const fn response_name(response: AttendeeResponse) -> &'static str {
-    match response {
-        AttendeeResponse::NeedsAction => "needs_action",
-        AttendeeResponse::Accepted => "accepted",
-        AttendeeResponse::Declined => "declined",
-        AttendeeResponse::Tentative => "tentative",
-    }
-}
-
-fn response_of(name: &str) -> Result<AttendeeResponse, DatabaseError> {
-    match name {
-        "needs_action" => Ok(AttendeeResponse::NeedsAction),
-        "accepted" => Ok(AttendeeResponse::Accepted),
-        "declined" => Ok(AttendeeResponse::Declined),
-        "tentative" => Ok(AttendeeResponse::Tentative),
-        _ => Err(DatabaseError::Stored("an attendee response")),
-    }
 }
 
 fn instant(time: &EventTime) -> Result<Timestamp, DatabaseError> {
@@ -103,7 +67,7 @@ fn attendee(row: &Row) -> Result<(String, Attendee), DatabaseError> {
                 name: row.optional_text(2)?,
                 optional: row.boolean(3)?,
             },
-            response: response_of(&row.text(4)?)?,
+            response: parsed(&row.text(4)?, "an attendee response")?,
             organizer: row.boolean(5)?,
         },
     ))
@@ -128,7 +92,7 @@ fn event(row: &Row, people: Vec<Attendee>) -> Result<Event, DatabaseError> {
             location: row.optional_text(6)?,
             start: encode::event_time_from(&row.text(7)?)?,
             end: encode::event_time_from(&row.text(8)?)?,
-            status: status_of(&row.text(9)?)?,
+            status: parsed(&row.text(9)?, "an event status")?,
             recurrence: encode::recurrence_from(&row.text(10)?)?,
             conference: row
                 .optional_text(11)?
@@ -178,7 +142,7 @@ fn event_params(account: &AccountId, event: &Event) -> Result<Vec<Value>, Databa
         Value::from(encode::event_time(&details.end)),
         Value::from(key(&details.start, -DATE_MARGIN)?),
         Value::from(key(&details.end, DATE_MARGIN)?),
-        Value::from(status_name(details.status)),
+        Value::from(name(details.status)),
         Value::from(encode::recurrence(&details.recurrence)),
         Value::from(!details.recurrence.is_empty()),
         Value::from(details.conference.as_ref().map(encode::conference)),
@@ -218,7 +182,7 @@ fn attendee_statements(
                     Value::from(person.invitee.email.as_str()),
                     Value::from(person.invitee.name.clone()),
                     Value::from(person.invitee.optional),
-                    Value::from(response_name(person.response)),
+                    Value::from(name(person.response)),
                     Value::from(person.organizer),
                 ],
             ))
@@ -532,7 +496,7 @@ impl SqlCalendar<'_> {
                         Value::from(account.as_str()),
                         Value::from(id.as_str()),
                         Value::from(attendee_email.as_str()),
-                        Value::from(response_name(response)),
+                        Value::from(name(response)),
                     ],
                 ),
                 Statement::new(

@@ -13,6 +13,7 @@ use metis_gateway_contract::search::SearchQuery;
 
 use crate::cursor::{self, Start};
 use crate::database::{DatabaseError, Row, Statement, Value};
+use crate::encode::{name, parsed};
 use crate::sql::{Sql, count, first, json_list, search_failed, size};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -45,21 +46,6 @@ pub struct SqlDrive<'a> {
     pub(crate) sql: &'a Sql,
 }
 
-const fn kind_name(kind: EntryKind) -> &'static str {
-    match kind {
-        EntryKind::File => "file",
-        EntryKind::Folder => "folder",
-    }
-}
-
-fn kind_of(name: &str) -> Result<EntryKind, DatabaseError> {
-    match name {
-        "file" => Ok(EntryKind::File),
-        "folder" => Ok(EntryKind::Folder),
-        _ => Err(DatabaseError::Stored("an entry kind")),
-    }
-}
-
 fn stored<T: TryFrom<String>>(value: String, what: &'static str) -> Result<T, DatabaseError> {
     T::try_from(value).map_err(|_| DatabaseError::Stored(what))
 }
@@ -81,7 +67,7 @@ fn entry(row: &Row) -> Result<Entry, DatabaseError> {
         id: stored(row.text(1)?, "an entry id")?,
         parent: parent_of(row.text(2)?)?,
         name: stored(row.text(3)?, "an entry name")?,
-        kind: kind_of(&row.text(4)?)?,
+        kind: parsed(&row.text(4)?, "an entry kind")?,
         size: row.optional_integer(5)?.map(size).transpose()?,
         media_type: row
             .optional_text(6)?
@@ -114,7 +100,7 @@ fn entry_params(
         Value::from(entry.id.as_str()),
         Value::from(parent_key(entry.parent.as_ref())),
         Value::from(entry.name.as_str()),
-        Value::from(kind_name(entry.kind)),
+        Value::from(name(entry.kind)),
         Value::from(file),
         Value::from(entry.size.map(count).transpose()?),
         Value::from(entry.media_type.as_ref().map(MediaType::as_str)),

@@ -1,6 +1,7 @@
 use async_trait::async_trait;
 use jiff::Timestamp;
 use jiff::civil::Date;
+use strum::{EnumString, IntoStaticStr};
 
 use crate::backend::BackendError;
 use crate::body::{Blob, Body, MediaType};
@@ -42,7 +43,8 @@ fn check_entry_name(value: String) -> Result<String, EntryNameError> {
 
 checked_string!(EntryName, EntryNameError, check_entry_name);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, IntoStaticStr, EnumString)]
+#[strum(serialize_all = "snake_case", ascii_case_insensitive)]
 pub enum EntryKind {
     File,
     Folder,
@@ -72,7 +74,8 @@ pub struct EntryLocation {
     pub parent: Option<EntryId>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, IntoStaticStr, EnumString)]
+#[strum(serialize_all = "snake_case")]
 pub enum Transfer {
     Links,
     Relay,
@@ -159,10 +162,7 @@ search_rules! {
     DriveTerm;
     defaults: Name;
     "name" => text Name,
-    "type" => words {
-        "file" => Type(EntryKind::File),
-        "folder" => Type(EntryKind::Folder),
-    },
+    "type" => checked Type,
     "media" => text Media,
     "in" => checked In,
     "after" => date After,

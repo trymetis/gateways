@@ -4,6 +4,7 @@ use std::str::FromStr;
 use async_trait::async_trait;
 use jiff::Timestamp;
 use jiff::civil::{Date, DateTime};
+use strum::{EnumString, IntoStaticStr};
 
 use crate::address::EmailAddress;
 use crate::backend::BackendError;
@@ -112,14 +113,16 @@ pub enum EventTime {
     At(DateTimeAt),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, IntoStaticStr, EnumString)]
+#[strum(serialize_all = "snake_case", ascii_case_insensitive)]
 pub enum EventStatus {
     Confirmed,
     Tentative,
     Cancelled,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, IntoStaticStr, EnumString)]
+#[strum(serialize_all = "snake_case")]
 pub enum AttendeeResponse {
     NeedsAction,
     Accepted,
@@ -232,11 +235,7 @@ search_rules! {
     "location" => text Location,
     "attendee" => text Attendee,
     "organizer" => text Organizer,
-    "status" => words {
-        "confirmed" => Status(EventStatus::Confirmed),
-        "tentative" => Status(EventStatus::Tentative),
-        "cancelled" => Status(EventStatus::Cancelled),
-    },
+    "status" => checked Status,
     "after" => date After,
     "before" => date Before,
 }

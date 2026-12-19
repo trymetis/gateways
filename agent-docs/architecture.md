@@ -71,6 +71,9 @@ The `/v2` contract is in [contract.md](contract.md), the `Sql*` structs and migr
 - **A value that the wire accepts is a type that checks it on construction**, so an id, an address, a password or a search tree that reaches a trait is already valid.
   - A check uses an established crate wherever one exists: `email_address`, `mime`, `url`, `imagesize`, `base32`, `mail-parser`, `winnow` and jiff's time zone database. Only rules of the contract's own, such as account names or bounded lists, are written by hand.
   - A checked string type is declared with `checked_string!` (`crates/contract/src/checked.rs`), and a resource's search tags and defaults with `search_rules!` (`crates/contract/src/search.rs`).
+- **An enum that converts to or from text derives `strum::IntoStaticStr` and `strum::EnumString` with `serialize_all = "snake_case"`, and no code maps its variants by hand.**
+  - The names are stored and searched, so renaming a variant changes data; a variant that must keep an older name carries `#[strum(serialize = "…")]`.
+  - Enums that `api` writes as JSON keep their own serde types, because `contract` carries no serde.
 - **Times and dates are `jiff` types.**
   - `chrono` is never added: it carries an unmaintained advisory that `cargo deny` refuses.
   - `contract` bundles jiff's time zone database (`tzdb-bundle-always`), so every runtime checks zones against the same data.

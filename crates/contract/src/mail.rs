@@ -4,6 +4,7 @@ use async_trait::async_trait;
 use bytes::Bytes;
 use jiff::Timestamp;
 use jiff::civil::Date;
+use strum::{EnumString, IntoStaticStr};
 
 use crate::address::{HeaderText, Mailbox};
 use crate::backend::BackendError;
@@ -22,7 +23,8 @@ pub const MAX_BATCH_IDS: usize = 1000;
 pub const MAX_IDS_PAGE: usize = 1000;
 pub const MAX_MESSAGE_ID_BYTES: usize = 998;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, IntoStaticStr, EnumString)]
+#[strum(serialize_all = "snake_case", ascii_case_insensitive)]
 pub enum Folder {
     Inbox,
     Sent,
@@ -60,7 +62,8 @@ checked_string!(
     check_message_id_header
 );
 
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, IntoStaticStr, EnumString)]
+#[strum(serialize_all = "snake_case")]
 pub enum HeaderNameError {
     #[error("a header name cannot be empty")]
     Empty,
@@ -145,7 +148,8 @@ pub struct Unsubscribe {
     pub one_click: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, IntoStaticStr, EnumString)]
+#[strum(serialize_all = "snake_case")]
 pub enum DeliveryStatus {
     Queued,
     Sent,
@@ -225,7 +229,8 @@ pub struct Flags {
     pub starred: Option<bool>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, IntoStaticStr, EnumString)]
+#[strum(serialize_all = "snake_case", ascii_case_insensitive)]
 pub enum MailState {
     Read,
     Unread,
@@ -256,20 +261,9 @@ search_rules! {
     "subject" => text Subject,
     "body" => text Body,
     "filename" => text Filename,
-    "folder" => words {
-        "inbox" => Folder(Folder::Inbox),
-        "sent" => Folder(Folder::Sent),
-        "drafts" => Folder(Folder::Drafts),
-        "archive" => Folder(Folder::Archive),
-        "spam" => Folder(Folder::Spam),
-        "trash" => Folder(Folder::Trash),
-    },
+    "folder" => checked Folder,
     "has" => words { "attachment" => HasAttachment },
-    "is" => words {
-        "read" => Is(MailState::Read),
-        "unread" => Is(MailState::Unread),
-        "starred" => Is(MailState::Starred),
-    },
+    "is" => checked Is,
     "after" => date After,
     "before" => date Before,
 }

@@ -8,7 +8,7 @@ use metis_gateway_contract::subscription::{
 
 use crate::cursor::{self, Start};
 use crate::database::{DatabaseError, Row, Value};
-use crate::encode::{folder_name, folder_of, resource_of};
+use crate::encode::{name, parsed};
 use crate::sql::{Sql, first, json_list};
 
 #[derive(Debug, Clone, Copy)]
@@ -17,22 +17,19 @@ pub struct SqlSubscriptions<'a> {
 }
 
 fn target_key(target: &SubscriptionTarget) -> (&'static str, String) {
-    match target {
-        SubscriptionTarget::Mail(folder) => ("mail", folder_name(*folder).to_owned()),
-        SubscriptionTarget::Drive(parent) => (
-            "drive",
-            parent
-                .as_ref()
-                .map_or_else(String::new, |id| id.as_str().to_owned()),
-        ),
-        SubscriptionTarget::Calendar => ("calendar", String::new()),
-        SubscriptionTarget::Contacts => ("contacts", String::new()),
-    }
+    let location = match target {
+        SubscriptionTarget::Mail(folder) => name(*folder).to_owned(),
+        SubscriptionTarget::Drive(parent) => parent
+            .as_ref()
+            .map_or_else(String::new, |id| id.as_str().to_owned()),
+        SubscriptionTarget::Calendar | SubscriptionTarget::Contacts => String::new(),
+    };
+    (name(target.resource()), location)
 }
 
 fn target(resource: &str, location: String) -> Result<SubscriptionTarget, DatabaseError> {
-    Ok(match resource_of(resource)? {
-        Resource::Mail => SubscriptionTarget::Mail(folder_of(&location)?),
+    Ok(match parsed::<Resource>(resource, "a resource")? {
+        Resource::Mail => SubscriptionTarget::Mail(parsed(&location, "a folder")?),
         Resource::Drive => SubscriptionTarget::Drive(if location.is_empty() {
             None
         } else {

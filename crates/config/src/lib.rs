@@ -186,11 +186,17 @@ pub fn load(
         })
         .transpose()?
         .unwrap_or(default_max_body_bytes);
-    let drive_transfer = match raw.drive_transfer.as_deref().map(str::trim) {
-        None | Some("relay") => Transfer::Relay,
-        Some("links") => Transfer::Links,
-        Some(_) => return Err(ConfigError::DriveTransfer),
-    };
+    let drive_transfer = raw
+        .drive_transfer
+        .as_deref()
+        .map(|value| {
+            value
+                .trim()
+                .parse::<Transfer>()
+                .map_err(|_| ConfigError::DriveTransfer)
+        })
+        .transpose()?
+        .unwrap_or(Transfer::Relay);
     Ok(GatewayConfig {
         settings: Settings {
             domain: Domain::try_from(raw.gateway_domain.trim().to_owned())?,

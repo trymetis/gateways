@@ -1,13 +1,13 @@
 use std::borrow::Cow;
 
-use metis_gateway_contract::calendar::{CalendarTerm, EventStatus};
+use metis_gateway_contract::calendar::CalendarTerm;
 use metis_gateway_contract::contacts::ContactTerm;
-use metis_gateway_contract::drive::{DriveTerm, EntryKind};
+use metis_gateway_contract::drive::DriveTerm;
 use metis_gateway_contract::mail::{MailState, MailTerm};
 use metis_gateway_contract::search::{Query, SearchError, SearchQuery, SearchText};
 
 use crate::database::{Statement, Value};
-use crate::encode::folder_name;
+use crate::encode::name;
 use crate::sqlite::calendar::{EVENT_COLUMNS, IN_RANGE};
 use crate::sqlite::contacts::CONTACT_COLUMNS;
 use crate::sqlite::drive::ENTRY_COLUMNS;
@@ -89,7 +89,7 @@ pub fn mail(
             MailTerm::Body(text) => filter.text("message_search", "search_body", text),
             MailTerm::Filename(text) => filter.text("message_search", "search_filenames", text),
             MailTerm::Folder(folder) => {
-                filter.condition("folder = ?", [Value::from(folder_name(*folder))]);
+                filter.condition("folder = ?", [Value::from(name(*folder))]);
             }
             MailTerm::HasAttachment => filter.condition("has_attachments = 1", []),
             MailTerm::Is(MailState::Read) => filter.condition("read = 1", []),
@@ -136,8 +136,7 @@ pub fn drive(
         match term {
             DriveTerm::Name(text) => filter.text("drive_search", "name", text),
             DriveTerm::Media(text) => filter.text("drive_search", "media_type", text),
-            DriveTerm::Type(EntryKind::File) => filter.condition("kind = 'file'", []),
-            DriveTerm::Type(EntryKind::Folder) => filter.condition("kind = 'folder'", []),
+            DriveTerm::Type(kind) => filter.condition("kind = ?", [Value::from(name(*kind))]),
             DriveTerm::In(parent) => {
                 filter.condition("parent = ?", [Value::from(parent.as_str())]);
             }
@@ -170,14 +169,6 @@ pub fn drive(
     ))
 }
 
-const fn status_name(status: EventStatus) -> &'static str {
-    match status {
-        EventStatus::Confirmed => "confirmed",
-        EventStatus::Tentative => "tentative",
-        EventStatus::Cancelled => "cancelled",
-    }
-}
-
 pub fn calendar(
     query: &SearchQuery<CalendarTerm>,
     account: &str,
@@ -200,7 +191,7 @@ pub fn calendar(
                 filter.text("calendar_search", "search_organizer", text);
             }
             CalendarTerm::Status(status) => {
-                filter.condition("status = ?", [Value::from(status_name(*status))]);
+                filter.condition("status = ?", [Value::from(name(*status))]);
             }
             CalendarTerm::After(date) => {
                 filter.condition("start_key >= ?", [Value::from(query.end_of(*date)?)]);

@@ -1,14 +1,17 @@
 use std::collections::HashSet;
 
 use jiff::Timestamp;
+use strum::IntoStaticStr;
 
 use crate::database::{DatabaseError, Statement, Value};
 use crate::sql::Sql;
 use crate::statements::Migration;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, IntoStaticStr)]
+#[strum(serialize_all = "snake_case")]
 pub enum Component {
     Accounts,
+    #[strum(serialize = "oauth")]
     OAuth,
     Subscriptions,
     Changes,
@@ -16,22 +19,6 @@ pub enum Component {
     Drive,
     Calendar,
     Contacts,
-}
-
-impl Component {
-    #[must_use]
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::Accounts => "accounts",
-            Self::OAuth => "oauth",
-            Self::Subscriptions => "subscriptions",
-            Self::Changes => "changes",
-            Self::Mail => "mail",
-            Self::Drive => "drive",
-            Self::Calendar => "calendar",
-            Self::Contacts => "contacts",
-        }
-    }
 }
 
 impl Sql {
@@ -69,7 +56,8 @@ impl Sql {
             for (index, migration) in self.migrations(*component).iter().enumerate() {
                 let version = i64::try_from(index + 1)
                     .map_err(|_| DatabaseError::Stored("a migration number"))?;
-                let key = (component.name().to_owned(), version);
+                let name: &'static str = (*component).into();
+                let key = (name.to_owned(), version);
                 if applied.contains(&key) {
                     continue;
                 }
@@ -79,11 +67,7 @@ impl Sql {
                     .collect();
                 statements.push(Statement::new(
                     self.statements().schema.record,
-                    vec![
-                        Value::from(component.name()),
-                        Value::from(version),
-                        Value::from(now),
-                    ],
+                    vec![Value::from(name), Value::from(version), Value::from(now)],
                 ));
                 if let Err(error) = self.batch(statements).await {
                     applied = self.applied().await?;

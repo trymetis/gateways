@@ -1,4 +1,7 @@
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+use strum::{EnumString, IntoStaticStr};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, IntoStaticStr, EnumString)]
+#[strum(serialize_all = "snake_case")]
 pub enum Resource {
     Mail,
     Drive,
@@ -8,12 +11,7 @@ pub enum Resource {
 
 impl Resource {
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Mail => "mail",
-            Self::Drive => "drive",
-            Self::Calendar => "calendar",
-            Self::Contacts => "contacts",
-        }
+    pub fn as_str(self) -> &'static str {
+        self.into()
     }
 }

@@ -9,7 +9,7 @@ use metis_gateway_contract::page::{Cursor, Limit, Page};
 
 use crate::cursor::{self, Start};
 use crate::database::{DatabaseError, Row, Value};
-use crate::encode::{folder_name, folder_of, resource_of};
+use crate::encode::{name, parsed};
 use crate::sql::{Sql, first};
 
 #[derive(Debug, Clone, Copy)]
@@ -17,33 +17,16 @@ pub struct SqlChangeLog<'a> {
     pub(crate) sql: &'a Sql,
 }
 
-const fn kind_name(kind: ChangeKind) -> &'static str {
-    match kind {
-        ChangeKind::Created => "created",
-        ChangeKind::Updated => "updated",
-        ChangeKind::Deleted => "deleted",
-    }
-}
-
-fn kind_of(name: &str) -> Result<ChangeKind, DatabaseError> {
-    Ok(match name {
-        "created" => ChangeKind::Created,
-        "updated" => ChangeKind::Updated,
-        "deleted" => ChangeKind::Deleted,
-        _ => return Err(DatabaseError::Stored("a change kind")),
-    })
-}
-
 fn located<L>(
     kind: &LocatedKind<L>,
-    name: impl Fn(&L) -> String,
-) -> (&'static str, String, Option<String>) {
+    label: impl Fn(&L) -> String,
+) -> (ChangeKind, String, Option<String>) {
     match kind {
-        LocatedKind::Created(location) => ("created", name(location), None),
+        LocatedKind::Created(location) => (ChangeKind::Created, label(location), None),
         LocatedKind::Updated { location, previous } => {
-            ("updated", name(location), Some(name(previous)))
+            (ChangeKind::Updated, label(location), Some(label(previous)))
         }
-        LocatedKind::Deleted(location) => ("deleted", name(location), None),
+        LocatedKind::Deleted(location) => (ChangeKind::Deleted, label(location), None),
     }
 }
 
@@ -55,7 +38,7 @@ fn locate<L>(
 ) -> Result<LocatedKind<L>, DatabaseError> {
     let missing = || DatabaseError::Stored("a change location");
     let location = read(location.ok_or_else(missing)?)?;
-    Ok(match kind_of(kind)? {
+    Ok(match parsed::<ChangeKind>(kind, "a change kind")? {
         ChangeKind::Created => LocatedKind::Created(location),
         ChangeKind::Updated => LocatedKind::Updated {
             location,
@@ -84,10 +67,12 @@ fn change(row: &Row) -> Result<Change, DatabaseError> {
     let location = row.optional_text(4)?;
     let previous = row.optional_text(5)?;
     let at = row.timestamp(6)?;
-    Ok(match resource_of(&row.text(1)?)? {
+    Ok(match parsed::<Resource>(&row.text(1)?, "a resource")? {
         Resource::Mail => Change::Mail(ItemChange {
             id: id(item)?,
-            kind: locate(&kind, location, previous, |name| folder_of(&name))?,
+            kind: locate(&kind, location, previous, |folder| {
+                parsed(&folder, "a folder")
+            })?,
             at,
         }),
         Resource::Drive => Change::Drive(ItemChange {
@@ -97,12 +82,12 @@ fn change(row: &Row) -> Result<Change, DatabaseError> {
         }),
         Resource::Calendar => Change::Calendar(ItemChange {
             id: id(item)?,
-            kind: kind_of(&kind)?,
+            kind: parsed(&kind, "a change kind")?,
             at,
         }),
         Resource::Contacts => Change::Contacts(ItemChange {
             id: id(item)?,
-            kind: kind_of(&kind)?,
+            kind: parsed(&kind, "a change kind")?,
             at,
         }),
     })
@@ -112,9 +97,8 @@ impl SqlChangeLog<'_> {
     pub async fn record(&self, account: &AccountId, change: Change) -> Result<(), ChangeLogError> {
         let (item, kind, location, previous) = match &change {
             Change::Mail(change) => {
-                let (kind, location, previous) = located(&change.kind, |folder: &Folder| {
-                    folder_name(*folder).to_owned()
-                });
+                let (kind, location, previous) =
+                    located(&change.kind, |folder: &Folder| name(*folder).to_owned());
                 (
                     change.id.as_str().to_owned(),
                     kind,
@@ -136,18 +120,8 @@ impl SqlChangeLog<'_> {
                     previous,
                 )
             }
-            Change::Calendar(change) => (
-                change.id.as_str().to_owned(),
-                kind_name(change.kind),
-                None,
-                None,
-            ),
-            Change::Contacts(change) => (
-                change.id.as_str().to_owned(),
-                kind_name(change.kind),
-                None,
-                None,
-            ),
+            Change::Calendar(change) => (change.id.as_str().to_owned(), change.kind, None, None),
+            Change::Contacts(change) => (change.id.as_str().to_owned(), change.kind, None, None),
         };
         self.sql
             .execute(
@@ -156,7 +130,7 @@ impl SqlChangeLog<'_> {
                     Value::from(account.as_str()),
                     Value::from(change.resource().as_str()),
                     Value::from(item),
-                    Value::from(kind),
+                    Value::from(name(kind)),
                     Value::from(location),
                     Value::from(previous),
                     Value::from(change.at()),

@@ -4,6 +4,7 @@ use std::str::FromStr;
 
 use async_trait::async_trait;
 use jiff::Timestamp;
+use strum::{EnumString, IntoStaticStr};
 
 use crate::address::{Domain, DomainError};
 use crate::backend::BackendError;
@@ -18,6 +19,10 @@ pub const REFRESH_GRACE_SECONDS: i64 = 60;
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("{0} is not a scope")]
 pub struct UnknownScope(pub String);
+
+fn unknown_scope(value: &str) -> UnknownScope {
+    UnknownScope(value.to_owned())
+}
 
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 pub enum OAuthValueError {
@@ -72,7 +77,12 @@ impl ClientDomain {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, IntoStaticStr, EnumString)]
+#[strum(
+    serialize_all = "snake_case",
+    parse_err_ty = UnknownScope,
+    parse_err_fn = unknown_scope
+)]
 pub enum Scope {
     Mail,
     Drive,
@@ -83,14 +93,8 @@ pub enum Scope {
 
 impl Scope {
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Mail => "mail",
-            Self::Drive => "drive",
-            Self::Calendar => "calendar",
-            Self::Contacts => "contacts",
-            Self::Subscriptions => "subscriptions",
-        }
+    pub fn as_str(self) -> &'static str {
+        self.into()
     }
 
     #[must_use]
@@ -112,21 +116,6 @@ impl From<Resource> for Scope {
             Resource::Drive => Self::Drive,
             Resource::Calendar => Self::Calendar,
             Resource::Contacts => Self::Contacts,
-        }
-    }
-}
-
-impl FromStr for Scope {
-    type Err = UnknownScope;
-
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
-        match value {
-            "mail" => Ok(Self::Mail),
-            "drive" => Ok(Self::Drive),
-            "calendar" => Ok(Self::Calendar),
-            "contacts" => Ok(Self::Contacts),
-            "subscriptions" => Ok(Self::Subscriptions),
-            other => Err(UnknownScope(other.to_owned())),
         }
     }
 }

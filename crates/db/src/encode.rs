@@ -11,8 +11,7 @@ use metis_gateway_contract::contacts::{
 };
 use metis_gateway_contract::id::GroupId;
 use metis_gateway_contract::mail::{
-    Delivery, DeliveryStatus, HeaderBlock, HeaderName, HeaderNameError, MessageHeader,
-    MessageIdHeader, Unsubscribe,
+    Delivery, HeaderBlock, HeaderName, MessageHeader, MessageIdHeader, Unsubscribe,
 };
 use serde_json::{Map, Value as Json, json};
 
@@ -143,32 +142,9 @@ pub fn unsubscribe_from(text: &str) -> Result<Unsubscribe, DatabaseError> {
     })
 }
 
-const fn status_name(status: DeliveryStatus) -> &'static str {
-    match status {
-        DeliveryStatus::Queued => "queued",
-        DeliveryStatus::Sent => "sent",
-        DeliveryStatus::Delivered => "delivered",
-        DeliveryStatus::Deferred => "deferred",
-        DeliveryStatus::Bounced => "bounced",
-        DeliveryStatus::Failed => "failed",
-    }
-}
-
-fn status_of(name: &str) -> Option<DeliveryStatus> {
-    Some(match name {
-        "queued" => DeliveryStatus::Queued,
-        "sent" => DeliveryStatus::Sent,
-        "delivered" => DeliveryStatus::Delivered,
-        "deferred" => DeliveryStatus::Deferred,
-        "bounced" => DeliveryStatus::Bounced,
-        "failed" => DeliveryStatus::Failed,
-        _ => return None,
-    })
-}
-
 pub fn delivery(delivery: &Delivery) -> String {
     json!({
-        "status": status_name(delivery.status),
+        "status": name(delivery.status),
         "detail": delivery.detail,
         "at": delivery.at.as_microsecond(),
     })
@@ -179,7 +155,7 @@ pub fn delivery_from(text: &str) -> Result<Delivery, DatabaseError> {
     const WHAT: &str = "a delivery status";
     let value = parse(text, WHAT)?;
     Ok(Delivery {
-        status: status_of(&self::text(&value, "status", WHAT)?).ok_or_else(|| bad(WHAT))?,
+        status: parsed(&self::text(&value, "status", WHAT)?, WHAT)?,
         detail: optional_text(&value, "detail"),
         at: field(&value, "at")
             .and_then(Json::as_i64)
@@ -203,13 +179,6 @@ fn range_from(value: Option<&Json>, what: &'static str) -> Result<Range<u32>, Da
     Ok(point(0)?..point(1)?)
 }
 
-const fn reason_name(reason: &HeaderNameError) -> &'static str {
-    match reason {
-        HeaderNameError::Empty => "empty",
-        HeaderNameError::Character => "character",
-    }
-}
-
 pub fn header_block(block: &HeaderBlock) -> String {
     json!({
         "range": range(&block.range),
@@ -224,7 +193,7 @@ pub fn header_block(block: &HeaderBlock) -> String {
             "position": header.position,
             "nameRange": range(&header.name_range),
             "raw": range(&header.raw),
-            "reason": reason_name(&header.reason),
+            "reason": name(&header.reason),
         })).collect::<Vec<_>>(),
     })
     .to_string()
@@ -472,38 +441,10 @@ pub fn card_from(text: &str) -> Result<ContactCard, DatabaseError> {
     })
 }
 
-pub const fn folder_name(folder: metis_gateway_contract::mail::Folder) -> &'static str {
-    use metis_gateway_contract::mail::Folder;
-    match folder {
-        Folder::Inbox => "inbox",
-        Folder::Sent => "sent",
-        Folder::Drafts => "drafts",
-        Folder::Archive => "archive",
-        Folder::Spam => "spam",
-        Folder::Trash => "trash",
-    }
+pub fn name<T: Into<&'static str>>(value: T) -> &'static str {
+    value.into()
 }
 
-pub fn folder_of(name: &str) -> Result<metis_gateway_contract::mail::Folder, DatabaseError> {
-    use metis_gateway_contract::mail::Folder;
-    Ok(match name {
-        "inbox" => Folder::Inbox,
-        "sent" => Folder::Sent,
-        "drafts" => Folder::Drafts,
-        "archive" => Folder::Archive,
-        "spam" => Folder::Spam,
-        "trash" => Folder::Trash,
-        _ => return Err(bad("a folder")),
-    })
-}
-
-pub fn resource_of(name: &str) -> Result<metis_gateway_contract::meta::Resource, DatabaseError> {
-    use metis_gateway_contract::meta::Resource;
-    Ok(match name {
-        "mail" => Resource::Mail,
-        "drive" => Resource::Drive,
-        "calendar" => Resource::Calendar,
-        "contacts" => Resource::Contacts,
-        _ => return Err(bad("a resource")),
-    })
+pub fn parsed<T: std::str::FromStr>(text: &str, what: &'static str) -> Result<T, DatabaseError> {
+    text.parse().map_err(|_| bad(what))
 }

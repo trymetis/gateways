@@ -13,7 +13,7 @@ use metis_gateway_contract::search::SearchQuery;
 
 use crate::cursor::{self, Start};
 use crate::database::{DatabaseError, Row, Statement, Value};
-use crate::encode::{self, folder_name, folder_of};
+use crate::encode::{self, name, parsed};
 use crate::sql::{Sql, count, first, json_list, search_failed, size};
 use crate::statements::After;
 
@@ -48,7 +48,7 @@ fn summary(row: &Row) -> Result<MessageSummary, DatabaseError> {
     Ok(MessageSummary {
         id: stored(row.text(1)?, "a message id")?,
         thread: stored(row.text(2)?, "a thread id")?,
-        folder: folder_of(&row.text(3)?)?,
+        folder: parsed(&row.text(3)?, "a folder")?,
         head: MessageHead {
             from: encode::mailbox_from(&sender)?,
             to: encode::mailboxes_from(&row.text(5)?)?,
@@ -161,7 +161,7 @@ fn message_params(
         Value::from(id.as_str()),
         Value::from(thread.as_str()),
         Value::from(parsed.thread_key.as_ref().map(MessageIdHeader::as_str)),
-        Value::from(folder_name(mail.placement.folder)),
+        Value::from(name(mail.placement.folder)),
         Value::from(encode::mailbox(&head.from).to_string()),
         Value::from(encode::mailboxes(&head.to)),
         Value::from(head.subject.as_str()),
@@ -256,7 +256,7 @@ impl SqlMail<'_> {
                 self.sql.statements().mail.list,
                 vec![
                     Value::from(account.as_str()),
-                    Value::from(folder_name(folder)),
+                    Value::from(name(folder)),
                     Value::from(after.key),
                     Value::from(after.seq),
                     Value::from(i64::from(limit.get()) + 1),
@@ -286,7 +286,7 @@ impl SqlMail<'_> {
                 self.sql.statements().mail.ids,
                 vec![
                     Value::from(account.as_str()),
-                    Value::from(folder_name(folder)),
+                    Value::from(name(folder)),
                     Value::from(after.key),
                     Value::from(after.seq),
                     Value::from(MAX_IDS_PAGE + 1),
@@ -349,7 +349,7 @@ impl SqlMail<'_> {
                 statements.thread_page,
                 vec![
                     Value::from(account.as_str()),
-                    Value::from(folder_name(folder)),
+                    Value::from(name(folder)),
                     Value::from(after.key),
                     Value::from(after.seq),
                     Value::from(i64::from(limit.get()) + 1),
@@ -654,7 +654,7 @@ impl SqlMail<'_> {
             .map(|row| {
                 Ok(DeletedMessage {
                     id: stored(row.text(0)?, "a message id")?,
-                    folder: folder_of(&row.text(1)?)?,
+                    folder: parsed(&row.text(1)?, "a folder")?,
                     raw_key: row.text(2)?,
                 })
             })
@@ -690,7 +690,7 @@ impl SqlMail<'_> {
                 vec![
                     Value::from(account.as_str()),
                     ids_param(ids),
-                    Value::from(folder_name(folder)),
+                    Value::from(name(folder)),
                 ],
             )
             .await?;

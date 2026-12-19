@@ -15,6 +15,7 @@ imagesize = { version = "0.15.0", default-features = false, features = ["webp"] 
 jiff = { workspace = true, features = ["tzdb-bundle-always"] }
 mail-parser = { version = "1.0.5", features = ["full_encoding"] }
 mime = "0.3.18"
+strum.workspace = true
 thiserror.workspace = true
 url.workspace = true
 winnow = { version = "1.0.5", default-features = false, features = ["std", "ascii"] }
