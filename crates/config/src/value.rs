@@ -1,9 +1,9 @@
-use std::fmt;
 use std::str::FromStr;
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use jiff::SignedDuration;
+use metis_gateway_macros::DebugCustom;
 
 const KEY_BYTES: usize = 32;
 
@@ -19,19 +19,13 @@ pub enum ValueError {
     Seconds,
 }
 
-#[derive(Clone, PartialEq, Eq)]
-pub struct Secret(String);
+#[derive(Clone, PartialEq, Eq, DebugCustom)]
+pub struct Secret(#[debug(redact)] String);
 
 impl Secret {
     #[must_use]
     pub fn expose(&self) -> &str {
         &self.0
-    }
-}
-
-impl fmt::Debug for Secret {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("Secret(redacted)")
     }
 }
 

@@ -27,6 +27,7 @@ hmac.workspace = true
 jiff = { workspace = true, features = ["serde"] }
 mail-builder = { version = "2.0.2", default-features = false }
 metis-gateway-contract.workspace = true
+metis-gateway-macros.workspace = true
 opentelemetry = { version = "0.33.1", default-features = false, features = ["metrics"], optional = true }
 rrule = { git = "https://github.com/trymetis/rrule", rev = "556786d3a33b3da3f89717c17c9e4b21823aeefe", version = "0.14.0" }
 serde.workspace = true

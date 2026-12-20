@@ -17,6 +17,7 @@ use metis_gateway_blob::BlobStore;
 use metis_gateway_blob_r2::{R2Blobs, R2Error, R2Signer};
 use metis_gateway_config::SettingError;
 use metis_gateway_contract::address::EmailAddress;
+use metis_gateway_contract::mail::parse_mail;
 use metis_gateway_contract::oauth::TokenHash;
 use metis_gateway_contract::platform::Platform;
 use metis_gateway_db::{Component, MigrateError, Sql};
@@ -39,6 +40,8 @@ const DATABASE: &str = "DB";
 const BLOBS: &str = "BLOBS";
 const EMAIL: &str = "EMAIL";
 const DMARC_FAILED: &str = "dmarc=fail";
+const AUTHENTICATION_RESULTS: &str = "authentication-results";
+const ROUTING_VERIFIER: &str = "mx.cloudflare.net";
 const DEFAULT_MAX_BODY_BYTES: usize = 32 * 1024 * 1024;
 const COMPONENTS: [Component; 8] = [
     Component::Accounts,
@@ -170,6 +173,23 @@ async fn assemble(env: &Env, context: Context) -> Result<Arc<Gateway>, StartErro
     }))
 }
 
+fn spam(raw: &[u8]) -> bool {
+    parse_mail(raw)
+        .ok()
+        .and_then(|mail| {
+            mail.header_block.headers.into_iter().find(|header| {
+                header
+                    .name
+                    .as_str()
+                    .eq_ignore_ascii_case(AUTHENTICATION_RESULTS)
+            })
+        })
+        .is_some_and(|header| {
+            let results = header.value.trim_start().to_ascii_lowercase();
+            results.starts_with(ROUTING_VERIFIER) && results.contains(DMARC_FAILED)
+        })
+}
+
 fn failure(error: &impl std::fmt::Display) -> worker::Error {
     worker::Error::RustError(error.to_string())
 }
@@ -196,20 +216,19 @@ fn receive(
         let gateway = assemble(&env, context)
             .await
             .map_err(|error| failure(&error))?;
-        let spam = message
-            .headers()
-            .get("authentication-results")
-            .ok()
-            .flatten()
-            .is_some_and(|results| results.to_ascii_lowercase().contains(DMARC_FAILED));
+        let raw = Bytes::from(message.raw_bytes().await?);
         let recipients = EmailAddress::from_str(&message.to()).into_iter().collect();
-        let raw = message.raw_bytes().await?;
+        let verdict = if spam(&raw) {
+            Verdict::Spam
+        } else {
+            Verdict::Clean
+        };
         ingest(
             &gateway,
             Incoming {
-                raw: Bytes::from(raw),
+                raw,
                 recipients,
-                verdict: if spam { Verdict::Spam } else { Verdict::Clean },
+                verdict,
             },
         )
         .await

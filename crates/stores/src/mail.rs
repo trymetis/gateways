@@ -1,4 +1,4 @@
-use std::fmt;
+use metis_gateway_macros::DebugCustom;
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -74,18 +74,13 @@ fn parsed(raw: &Bytes) -> Result<ParsedMail, MailError> {
     parse_mail(raw).map_err(|reason| MailError::Unparsed { id: None, reason })
 }
 
-#[derive(Clone)]
+#[derive(Clone, DebugCustom)]
+#[debug(name_only)]
 pub struct StoredMail {
     sql: Sql,
     blobs: Arc<dyn BlobStore>,
     platform: Arc<dyn Platform>,
     sender: Arc<dyn Sender>,
-}
-
-impl fmt::Debug for StoredMail {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("StoredMail").finish_non_exhaustive()
-    }
 }
 
 impl StoredMail {

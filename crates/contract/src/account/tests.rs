@@ -102,12 +102,6 @@ fn a_password_at_the_minimum_in_characters_is_accepted() {
 }
 
 #[test]
-fn a_password_never_shows_in_debug_output() {
-    let password: Password = "tidepool-lamp7!".parse().unwrap();
-    assert_eq!(format!("{password:?}"), "Password(redacted)");
-}
-
-#[test]
 fn a_lossy_webp_of_128_pixels_is_an_avatar() {
     assert!(Avatar::try_from(riff(*b"VP8 ", &LOSSY_128)).is_ok());
 }

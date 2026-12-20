@@ -1,4 +1,4 @@
-use std::fmt;
+use metis_gateway_macros::DebugCustom;
 
 use async_trait::async_trait;
 use metis_gateway_contract::backend::BackendError;
@@ -27,14 +27,10 @@ pub enum D1Error {
     Count,
 }
 
+#[derive(DebugCustom)]
+#[debug(name_only)]
 pub struct D1 {
     database: SendWrapper<D1Database>,
-}
-
-impl fmt::Debug for D1 {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("D1").finish_non_exhaustive()
-    }
 }
 
 impl D1 {

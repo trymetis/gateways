@@ -26,6 +26,7 @@ metis-gateway-config.workspace = true
 metis-gateway-contract.workspace = true
 metis-gateway-db.workspace = true
 metis-gateway-db-d1 = { version = "0.0.0", path = "../db-d1" }
+metis-gateway-macros.workspace = true
 metis-gateway-stores.workspace = true
 thiserror.workspace = true
 tower-service = "0.3.3"

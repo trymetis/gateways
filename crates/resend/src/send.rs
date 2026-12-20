@@ -1,3 +1,4 @@
+use metis_gateway_macros::DebugCustom;
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -30,15 +31,10 @@ pub enum SendFailure {
     Resend(String),
 }
 
-#[derive(Clone)]
+#[derive(Clone, DebugCustom)]
+#[debug(name_only)]
 pub struct ResendSender {
     resend: Arc<Resend>,
-}
-
-impl std::fmt::Debug for ResendSender {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("ResendSender").finish_non_exhaustive()
-    }
 }
 
 impl ResendSender {

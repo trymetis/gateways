@@ -11,5 +11,6 @@ workspace = true
 async-trait.workspace = true
 metis-gateway-contract.workspace = true
 metis-gateway-db.workspace = true
+metis-gateway-macros.workspace = true
 thiserror.workspace = true
 worker = { workspace = true, features = ["d1"] }

@@ -1,3 +1,4 @@
+use metis_gateway_macros::DebugCustom;
 use std::str::FromStr;
 use std::sync::Arc;
 use std::time::Duration;
@@ -61,19 +62,14 @@ pub enum VerifyError {
     Mismatch,
 }
 
-#[derive(Clone)]
+#[derive(Clone, DebugCustom)]
+#[debug(name_only)]
 pub struct Inbound {
     gateway: Arc<Gateway>,
     sql: Sql,
     resend: Arc<Resend>,
     http: Client,
     secret: WebhookSecret,
-}
-
-impl std::fmt::Debug for Inbound {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Inbound").finish_non_exhaustive()
-    }
 }
 
 fn header<'a>(headers: &'a HeaderMap, name: &str) -> Result<&'a str, VerifyError> {

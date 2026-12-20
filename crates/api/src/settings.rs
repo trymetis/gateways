@@ -1,3 +1,4 @@
+use metis_gateway_macros::DebugCustom;
 use std::fmt;
 
 use base64::Engine;
@@ -19,8 +20,8 @@ pub enum SettingsError {
     NoSigningKey,
 }
 
-#[derive(Clone)]
-pub struct TokenKey([u8; TOKEN_KEY_BYTES]);
+#[derive(Clone, DebugCustom)]
+pub struct TokenKey(#[debug(redact)] [u8; TOKEN_KEY_BYTES]);
 
 impl TokenKey {
     #[must_use]
@@ -34,25 +35,13 @@ impl TokenKey {
     }
 }
 
-impl fmt::Debug for TokenKey {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("TokenKey(redacted)")
-    }
-}
-
-#[derive(Clone)]
+#[derive(Clone, DebugCustom)]
 pub struct KeyPair {
     pub id: String,
+    #[debug(skip)]
     pub public: [u8; 32],
+    #[debug(skip)]
     pub key: SigningKey,
-}
-
-impl fmt::Debug for KeyPair {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("KeyPair")
-            .field("id", &self.id)
-            .finish_non_exhaustive()
-    }
 }
 
 #[derive(Clone)]

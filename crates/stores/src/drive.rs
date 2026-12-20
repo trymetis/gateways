@@ -1,4 +1,4 @@
-use std::fmt;
+use metis_gateway_macros::DebugCustom;
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -64,22 +64,16 @@ fn parts(size: u64, wanted: u64, limits: Limits) -> Result<(u64, u32), DriveErro
     Ok((part_size, count))
 }
 
-#[derive(Clone)]
+#[derive(Clone, DebugCustom)]
 pub struct StoredDrive {
+    #[debug(skip)]
     sql: Sql,
+    #[debug(skip)]
     blobs: Arc<dyn BlobStore>,
+    #[debug(skip)]
     platform: Arc<dyn Platform>,
     transfer: Transfer,
     settings: DriveSettings,
-}
-
-impl fmt::Debug for StoredDrive {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("StoredDrive")
-            .field("transfer", &self.transfer)
-            .field("settings", &self.settings)
-            .finish_non_exhaustive()
-    }
 }
 
 impl StoredDrive {

@@ -10,5 +10,5 @@ workspace = true
 [dependencies]
 base64.workspace = true
 jiff.workspace = true
-metis-gateway-macros = { version = "0.0.0", path = "../macros" }
+metis-gateway-macros.workspace = true
 thiserror.workspace = true

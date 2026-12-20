@@ -4,6 +4,7 @@ use jiff::Timestamp;
 use metis_gateway_contract::account::CredentialStamp;
 use metis_gateway_contract::id::{AccountId, ClientId};
 use metis_gateway_contract::oauth::{RedirectUri, ScopeSet};
+use metis_gateway_macros::DebugCustom;
 use serde::{Deserialize, Serialize};
 
 use crate::settings::TokenKey;
@@ -56,17 +57,11 @@ pub fn sign_in_value(key: &TokenKey, sign_in: &SignIn, stamp: &CredentialStamp) 
     )
 }
 
+#[derive(DebugCustom)]
 pub struct SignInClaim {
     sign_in: SignIn,
+    #[debug(skip)]
     mac: Vec<u8>,
-}
-
-impl std::fmt::Debug for SignInClaim {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("SignInClaim")
-            .field("sign_in", &self.sign_in)
-            .finish_non_exhaustive()
-    }
 }
 
 impl SignInClaim {

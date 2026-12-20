@@ -1,3 +1,4 @@
+use metis_gateway_macros::DebugCustom;
 use std::fmt;
 
 use async_trait::async_trait;
@@ -123,17 +124,11 @@ impl PartsId {
     }
 }
 
+#[derive(DebugCustom)]
 pub struct Stored {
+    #[debug(skip)]
     pub body: Body,
     pub size: u64,
-}
-
-impl fmt::Debug for Stored {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Stored")
-            .field("size", &self.size)
-            .finish_non_exhaustive()
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

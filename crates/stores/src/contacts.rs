@@ -1,4 +1,4 @@
-use std::fmt;
+use metis_gateway_macros::DebugCustom;
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -14,16 +14,11 @@ use metis_gateway_db::Sql;
 
 use crate::ids;
 
-#[derive(Clone)]
+#[derive(Clone, DebugCustom)]
+#[debug(name_only)]
 pub struct StoredContacts {
     sql: Sql,
     platform: Arc<dyn Platform>,
-}
-
-impl fmt::Debug for StoredContacts {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("StoredContacts").finish_non_exhaustive()
-    }
 }
 
 impl StoredContacts {

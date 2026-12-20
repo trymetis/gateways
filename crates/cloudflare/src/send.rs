@@ -4,6 +4,7 @@ use metis_gateway_contract::address::Mailbox;
 use metis_gateway_contract::backend::BackendError;
 use metis_gateway_contract::id::AccountId;
 use metis_gateway_contract::mail::{ParsedMail, parse_mail};
+use metis_gateway_macros::DebugCustom;
 use metis_gateway_stores::{Receipt, SendError, Sender};
 use worker::js_sys::{Object, Reflect, Uint8Array};
 use worker::send::{SendFuture, SendWrapper};
@@ -31,14 +32,10 @@ pub enum SendFailure {
     Cloudflare(String),
 }
 
+#[derive(DebugCustom)]
+#[debug(name_only)]
 pub struct WorkerSender {
     email: SendWrapper<SendEmail>,
-}
-
-impl std::fmt::Debug for WorkerSender {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("WorkerSender").finish_non_exhaustive()
-    }
 }
 
 impl WorkerSender {

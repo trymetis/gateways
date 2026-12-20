@@ -1,3 +1,4 @@
+use metis_gateway_macros::DebugCustom;
 use std::collections::HashMap;
 use std::str::FromStr;
 use std::sync::Arc;
@@ -225,24 +226,20 @@ fn source(payload: &Value) -> Option<&str> {
         .as_str()
 }
 
-#[derive(Clone)]
+#[derive(Clone, DebugCustom)]
 pub struct Events {
+    #[debug(skip)]
     gateway: Arc<Gateway>,
+    #[debug(skip)]
     platform: Arc<LambdaPlatform>,
+    #[debug(skip)]
     router: Router,
+    #[debug(skip)]
     sql: Sql,
+    #[debug(skip)]
     s3: Client,
     bucket: String,
     prefix: String,
-}
-
-impl std::fmt::Debug for Events {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Events")
-            .field("bucket", &self.bucket)
-            .field("prefix", &self.prefix)
-            .finish_non_exhaustive()
-    }
 }
 
 impl Events {

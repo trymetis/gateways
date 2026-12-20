@@ -1,3 +1,4 @@
+use metis_gateway_macros::DebugCustom;
 use std::collections::VecDeque;
 use std::fmt;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -80,18 +81,14 @@ fn page<T>(items: Vec<T>) -> Page<T> {
     Page { items, next: None }
 }
 
+#[derive(DebugCustom)]
+#[debug(name_only)]
 pub struct FakePlatform {
     now: Mutex<Timestamp>,
     counter: AtomicU64,
     answers: Mutex<VecDeque<Result<u16, PlatformError>>>,
     posts: Mutex<Vec<OutboundRequest>>,
     deferred: Mutex<Vec<Task>>,
-}
-
-impl fmt::Debug for FakePlatform {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("FakePlatform").finish_non_exhaustive()
-    }
 }
 
 impl FakePlatform {

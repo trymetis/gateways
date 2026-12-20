@@ -1,5 +1,5 @@
+use metis_gateway_macros::DebugCustom;
 use std::error::Error;
-use std::fmt;
 use std::pin::Pin;
 
 use bytes::Bytes;
@@ -43,19 +43,12 @@ fn check_media_type(value: String) -> Result<String, MediaTypeError> {
 
 checked_string!(MediaType, MediaTypeError, check_media_type);
 
+#[derive(DebugCustom)]
 pub struct Blob {
     pub media_type: MediaType,
     pub size: Option<u64>,
+    #[debug(skip)]
     pub body: Body,
-}
-
-impl fmt::Debug for Blob {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Blob")
-            .field("media_type", &self.media_type)
-            .field("size", &self.size)
-            .finish_non_exhaustive()
-    }
 }
 
 #[cfg(test)]

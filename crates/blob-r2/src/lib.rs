@@ -1,4 +1,4 @@
-use std::fmt;
+use metis_gateway_macros::DebugCustom;
 use std::pin::Pin;
 use std::task::{Context, Poll};
 
@@ -45,17 +45,11 @@ struct Signer {
     credentials: Credentials,
 }
 
+#[derive(DebugCustom)]
 pub struct R2Blobs {
+    #[debug(skip)]
     bucket: SendWrapper<Bucket>,
     signer: Option<Signer>,
-}
-
-impl fmt::Debug for R2Blobs {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("R2Blobs")
-            .field("signer", &self.signer)
-            .finish_non_exhaustive()
-    }
 }
 
 impl R2Blobs {

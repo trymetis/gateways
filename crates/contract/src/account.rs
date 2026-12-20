@@ -1,3 +1,4 @@
+use metis_gateway_macros::DebugCustom;
 use std::fmt;
 use std::str::FromStr;
 
@@ -110,8 +111,8 @@ pub enum PasswordError {
     TooLong,
 }
 
-#[derive(Clone, PartialEq, Eq)]
-pub struct Password(String);
+#[derive(Clone, PartialEq, Eq, DebugCustom)]
+pub struct Password(#[debug(redact)] String);
 
 impl Password {
     #[must_use]
@@ -140,12 +141,6 @@ impl FromStr for Password {
 
     fn from_str(value: &str) -> Result<Self, Self::Err> {
         Self::try_from(value.to_owned())
-    }
-}
-
-impl fmt::Debug for Password {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("Password(redacted)")
     }
 }
 
@@ -205,8 +200,8 @@ pub enum RecoveryCodeError {
 
 const SPARE_BIT_INTO_NINTH_BYTE: &str = "00";
 
-#[derive(Clone, PartialEq, Eq, Hash)]
-pub struct RecoveryCode([u8; RECOVERY_CODE_BYTES]);
+#[derive(Clone, PartialEq, Eq, Hash, DebugCustom)]
+pub struct RecoveryCode(#[debug(redact)] [u8; RECOVERY_CODE_BYTES]);
 
 impl RecoveryCode {
     #[must_use]
@@ -246,12 +241,6 @@ impl fmt::Display for RecoveryCode {
     }
 }
 
-impl fmt::Debug for RecoveryCode {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("RecoveryCode(redacted)")
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RecoveryCodes(Vec<RecoveryCode>);
 
@@ -277,8 +266,8 @@ pub enum LinkTokenError {
     Length,
 }
 
-#[derive(Clone, PartialEq, Eq, Hash)]
-pub struct LinkToken([u8; LINK_TOKEN_BYTES]);
+#[derive(Clone, PartialEq, Eq, Hash, DebugCustom)]
+pub struct LinkToken(#[debug(redact)] [u8; LINK_TOKEN_BYTES]);
 
 impl LinkToken {
     #[must_use]
@@ -311,12 +300,6 @@ impl FromStr for LinkToken {
 impl fmt::Display for LinkToken {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{LINK_TOKEN_PREFIX}{}", URL_SAFE_NO_PAD.encode(self.0))
-    }
-}
-
-impl fmt::Debug for LinkToken {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("LinkToken(redacted)")
     }
 }
 
@@ -373,8 +356,8 @@ pub struct AccountSummary {
     pub created_at: Timestamp,
 }
 
-#[derive(Clone, PartialEq, Eq)]
-pub struct CredentialStamp([u8; CREDENTIAL_STAMP_BYTES]);
+#[derive(Clone, PartialEq, Eq, DebugCustom)]
+pub struct CredentialStamp(#[debug(redact)] [u8; CREDENTIAL_STAMP_BYTES]);
 
 impl CredentialStamp {
     #[must_use]
@@ -385,12 +368,6 @@ impl CredentialStamp {
     #[must_use]
     pub const fn bytes(&self) -> &[u8; CREDENTIAL_STAMP_BYTES] {
         &self.0
-    }
-}
-
-impl fmt::Debug for CredentialStamp {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("CredentialStamp(redacted)")
     }
 }
 

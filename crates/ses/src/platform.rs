@@ -1,3 +1,4 @@
+use metis_gateway_macros::DebugCustom;
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -9,15 +10,11 @@ use metis_gateway_contract::platform::{
 };
 use reqwest::Client;
 
+#[derive(DebugCustom)]
+#[debug(name_only)]
 pub struct LambdaPlatform {
     client: Client,
     deferred: Mutex<Vec<Task>>,
-}
-
-impl std::fmt::Debug for LambdaPlatform {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("LambdaPlatform").finish_non_exhaustive()
-    }
 }
 
 impl LambdaPlatform {

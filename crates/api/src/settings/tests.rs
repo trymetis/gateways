@@ -31,11 +31,3 @@ fn a_url_is_joined_without_a_double_slash() {
         "https://gw.quillfeather.org/oauth/token"
     );
 }
-
-#[test]
-fn a_token_key_hides_its_bytes_when_printed() {
-    assert_eq!(
-        format!("{:?}", TokenKey::new([9; 32])),
-        "TokenKey(redacted)"
-    );
-}

@@ -1,4 +1,4 @@
-use std::fmt;
+use metis_gateway_macros::DebugCustom;
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -20,19 +20,15 @@ use crate::ids;
 use crate::policy::Policy;
 use metis_gateway_db::{Credentials, NewAccount, NewPassword, Secret, Sql};
 
+#[derive(DebugCustom)]
 pub struct LocalAccounts {
+    #[debug(skip)]
     sql: Sql,
+    #[debug(skip)]
     hasher: Arc<dyn PasswordHasher>,
+    #[debug(skip)]
     platform: Arc<dyn Platform>,
     policy: Policy,
-}
-
-impl fmt::Debug for LocalAccounts {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("LocalAccounts")
-            .field("policy", &self.policy)
-            .finish_non_exhaustive()
-    }
 }
 
 fn backend(error: PlatformError) -> AccountsError {

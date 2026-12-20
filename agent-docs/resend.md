@@ -42,5 +42,4 @@ The crates it assembles are in [architecture.md](architecture.md), the stores it
 
 ## Deliberate limits
 
-- **The poll assumes Resend lists received emails newest first and that `after` pages towards older ones**; Resend's documentation does not state the order.
 - **A header outside the passed set is dropped from a sent message**, because Resend's API builds the message itself.

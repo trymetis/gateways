@@ -12,7 +12,7 @@ The `/v2` contract is in [contract.md](contract.md), the `Sql*` structs and migr
 | `metis-gateway-api`, bin `openapi`             | `crates/api/src/bin/openapi.rs`            | writes `spec/openapi.json` from `ApiDoc`                                                               |
 | `metis-gateway-api`, bin `pages`               | `crates/api/src/bin/pages/main.rs`         | renders each page with invented data into `crates/api/pages/`                                          |
 | `metis-gateway-config`                         | `crates/config`                            | `SettingError`, the key and duration types settings parse into, and the `#[settings]` and `exactly_one!` re-exports |
-| `metis-gateway-macros`                         | `crates/macros`                            | the proc macros: `#[settings]` and `exactly_one!`, which `config` re-exports                          |
+| `metis-gateway-macros`                         | `crates/macros`                            | the proc macros: `#[settings]` and `exactly_one!`, which `config` re-exports, and `#[derive(DebugCustom)]` |
 | `metis-gateway-stores`                         | `crates/stores`                            | the `contract` traits over `db`'s `Sql` and a `BlobStore`: `LocalAccounts` with the throttle and link lifetime, and the mail, drive, calendar, contacts, OAuth, subscription and change-log stores; `SharedSettings`, the settings every gateway shares |
 | `metis-gateway-blob`                           | `crates/blob`                              | `BlobStore` and the key scheme its drivers share                                                       |
 | `metis-gateway-blob-{local,s3,r2}`             | `crates/blob-local`, `blob-s3`, `blob-r2`  | `BlobStore` over a local directory, the S3 API, and the R2 binding                                     |
@@ -82,6 +82,8 @@ The `/v2` contract is in [contract.md](contract.md), the `Sql*` structs and migr
 - **An enum that converts to or from text derives `strum::IntoStaticStr` and `strum::EnumString` with `serialize_all = "snake_case"`, and no code maps its variants by hand.**
   - The names are stored and searched, so renaming a variant changes data; a variant that must keep an older name carries `#[strum(serialize = "…")]`.
   - Enums that `api` writes as JSON keep their own serde types, because `contract` carries no serde.
+- **A type's `Debug` that hides a field derives `DebugCustom` instead of a hand-written impl**: `#[debug(redact)]` prints `<redacted>` in the field's place, `#[debug(skip)]` leaves the field out and ends the output with `..`, and `#[debug(name_only)]` on the type prints only its name and refuses a field attribute.
+  - A secret's type carries `#[debug(redact)]`, so a log line never holds a password, key, token or hash.
 - **Times and dates are `jiff` types.**
   - `chrono` is never added: it carries an unmaintained advisory that `cargo deny` refuses.
   - `contract` bundles jiff's time zone database (`tzdb-bundle-always`), so every runtime checks zones against the same data.

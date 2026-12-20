@@ -31,6 +31,7 @@ metis-gateway-db-libsql = { workspace = true, optional = true }
 metis-gateway-db-postgres = { workspace = true, optional = true }
 metis-gateway-db-sqlite = { workspace = true, optional = true }
 metis-gateway-db-turso = { workspace = true, optional = true }
+metis-gateway-macros.workspace = true
 metis-gateway-stores.workspace = true
 reqwest.workspace = true
 serde.workspace = true

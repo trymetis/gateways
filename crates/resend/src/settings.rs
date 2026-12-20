@@ -1,4 +1,4 @@
-use std::fmt;
+use metis_gateway_macros::DebugCustom;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::str::FromStr;
 
@@ -15,18 +15,12 @@ pub enum SecretError {
     WebhookSecret,
 }
 
-#[derive(Clone)]
-pub struct WebhookSecret(Vec<u8>);
+#[derive(Clone, DebugCustom)]
+pub struct WebhookSecret(#[debug(redact)] Vec<u8>);
 
 impl WebhookSecret {
     pub fn bytes(&self) -> &[u8] {
         &self.0
-    }
-}
-
-impl fmt::Debug for WebhookSecret {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("WebhookSecret(redacted)")
     }
 }
 
