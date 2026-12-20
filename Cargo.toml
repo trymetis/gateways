@@ -8,19 +8,27 @@ license = "AGPL-3.0-or-later"
 publish = false
 
 [workspace.dependencies]
+argon2 = "0.6.0"
 async-trait = "0.1.92"
 axum = { version = "0.8.9", default-features = false }
 base64 = "0.23.1"
 bytes = "1.12.2"
 futures-executor = "0.3.34"
 futures-util = { version = "0.3.34", default-features = false, features = ["std"] }
+getrandom = "0.4.4"
 hmac = "0.13.0"
 jiff = { version = "1", default-features = false, features = ["std"] }
 metis-gateway-api = { path = "crates/api" }
 metis-gateway-blob = { path = "crates/blob" }
+metis-gateway-blob-local = { path = "crates/blob-local" }
+metis-gateway-blob-s3 = { path = "crates/blob-s3" }
 metis-gateway-config = { path = "crates/config" }
 metis-gateway-contract = { path = "crates/contract" }
 metis-gateway-db = { path = "crates/db" }
+metis-gateway-db-libsql = { path = "crates/db-libsql" }
+metis-gateway-db-postgres = { path = "crates/db-postgres" }
+metis-gateway-db-sqlite = { path = "crates/db-sqlite" }
+metis-gateway-db-turso = { path = "crates/db-turso" }
 metis-gateway-stores = { path = "crates/stores" }
 proptest = "1.12.0"
 reqwest = "0.13"

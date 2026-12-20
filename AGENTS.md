@@ -72,6 +72,8 @@ cargo deny check
 | [architecture.md](agent-docs/architecture.md) | the crates, the `Gateway` value, trait objects, the Worker's `Send` rule |
 | [db.md](agent-docs/db.md)               | the `Database` trait, the `Sql*` structs, drivers, migrations        |
 | [resend.md](agent-docs/resend.md)       | the container gateway: build features, settings, sending, webhooks, the poll, the image |
+| [ses.md](agent-docs/ses.md)             | the Lambda gateway: build features, settings, event dispatch, sending, receipt and sending events |
+| [cloudflare.md](agent-docs/cloudflare.md) | the Worker gateway: bindings, settings, per-event assembly, hashing, sending, Email Routing |
 
 ### Writing AGENTS.md and agent-docs
 

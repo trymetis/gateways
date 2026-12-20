@@ -1,0 +1,22 @@
+name = "metis-gateway"
+main = "build/index.js"
+compatibility_date = "2026-12-01"
+
+[build]
+command = "cargo install -q worker-build && worker-build --release"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "metis-gateway"
+database_id = "00000000-0000-0000-0000-000000000000"
+
+[[r2_buckets]]
+binding = "BLOBS"
+bucket_name = "metis-gateway"
+
+[[send_email]]
+name = "EMAIL"
+
+[vars]
+GATEWAY_DOMAIN = "example.org"
+GATEWAY_URL = "https://gateway.example.org"

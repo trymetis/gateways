@@ -9,25 +9,25 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-argon2 = "0.6.0"
+argon2.workspace = true
 async-trait.workspace = true
 axum = { workspace = true, features = ["tokio", "http1", "http2"] }
 base64.workspace = true
 bytes.workspace = true
-getrandom = "0.4.4"
+getrandom.workspace = true
 hmac.workspace = true
 jiff.workspace = true
 metis-gateway-api.workspace = true
 metis-gateway-blob.workspace = true
-metis-gateway-blob-local = { version = "0.0.0", path = "../blob-local", optional = true }
-metis-gateway-blob-s3 = { version = "0.0.0", path = "../blob-s3", optional = true }
+metis-gateway-blob-local = { workspace = true, optional = true }
+metis-gateway-blob-s3 = { workspace = true, optional = true }
 metis-gateway-config.workspace = true
 metis-gateway-contract.workspace = true
 metis-gateway-db.workspace = true
-metis-gateway-db-libsql = { version = "0.0.0", path = "../db-libsql", optional = true }
-metis-gateway-db-postgres = { version = "0.0.0", path = "../db-postgres", optional = true }
-metis-gateway-db-sqlite = { version = "0.0.0", path = "../db-sqlite", optional = true }
-metis-gateway-db-turso = { version = "0.0.0", path = "../db-turso", optional = true }
+metis-gateway-db-libsql = { workspace = true, optional = true }
+metis-gateway-db-postgres = { workspace = true, optional = true }
+metis-gateway-db-sqlite = { workspace = true, optional = true }
+metis-gateway-db-turso = { workspace = true, optional = true }
 metis-gateway-stores.workspace = true
 reqwest = { workspace = true, features = ["json", "query"] }
 resend-rs = { version = "0.42.1", default-features = false, features = ["rustls-tls"] }

@@ -42,7 +42,7 @@ mod blob_store {
     use reqwest::Url;
 
     use super::{Arc, BlobOpenError, BlobStore, HashMap};
-    use crate::settings::Secret;
+    use metis_gateway_config::Secret;
 
     #[settings(prefix = "S3_")]
     #[derive(Debug)]
@@ -64,6 +64,7 @@ mod blob_store {
             bucket: settings.bucket,
             access_key: settings.access_key,
             secret: settings.secret.expose().to_owned(),
+            session_token: None,
             path_style: settings.path_style,
         })
         .map_err(|error| BlobOpenError::Driver(error.to_string()))?;

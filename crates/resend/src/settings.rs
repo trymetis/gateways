@@ -5,7 +5,7 @@ use std::str::FromStr;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use jiff::SignedDuration;
-use metis_gateway_config::{Seconds, settings};
+use metis_gateway_config::{Seconds, Secret, settings};
 
 const WEBHOOK_SECRET_PREFIX: &str = "whsec_";
 
@@ -13,29 +13,6 @@ const WEBHOOK_SECRET_PREFIX: &str = "whsec_";
 pub enum SecretError {
     #[error("it is not a Resend signing secret starting with whsec_")]
     WebhookSecret,
-}
-
-#[derive(Clone)]
-pub struct Secret(String);
-
-impl Secret {
-    pub fn expose(&self) -> &str {
-        &self.0
-    }
-}
-
-impl fmt::Debug for Secret {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("Secret(redacted)")
-    }
-}
-
-impl FromStr for Secret {
-    type Err = std::convert::Infallible;
-
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
-        Ok(Self(value.to_owned()))
-    }
 }
 
 #[derive(Clone)]

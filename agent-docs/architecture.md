@@ -19,8 +19,8 @@ The `/v2` contract is in [contract.md](contract.md), the `Sql*` structs and migr
 | `metis-gateway-db`                             | `crates/db`                                | `Database`, `Sql` and its `Sql*` views, the SQLite, Turso and Postgres dialects, and the migration runner ([db.md](db.md)) |
 | `metis-gateway-db-{sqlite,libsql,d1,turso,postgres}` | `crates/db-sqlite`, `db-libsql`, `db-d1`, `db-turso`, `db-postgres` | `Database` over a SQLite file, a remote libSQL server, the D1 binding, a local Turso file and a Postgres server |
 | `metis-gateway-resend`                         | `crates/resend`                            | the container gateway, with one database and one blob store chosen by feature ([resend.md](resend.md)) |
-| `metis-gateway-ses`                            | `crates/ses`                               | the Lambda gateway                                                                                     |
-| `metis-gateway-cloudflare`                     | `crates/cloudflare`                        | the Worker gateway, a `cdylib`                                                                         |
+| `metis-gateway-ses`                            | `crates/ses`                               | the Lambda gateway, with one database and one blob store chosen by feature ([ses.md](ses.md))          |
+| `metis-gateway-cloudflare`                     | `crates/cloudflare`                        | the Worker gateway, a `cdylib` ([cloudflare.md](cloudflare.md))                                        |
 
 ## Rules
 
@@ -104,8 +104,8 @@ The `/v2` contract is in [contract.md](contract.md), the `Sql*` structs and migr
 | Gateway      | Database    | Files        | Mail out             | Mail in                     | Deferred work           |
 | ------------ | ----------- | ------------ | -------------------- | --------------------------- | ----------------------- |
 | `cloudflare` | `db-d1`     | `blob-r2`    | `send_email` binding | `email` event               | `wait_until`            |
-| `resend`     | `db-sqlite` | `blob-local` | Resend API           | webhook, plus a catch-up poll | a spawned task        |
-| `ses`        | `db-libsql` | `blob-s3`    | SES API              | SES receipt event           | awaited before returning |
+| `resend`     | by feature  | by feature   | Resend API           | webhook, plus a catch-up poll | a spawned task        |
+| `ses`        | by feature  | by feature   | SES API              | SES receipt event           | awaited before returning |
 
 ## Deliberate limits
 

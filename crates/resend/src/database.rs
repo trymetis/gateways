@@ -52,7 +52,7 @@ mod db {
     use metis_gateway_db_libsql::LibsqlDatabase;
 
     use super::{Arc, Database, DatabaseOpenError, HashMap, driver};
-    use crate::settings::Secret;
+    use metis_gateway_config::Secret;
 
     #[settings(prefix = "DATABASE_")]
     #[derive(Debug)]
@@ -104,7 +104,7 @@ mod db {
     use metis_gateway_db_postgres::PostgresDatabase;
 
     use super::{Arc, Database, DatabaseOpenError, HashMap, driver};
-    use crate::settings::Secret;
+    use metis_gateway_config::Secret;
 
     const CONNECTIONS: NonZeroUsize = NonZeroUsize::new(8).unwrap();
 

@@ -7,3 +7,43 @@ publish.workspace = true
 
 [lints]
 workspace = true
+
+[dependencies]
+argon2.workspace = true
+async-trait.workspace = true
+aws-config = "1.15.0"
+aws-sdk-s3 = "1.166.0"
+aws-sdk-sesv2 = "1.154.0"
+axum.workspace = true
+bytes.workspace = true
+getrandom.workspace = true
+jiff.workspace = true
+lambda_http = { version = "1.3.3", default-features = false, features = ["apigw_http", "apigw_rest", "alb", "tracing"] }
+lambda_runtime = "1.5.1"
+metis-gateway-api.workspace = true
+metis-gateway-blob.workspace = true
+metis-gateway-blob-local = { workspace = true, optional = true }
+metis-gateway-blob-s3 = { workspace = true, optional = true }
+metis-gateway-config.workspace = true
+metis-gateway-contract.workspace = true
+metis-gateway-db.workspace = true
+metis-gateway-db-libsql = { workspace = true, optional = true }
+metis-gateway-db-postgres = { workspace = true, optional = true }
+metis-gateway-db-sqlite = { workspace = true, optional = true }
+metis-gateway-db-turso = { workspace = true, optional = true }
+metis-gateway-stores.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["rt", "macros", "sync"] }
+tracing.workspace = true
+
+[features]
+default = ["db-postgres", "blob-s3"]
+db-sqlite = ["dep:metis-gateway-db-sqlite"]
+db-libsql = ["dep:metis-gateway-db-libsql"]
+db-turso = ["dep:metis-gateway-db-turso"]
+db-postgres = ["dep:metis-gateway-db-postgres"]
+blob-local = ["dep:metis-gateway-blob-local"]
+blob-s3 = ["dep:metis-gateway-blob-s3"]

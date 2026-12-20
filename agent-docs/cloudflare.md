@@ -1,0 +1,33 @@
+# Cloudflare gateway
+
+The Worker gateway in `crates/cloudflare`: its bindings, its settings, how a request assembles the gateway, how it sends through the `send_email` binding and how mail arrives. Paths are relative to the repository root.
+The crates it assembles and the Worker's `Send` rule are in [architecture.md](architecture.md), the stores it runs on in [db.md](db.md), and the contract it serves in [contract.md](contract.md).
+
+## Code map
+
+| Concern              | Where                                                         |
+| -------------------- | ------------------------------------------------------------- |
+| Entry points         | `crates/cloudflare/src/lib.rs` → `fetch`, `email`, `assemble` |
+| Settings             | `crates/cloudflare/src/settings.rs` → `R2Settings`            |
+| Sending              | `crates/cloudflare/src/send.rs` → `WorkerSender`              |
+| Password hashing     | `crates/cloudflare/src/hasher.rs` → `Pbkdf2Hasher`            |
+| Platform             | `crates/cloudflare/src/platform.rs` → `WorkerPlatform`        |
+| Deployment           | `crates/cloudflare/wrangler.toml`                             |
+
+## Rules
+
+- **The database is D1 and files are R2, through the `DB`, `BLOBS` and `EMAIL` bindings.** `db-libsql` does not build for wasm, and `db-postgres` needs tokio.
+- **Every request and every received message builds its own `Gateway`**, because the `Platform` defers work through that event's `Context::wait_until`.
+  - The settings are read and checked once per isolate and kept in a static; the bindings are cheap handles taken per event.
+  - Migrations run once per isolate, on its first event.
+- **Settings come from the Worker's variables and secrets by name**: `SharedSettings`, `DriveSettings` and `R2Settings` list their names, and each is read from the environment.
+  - Presigned drive links need all four `R2_*` settings; with none, drive relays, and a partial set refuses to start.
+- **Passwords are PBKDF2-SHA256 through Web Crypto at 100,000 iterations, the most Workers allow.** The stored PHC string names the count, so a later count still verifies older hashes.
+- **The binding's structured send rebuilds the message from `parse_mail`'s result**, as in [resend.md](resend.md): addresses, subject, bodies, attachments and the passed headers; Reply-To keeps only its first address.
+  - `E_RECIPIENT_NOT_ALLOWED`, `E_RECIPIENT_PLAN_RESTRICTED` and `E_CONTENT_TOO_LARGE` refuse the send; any other failure is the backend's.
+- **Received mail comes from Email Routing's `email` event**, stored for the envelope recipient; a message whose `Authentication-Results` header holds `dmarc=fail` goes to Spam.
+
+## Deliberate limits
+
+- **A sent message's delivery stays `Sent`**, because the binding reports no later events.
+- **Sending to any recipient needs the Workers Paid plan**; on Free the binding reaches only verified addresses.

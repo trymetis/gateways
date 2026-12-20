@@ -43,6 +43,7 @@ pub struct S3Settings {
     pub bucket: String,
     pub access_key: String,
     pub secret: String,
+    pub session_token: Option<String>,
     pub path_style: bool,
 }
 
@@ -64,7 +65,12 @@ impl S3Blobs {
             .map_err(S3Error::Bucket)?;
         Ok(Self {
             bucket,
-            credentials: Credentials::new(settings.access_key, settings.secret),
+            credentials: match settings.session_token {
+                Some(token) => {
+                    Credentials::new_with_token(settings.access_key, settings.secret, token)
+                }
+                None => Credentials::new(settings.access_key, settings.secret),
+            },
             client: Client::new(),
         })
     }

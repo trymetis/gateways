@@ -1,1 +1,160 @@
-const fn main() {}
+mod blobs;
+mod database;
+mod events;
+mod hasher;
+mod platform;
+mod send;
+mod settings;
+
+use std::collections::HashMap;
+use std::process::ExitCode;
+use std::sync::Arc;
+
+use aws_config::BehaviorVersion;
+use lambda_runtime::service_fn;
+use metis_gateway_api::{Gateway, Settings, SettingsError, SigningKeys, TokenKey, build_router};
+use metis_gateway_config::{SettingError, exactly_one};
+use metis_gateway_contract::oauth::TokenHash;
+use metis_gateway_contract::platform::Platform;
+use metis_gateway_db::{Component, MigrateError, Sql};
+use metis_gateway_stores::{
+    DriveSettings, DriveStoreError, LocalAccounts, SharedSettings, SharedSettingsError,
+    StoredCalendar, StoredChanges, StoredContacts, StoredDrive, StoredMail, StoredOAuth,
+    StoredSubscriptions,
+};
+
+use crate::blobs::BlobOpenError;
+use crate::database::DatabaseOpenError;
+use crate::events::Events;
+use crate::hasher::Argon2Hasher;
+use crate::platform::LambdaPlatform;
+use crate::send::SesSender;
+use crate::settings::SesSettings;
+
+exactly_one!(
+    ["db-sqlite", "db-libsql", "db-turso", "db-postgres"],
+    "ses is built with one database feature: db-sqlite, db-libsql, db-turso or db-postgres",
+    "ses is built with exactly one database feature"
+);
+
+exactly_one!(
+    ["blob-local", "blob-s3"],
+    "ses is built with one blob feature: blob-local or blob-s3",
+    "ses is built with exactly one blob feature"
+);
+
+const DEFAULT_MAX_BODY_BYTES: usize = 32 * 1024 * 1024;
+const COMPONENTS: [Component; 8] = [
+    Component::Accounts,
+    Component::OAuth,
+    Component::Subscriptions,
+    Component::Changes,
+    Component::Mail,
+    Component::Drive,
+    Component::Calendar,
+    Component::Contacts,
+];
+
+#[derive(Debug, thiserror::Error)]
+enum StartError {
+    #[error(transparent)]
+    Setting(#[from] SettingError),
+    #[error(transparent)]
+    Shared(#[from] SharedSettingsError),
+    #[error(transparent)]
+    Keys(#[from] SettingsError),
+    #[error(transparent)]
+    Database(#[from] DatabaseOpenError),
+    #[error(transparent)]
+    Blobs(#[from] BlobOpenError),
+    #[error(transparent)]
+    Migrate(#[from] MigrateError),
+    #[error(transparent)]
+    Drive(#[from] DriveStoreError),
+    #[error("SES_INBOUND_BUCKET is required when files are not in S3")]
+    NoInboundBucket,
+    #[error("the Lambda runtime stopped: {0}")]
+    Runtime(#[source] lambda_runtime::Error),
+}
+
+async fn run() -> Result<(), StartError> {
+    let vars: HashMap<String, String> = std::env::vars().collect();
+    let shared = SharedSettings::from_vars(&vars)?;
+    let own = SesSettings::from_vars(&vars)?;
+    let drive = DriveSettings::from_vars(&vars)?;
+    let policy = shared.policy()?;
+    let settings = Settings {
+        domain: shared.domain,
+        public_url: shared.url,
+        admin_key: TokenHash::new(shared.admin_key_hash.0),
+        token_key: TokenKey::new(shared.token_key.0),
+        signing_keys: SigningKeys::new(shared.signing_keys.0)?,
+        max_body_bytes: shared.max_body_bytes.unwrap_or(DEFAULT_MAX_BODY_BYTES),
+    };
+
+    let aws = aws_config::load_defaults(BehaviorVersion::latest()).await;
+    let platform = Arc::new(LambdaPlatform::new(reqwest::Client::new()));
+    let sql = Sql::new(database::open(&vars).await?);
+    let blobs::Opened { blobs, bucket } = blobs::open(&vars)?;
+    let inbound_bucket = own
+        .inbound_bucket
+        .or(bucket)
+        .ok_or(StartError::NoInboundBucket)?;
+    sql.ready(&COMPONENTS, platform.now()).await?;
+
+    let gateway = Arc::new(Gateway {
+        settings,
+        platform: platform.clone(),
+        accounts: Arc::new(LocalAccounts::new(
+            sql.clone(),
+            Arc::new(Argon2Hasher),
+            platform.clone(),
+            policy,
+        )),
+        oauth: Arc::new(StoredOAuth::new(sql.clone())),
+        subscriptions: Arc::new(StoredSubscriptions::new(sql.clone())),
+        changes: Arc::new(StoredChanges::new(sql.clone())),
+        mail: Some(Arc::new(StoredMail::new(
+            sql.clone(),
+            blobs.clone(),
+            platform.clone(),
+            Arc::new(SesSender::new(
+                aws_sdk_sesv2::Client::new(&aws),
+                own.configuration_set,
+            )),
+        ))),
+        drive: Some(Arc::new(StoredDrive::new(
+            sql.clone(),
+            blobs,
+            platform.clone(),
+            drive,
+        )?)),
+        calendar: Some(Arc::new(StoredCalendar::new(sql.clone(), platform.clone()))),
+        contacts: Some(Arc::new(StoredContacts::new(sql.clone(), platform.clone()))),
+    });
+
+    let events = Events::new(
+        gateway.clone(),
+        platform,
+        build_router(gateway),
+        sql,
+        aws_sdk_s3::Client::new(&aws),
+        inbound_bucket,
+        own.inbound_prefix,
+    );
+    lambda_runtime::run(service_fn(move |event| events.clone().handle(event)))
+        .await
+        .map_err(StartError::Runtime)
+}
+
+#[tokio::main(flavor = "current_thread")]
+async fn main() -> ExitCode {
+    lambda_http::tracing::init_default_subscriber();
+    match run().await {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            tracing::error!(%error, "the gateway stopped");
+            ExitCode::FAILURE
+        }
+    }
+}

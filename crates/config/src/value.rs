@@ -1,3 +1,4 @@
+use std::fmt;
 use std::str::FromStr;
 
 use base64::Engine;
@@ -16,6 +17,30 @@ pub enum ValueError {
     Seeds,
     #[error("it is not a whole number of seconds above zero")]
     Seconds,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct Secret(String);
+
+impl Secret {
+    #[must_use]
+    pub fn expose(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Debug for Secret {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Secret(redacted)")
+    }
+}
+
+impl FromStr for Secret {
+    type Err = std::convert::Infallible;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        Ok(Self(value.to_owned()))
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
