@@ -4,12 +4,12 @@ use std::fmt::Write;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use jiff::SignedDuration;
-use metis_gateway_accounts::{Policy, Throttle};
 use metis_gateway_api::{PublicUrl, Settings, SettingsError, SigningKeys, TokenKey, hash_token};
 use metis_gateway_contract::address::{Domain, DomainError};
 use metis_gateway_contract::drive::Transfer;
 use metis_gateway_contract::oauth::TokenHash;
 use metis_gateway_contract::web::WebUrlError;
+use metis_gateway_stores::{Policy, Throttle};
 use serde::Deserialize;
 
 pub const DOMAIN: &str = "GATEWAY_DOMAIN";

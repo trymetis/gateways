@@ -1,0 +1,419 @@
+use std::fmt;
+use std::sync::Arc;
+
+use async_trait::async_trait;
+use bytes::{Bytes, BytesMut};
+use futures_util::StreamExt;
+use metis_gateway_blob::{BlobKey, BlobStore};
+use metis_gateway_contract::backend::BackendError;
+use metis_gateway_contract::body::{Blob, Body, BodyError, MediaType};
+use metis_gateway_contract::id::{AccountId, AttachmentId, MessageId, ThreadId};
+use metis_gateway_contract::mail::{
+    Delivery, Flags, Folder, HeaderName, Mail, MailError, MailTerm, Message, MessageFolder,
+    MessageHeader, MessageIdHeader, MessageIds, MessageSummary, ParsedMail, Placement, Sent,
+    ThreadSummary, parse_mail,
+};
+use metis_gateway_contract::page::{Cursor, Limit, Page};
+use metis_gateway_contract::platform::Platform;
+use metis_gateway_contract::search::SearchQuery;
+use metis_gateway_db::{NewMail, Sql};
+
+use crate::ids;
+
+const RAW_MEDIA_TYPE: &str = "message/rfc822";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Receipt {
+    pub provider_id: Option<String>,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum SendError {
+    #[error("the mail provider refused the message: {0}")]
+    Rejected(String),
+    #[error(transparent)]
+    Backend(#[from] BackendError),
+}
+
+#[async_trait]
+pub trait Sender: Send + Sync {
+    async fn send(&self, raw: &Bytes) -> Result<Receipt, SendError>;
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum MailStoreError {
+    #[error("the message carries no Message-ID")]
+    NoMessageId,
+    #[error("the stored message no longer holds attachment {0}")]
+    Attachment(String),
+    #[error("the stored message cannot be parsed again")]
+    Reparse,
+}
+
+fn backend(error: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> MailError {
+    MailError::Backend(BackendError::new(error))
+}
+
+fn body(bytes: Bytes) -> Body {
+    Box::pin(futures_util::stream::once(std::future::ready(Ok(bytes))))
+}
+
+async fn collect(mut body: Body) -> Result<Bytes, BodyError> {
+    let mut joined = BytesMut::new();
+    while let Some(chunk) = body.next().await {
+        joined.extend_from_slice(&chunk?);
+    }
+    Ok(joined.freeze())
+}
+
+fn size(bytes: &Bytes) -> u64 {
+    u64::try_from(bytes.len()).unwrap_or(u64::MAX)
+}
+
+fn parsed(raw: &Bytes) -> Result<ParsedMail, MailError> {
+    parse_mail(raw).map_err(|reason| MailError::Unparsed { id: None, reason })
+}
+
+#[derive(Clone)]
+pub struct StoredMail {
+    sql: Sql,
+    blobs: Arc<dyn BlobStore>,
+    platform: Arc<dyn Platform>,
+    sender: Arc<dyn Sender>,
+}
+
+impl fmt::Debug for StoredMail {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("StoredMail").finish_non_exhaustive()
+    }
+}
+
+impl StoredMail {
+    #[must_use]
+    pub fn new(
+        sql: Sql,
+        blobs: Arc<dyn BlobStore>,
+        platform: Arc<dyn Platform>,
+        sender: Arc<dyn Sender>,
+    ) -> Self {
+        Self {
+            sql,
+            blobs,
+            platform,
+            sender,
+        }
+    }
+
+    fn uuid(&self) -> Result<String, MailError> {
+        ids::uuid(self.platform.as_ref()).map_err(backend)
+    }
+
+    async fn put(&self, account: &AccountId, raw: &Bytes) -> Result<BlobKey, MailError> {
+        let key = BlobKey::message(account, &self.uuid()?);
+        self.blobs
+            .put(&key, body(raw.clone()), size(raw))
+            .await
+            .map_err(backend)?;
+        Ok(key)
+    }
+
+    async fn keep(
+        &self,
+        account: &AccountId,
+        id: &MessageId,
+        raw: &Bytes,
+        mail: &ParsedMail,
+        placement: &Placement,
+        provider_id: Option<&str>,
+    ) -> Result<(), MailError> {
+        let thread = ThreadId::try_from(self.uuid()?).map_err(backend)?;
+        let key = self.put(account, raw).await?;
+        let stored = self
+            .sql
+            .mail()
+            .store(
+                account,
+                id,
+                &thread,
+                NewMail {
+                    parsed: mail,
+                    placement,
+                    raw_key: key.as_str(),
+                    provider_id,
+                },
+            )
+            .await;
+        if let Err(error) = stored {
+            self.blobs.delete(&[key]).await.map_err(backend)?;
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    async fn swap(
+        &self,
+        account: &AccountId,
+        id: &MessageId,
+        raw: &Bytes,
+        mail: &ParsedMail,
+        placement: &Placement,
+        provider_id: Option<&str>,
+    ) -> Result<(), MailError> {
+        let key = self.put(account, raw).await?;
+        let replaced = self
+            .sql
+            .mail()
+            .replace(
+                account,
+                id,
+                NewMail {
+                    parsed: mail,
+                    placement,
+                    raw_key: key.as_str(),
+                    provider_id,
+                },
+            )
+            .await;
+        match replaced {
+            Ok(previous) => self.forget(vec![previous]).await,
+            Err(error) => {
+                self.blobs.delete(&[key]).await.map_err(backend)?;
+                Err(error)
+            }
+        }
+    }
+
+    async fn forget(&self, keys: Vec<String>) -> Result<(), MailError> {
+        let keys = keys
+            .into_iter()
+            .map(BlobKey::try_from)
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(backend)?;
+        self.blobs.delete(&keys).await.map_err(backend)
+    }
+
+    async fn read(&self, key: String) -> Result<(Body, u64), MailError> {
+        let key = BlobKey::try_from(key).map_err(backend)?;
+        let stored = self.blobs.get(&key).await.map_err(backend)?;
+        Ok((stored.body, stored.size))
+    }
+}
+
+#[async_trait]
+impl Mail for StoredMail {
+    async fn list(
+        &self,
+        account: &AccountId,
+        folder: Folder,
+        cursor: Option<Cursor>,
+        limit: Limit,
+    ) -> Result<Page<MessageSummary>, MailError> {
+        self.sql.mail().list(account, folder, cursor, limit).await
+    }
+
+    async fn ids(
+        &self,
+        account: &AccountId,
+        folder: Folder,
+        cursor: Option<Cursor>,
+    ) -> Result<Page<MessageId>, MailError> {
+        self.sql.mail().ids(account, folder, cursor).await
+    }
+
+    async fn get(&self, account: &AccountId, id: &MessageId) -> Result<Message, MailError> {
+        self.sql.mail().get(account, id).await
+    }
+
+    async fn threads(
+        &self,
+        account: &AccountId,
+        folder: Folder,
+        cursor: Option<Cursor>,
+        limit: Limit,
+    ) -> Result<Page<ThreadSummary>, MailError> {
+        self.sql
+            .mail()
+            .threads(account, folder, cursor, limit)
+            .await
+    }
+
+    async fn thread(&self, account: &AccountId, id: &ThreadId) -> Result<Vec<Message>, MailError> {
+        self.sql.mail().thread(account, id).await
+    }
+
+    async fn search(
+        &self,
+        account: &AccountId,
+        query: SearchQuery<MailTerm>,
+        cursor: Option<Cursor>,
+        limit: Limit,
+    ) -> Result<Page<MessageSummary>, MailError> {
+        self.sql.mail().search(account, &query, cursor, limit).await
+    }
+
+    async fn find_by_message_id(
+        &self,
+        account: &AccountId,
+        header: &MessageIdHeader,
+    ) -> Result<Option<MessageId>, MailError> {
+        self.sql.mail().find_by_message_id(account, header).await
+    }
+
+    async fn headers(
+        &self,
+        account: &AccountId,
+        id: &MessageId,
+        names: &[HeaderName],
+    ) -> Result<Vec<MessageHeader>, MailError> {
+        self.sql.mail().headers(account, id, names).await
+    }
+
+    async fn send(
+        &self,
+        account: &AccountId,
+        raw: Bytes,
+        copy: Placement,
+        draft: Option<&MessageId>,
+    ) -> Result<Sent, MailError> {
+        let mail = parsed(&raw)?;
+        let header = mail
+            .message_id_header
+            .clone()
+            .ok_or_else(|| backend(MailStoreError::NoMessageId))?;
+        let receipt = self.sender.send(&raw).await.map_err(|error| match error {
+            SendError::Rejected(reason) => MailError::Rejected(reason),
+            SendError::Backend(error) => MailError::Backend(error),
+        })?;
+        let provider_id = receipt.provider_id.as_deref();
+        let id = if let Some(draft) = draft {
+            self.swap(account, draft, &raw, &mail, &copy, provider_id)
+                .await?;
+            draft.clone()
+        } else {
+            let id = MessageId::try_from(self.uuid()?).map_err(backend)?;
+            self.keep(account, &id, &raw, &mail, &copy, provider_id)
+                .await?;
+            id
+        };
+        Ok(Sent {
+            message_id_header: header,
+            id: Some(id),
+        })
+    }
+
+    async fn store(
+        &self,
+        account: &AccountId,
+        raw: Bytes,
+        placement: Placement,
+    ) -> Result<MessageId, MailError> {
+        let mail = parsed(&raw)?;
+        let id = MessageId::try_from(self.uuid()?).map_err(backend)?;
+        self.keep(account, &id, &raw, &mail, &placement, None)
+            .await?;
+        Ok(id)
+    }
+
+    async fn replace(
+        &self,
+        account: &AccountId,
+        id: &MessageId,
+        raw: Bytes,
+        placement: Placement,
+    ) -> Result<(), MailError> {
+        let mail = parsed(&raw)?;
+        self.swap(account, id, &raw, &mail, &placement, None).await
+    }
+
+    async fn set_flags(
+        &self,
+        account: &AccountId,
+        ids: &MessageIds,
+        flags: Flags,
+    ) -> Result<(), MailError> {
+        self.sql.mail().set_flags(account, ids, flags).await
+    }
+
+    async fn folders(
+        &self,
+        account: &AccountId,
+        ids: &MessageIds,
+    ) -> Result<Vec<MessageFolder>, MailError> {
+        self.sql.mail().folders(account, ids).await
+    }
+
+    async fn move_to(
+        &self,
+        account: &AccountId,
+        ids: &MessageIds,
+        folder: Folder,
+    ) -> Result<Vec<MessageFolder>, MailError> {
+        self.sql.mail().move_to(account, ids, folder).await
+    }
+
+    async fn delete(
+        &self,
+        account: &AccountId,
+        ids: &MessageIds,
+    ) -> Result<Vec<MessageFolder>, MailError> {
+        let deleted = self.sql.mail().delete(account, ids).await?;
+        self.forget(deleted.iter().map(|gone| gone.raw_key.clone()).collect())
+            .await?;
+        Ok(deleted
+            .into_iter()
+            .map(|gone| MessageFolder {
+                id: gone.id,
+                folder: gone.folder,
+            })
+            .collect())
+    }
+
+    async fn raw(&self, account: &AccountId, id: &MessageId) -> Result<Blob, MailError> {
+        let key = self.sql.mail().raw(account, id).await?;
+        let (body, size) = self.read(key).await?;
+        Ok(Blob {
+            media_type: MediaType::try_from(RAW_MEDIA_TYPE.to_owned()).map_err(backend)?,
+            size: Some(size),
+            body,
+        })
+    }
+
+    async fn attachment(
+        &self,
+        account: &AccountId,
+        id: &MessageId,
+        attachment: &AttachmentId,
+    ) -> Result<Blob, MailError> {
+        let (stored, key) = self.sql.mail().attachment(account, id, attachment).await?;
+        let (content, _) = self.read(key).await?;
+        let raw = collect(content).await.map_err(backend)?;
+        let mail = parse_mail(&raw).map_err(|_| backend(MailStoreError::Reparse))?;
+        let bytes = attachment
+            .as_str()
+            .parse::<usize>()
+            .ok()
+            .and_then(|position| position.checked_sub(1))
+            .and_then(|index| mail.attachments.into_iter().nth(index))
+            .map(|found| found.bytes)
+            .ok_or_else(|| backend(MailStoreError::Attachment(attachment.to_string())))?;
+        Ok(Blob {
+            media_type: stored.media_type,
+            size: Some(size(&bytes)),
+            body: body(bytes),
+        })
+    }
+
+    async fn set_delivery(
+        &self,
+        account: &AccountId,
+        id: &MessageId,
+        delivery: Delivery,
+    ) -> Result<(), MailError> {
+        self.sql.mail().set_delivery(account, id, &delivery).await
+    }
+
+    async fn purge(&self, account: &AccountId) -> Result<(), MailError> {
+        let keys = self.sql.mail().purge(account).await?;
+        self.forget(keys).await
+    }
+}

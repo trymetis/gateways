@@ -5,7 +5,7 @@ use jiff::Timestamp;
 use metis_gateway_contract::backend::BackendError;
 use metis_gateway_contract::body::Body;
 use metis_gateway_contract::drive::{CompletedPart, RequestHeader};
-use metis_gateway_contract::id::{AccountId, MessageId};
+use metis_gateway_contract::id::AccountId;
 
 const MAIL: &str = "mail";
 const DRIVE: &str = "drive";
@@ -19,8 +19,8 @@ pub struct BlobKey(String);
 
 impl BlobKey {
     #[must_use]
-    pub fn message(account: &AccountId, message: &MessageId) -> Self {
-        Self::new(account, MAIL, message.as_str())
+    pub fn message(account: &AccountId, item: &str) -> Self {
+        Self::new(account, MAIL, item)
     }
 
     #[must_use]

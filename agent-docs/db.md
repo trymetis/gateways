@@ -22,7 +22,7 @@ The crates, how a gateway picks them and the traits it implements with these vie
 ## Rules
 
 - **`db` is the database and its queries, nothing else.** It depends on `contract` only, holds no clock, randomness or crypto, and takes every id, time, hash, stamp and blob key as an argument.
-- **A gateway keeps one `Sql`, and each `Sql*` is a view borrowed from it that holds one component's queries.** No view implements a `contract` trait; a gateway calls them inside its own trait implementations, and `accounts`' `LocalAccounts` calls `SqlAccounts`.
+- **A gateway keeps one `Sql`, and each `Sql*` is a view borrowed from it that holds one component's queries.** No view implements a `contract` trait; `stores` calls them inside its trait implementations.
 - **A view returns `contract` types and its component's `contract` error.** A unique or reference violation becomes the component's own variant where one fits, such as `AlreadyExists` or `NameTaken`, and any other database failure becomes `Backend`.
 - **`Database` offers `statements`, `query`, `execute` and an atomic `batch` that answers the rows each statement changed, and no interactive transactions.** Every write path is one batch, and a race is settled by a constraint or an `UPDATE … WHERE` inside it.
 - **`db` compiles every dialect with no features, and each driver names the dialect its database speaks**, because a workspace build turns on every driver's feature at once.

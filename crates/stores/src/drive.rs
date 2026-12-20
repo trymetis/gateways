@@ -1,0 +1,375 @@
+use std::fmt;
+use std::sync::Arc;
+
+use async_trait::async_trait;
+use jiff::{SignedDuration, Timestamp};
+use metis_gateway_blob::{BlobError, BlobKey, BlobStore, Limits, PartsId};
+use metis_gateway_contract::backend::BackendError;
+use metis_gateway_contract::body::{Blob, Body, MediaType};
+use metis_gateway_contract::drive::{
+    CompletedPart, DownloadTarget, Drive, DriveError, DriveTerm, Entry, EntryLocation, EntryName,
+    EntryUpdate, NewUpload, PresignedPart, Quota, Transfer, UpdatedEntry, Upload, UploadTarget,
+};
+use metis_gateway_contract::id::{AccountId, EntryId, UploadId};
+use metis_gateway_contract::page::{Cursor, Limit, Page};
+use metis_gateway_contract::platform::Platform;
+use metis_gateway_contract::search::SearchQuery;
+use metis_gateway_db::{Sql, StoredUpload};
+
+use crate::ids;
+
+const UNKNOWN_MEDIA_TYPE: &str = "application/octet-stream";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DriveSettings {
+    pub transfer: Transfer,
+    pub part_size: u64,
+    pub link_lifetime: SignedDuration,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum DriveStoreError {
+    #[error("an upload of {0} parts is more than a part number can count")]
+    PartCount(u64),
+}
+
+fn backend(error: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> DriveError {
+    DriveError::Backend(BackendError::new(error))
+}
+
+fn blob(error: BlobError) -> DriveError {
+    match error {
+        BlobError::PartsIncomplete => DriveError::UploadIncomplete,
+        other => backend(other),
+    }
+}
+
+fn key(stored: String) -> Result<BlobKey, DriveError> {
+    BlobKey::try_from(stored).map_err(backend)
+}
+
+fn parts(size: u64, wanted: u64, limits: Limits) -> Result<(u64, u32), DriveError> {
+    let floor = size.div_ceil(u64::from(limits.max_parts.max(1))).max(1);
+    let part_size = wanted.max(limits.min_part).max(floor);
+    let count = size.div_ceil(part_size).max(1);
+    let count = u32::try_from(count).map_err(|_| backend(DriveStoreError::PartCount(count)))?;
+    Ok((part_size, count))
+}
+
+#[derive(Clone)]
+pub struct StoredDrive {
+    sql: Sql,
+    blobs: Arc<dyn BlobStore>,
+    platform: Arc<dyn Platform>,
+    settings: DriveSettings,
+}
+
+impl fmt::Debug for StoredDrive {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("StoredDrive")
+            .field("settings", &self.settings)
+            .finish_non_exhaustive()
+    }
+}
+
+impl StoredDrive {
+    #[must_use]
+    pub fn new(
+        sql: Sql,
+        blobs: Arc<dyn BlobStore>,
+        platform: Arc<dyn Platform>,
+        settings: DriveSettings,
+    ) -> Self {
+        Self {
+            sql,
+            blobs,
+            platform,
+            settings,
+        }
+    }
+
+    fn uuid(&self) -> Result<String, DriveError> {
+        ids::uuid(self.platform.as_ref()).map_err(backend)
+    }
+
+    fn expiry(&self, now: Timestamp) -> Timestamp {
+        now.saturating_add(self.settings.link_lifetime)
+            .unwrap_or(Timestamp::MAX)
+    }
+
+    async fn forget(&self, keys: Vec<String>) -> Result<(), DriveError> {
+        let keys = keys.into_iter().map(key).collect::<Result<Vec<_>, _>>()?;
+        self.blobs.delete(&keys).await.map_err(blob)
+    }
+
+    fn target(
+        &self,
+        key: &BlobKey,
+        parts: Option<&PartsId>,
+        size: u64,
+        count: u32,
+        now: Timestamp,
+    ) -> Result<UploadTarget, DriveError> {
+        let expires_at = self.expiry(now);
+        match (self.settings.transfer, parts) {
+            (Transfer::Links, None) => {
+                let link = self
+                    .blobs
+                    .presign_put(key, size, expires_at, now)
+                    .map_err(blob)?;
+                Ok(UploadTarget::Single {
+                    url: link.url,
+                    headers: link.headers,
+                    expires_at,
+                })
+            }
+            (Transfer::Links, Some(parts)) => Ok(UploadTarget::Parts {
+                parts: (1..=count)
+                    .map(|number| {
+                        self.blobs
+                            .presign_part(key, parts, number, expires_at, now)
+                            .map(|url| PresignedPart { number, url })
+                            .map_err(blob)
+                    })
+                    .collect::<Result<_, _>>()?,
+                expires_at,
+            }),
+            (Transfer::Relay, _) => Ok(UploadTarget::Relay { part_count: count }),
+        }
+    }
+}
+
+#[async_trait]
+impl Drive for StoredDrive {
+    fn transfer(&self) -> Transfer {
+        self.settings.transfer
+    }
+
+    async fn list(
+        &self,
+        account: &AccountId,
+        parent: Option<&EntryId>,
+        cursor: Option<Cursor>,
+        limit: Limit,
+    ) -> Result<Page<Entry>, DriveError> {
+        self.sql.drive().list(account, parent, cursor, limit).await
+    }
+
+    async fn get(&self, account: &AccountId, id: &EntryId) -> Result<Entry, DriveError> {
+        self.sql.drive().get(account, id).await
+    }
+
+    async fn quota(&self, account: &AccountId) -> Result<Quota, DriveError> {
+        self.sql.drive().quota(account).await
+    }
+
+    async fn search(
+        &self,
+        account: &AccountId,
+        query: SearchQuery<DriveTerm>,
+        cursor: Option<Cursor>,
+        limit: Limit,
+    ) -> Result<Page<Entry>, DriveError> {
+        self.sql
+            .drive()
+            .search(account, &query, cursor, limit)
+            .await
+    }
+
+    async fn create_folder(
+        &self,
+        account: &AccountId,
+        parent: Option<&EntryId>,
+        name: EntryName,
+    ) -> Result<Entry, DriveError> {
+        let id = EntryId::try_from(self.uuid()?).map_err(backend)?;
+        self.sql
+            .drive()
+            .create_folder(account, &id, parent, name, self.platform.now())
+            .await
+    }
+
+    async fn update(
+        &self,
+        account: &AccountId,
+        id: &EntryId,
+        update: EntryUpdate,
+    ) -> Result<UpdatedEntry, DriveError> {
+        self.sql
+            .drive()
+            .update(account, id, update, self.platform.now())
+            .await
+    }
+
+    async fn copy(
+        &self,
+        account: &AccountId,
+        id: &EntryId,
+        parent: Option<&EntryId>,
+        name: Option<EntryName>,
+    ) -> Result<Entry, DriveError> {
+        let mut next = ids::sequence(self.platform.as_ref()).map_err(backend)?;
+        self.sql
+            .drive()
+            .copy(account, id, parent, name, self.platform.now(), || {
+                EntryId::try_from(next()).map_err(backend)
+            })
+            .await
+    }
+
+    async fn delete(&self, account: &AccountId, id: &EntryId) -> Result<EntryLocation, DriveError> {
+        let deleted = self.sql.drive().delete(account, id).await?;
+        self.forget(deleted.freed).await?;
+        Ok(deleted.location)
+    }
+
+    async fn download(
+        &self,
+        account: &AccountId,
+        id: &EntryId,
+    ) -> Result<DownloadTarget, DriveError> {
+        match self.settings.transfer {
+            Transfer::Relay => Ok(DownloadTarget::Relay),
+            Transfer::Links => {
+                let file = self.sql.drive().file(account, id).await?;
+                let now = self.platform.now();
+                let expires_at = self.expiry(now);
+                let url = self
+                    .blobs
+                    .presign_get(&key(file.blob_key)?, expires_at, now)
+                    .map_err(blob)?;
+                Ok(DownloadTarget::Link { url, expires_at })
+            }
+        }
+    }
+
+    async fn read(&self, account: &AccountId, id: &EntryId) -> Result<Blob, DriveError> {
+        let file = self.sql.drive().file(account, id).await?;
+        let stored = self.blobs.get(&key(file.blob_key)?).await.map_err(blob)?;
+        let media_type = match file.entry.media_type {
+            Some(media_type) => media_type,
+            None => MediaType::try_from(UNKNOWN_MEDIA_TYPE.to_owned()).map_err(backend)?,
+        };
+        Ok(Blob {
+            media_type,
+            size: Some(stored.size),
+            body: stored.body,
+        })
+    }
+
+    async fn start_upload(
+        &self,
+        account: &AccountId,
+        upload: NewUpload,
+    ) -> Result<Upload, DriveError> {
+        let now = self.platform.now();
+        let id = UploadId::try_from(self.uuid()?).map_err(backend)?;
+        let key = BlobKey::file(account, &self.uuid()?);
+        let limits = self.blobs.limits();
+        let single = self.settings.transfer == Transfer::Links && upload.size <= limits.max_single;
+        let (part_size, part_count) = if single {
+            (upload.size, 1)
+        } else {
+            parts(upload.size, self.settings.part_size, limits)?
+        };
+        let parts_id = if single {
+            None
+        } else {
+            Some(self.blobs.start_parts(&key).await.map_err(blob)?)
+        };
+        let target = self.target(&key, parts_id.as_ref(), upload.size, part_count, now);
+        let stored = StoredUpload {
+            id: id.clone(),
+            parent: upload.parent,
+            name: upload.name,
+            size: upload.size,
+            media_type: upload.media_type,
+            blob_key: key.as_str().to_owned(),
+            part_size,
+            part_count,
+            parts_id: parts_id.as_ref().map(|parts| parts.as_str().to_owned()),
+            created_at: now,
+        };
+        let started = match target {
+            Ok(target) => self
+                .sql
+                .drive()
+                .start_upload(account, &stored)
+                .await
+                .map(|()| target),
+            Err(error) => Err(error),
+        };
+        match (started, parts_id) {
+            (Ok(target), _) => Ok(Upload {
+                id,
+                part_size,
+                target,
+            }),
+            (Err(error), Some(parts)) => {
+                self.blobs.abort_parts(&key, &parts).await.map_err(blob)?;
+                Err(error)
+            }
+            (Err(error), None) => Err(error),
+        }
+    }
+
+    async fn write_part(
+        &self,
+        account: &AccountId,
+        upload: &UploadId,
+        number: u32,
+        body: Body,
+    ) -> Result<CompletedPart, DriveError> {
+        let stored = self.sql.drive().upload(account, upload).await?;
+        let parts = stored
+            .parts_id
+            .map(PartsId::new)
+            .ok_or(DriveError::UploadIncomplete)?;
+        if number == 0 || number > stored.part_count {
+            return Err(DriveError::UploadIncomplete);
+        }
+        let size = if number == stored.part_count {
+            stored.size.saturating_sub(
+                stored
+                    .part_size
+                    .saturating_mul(u64::from(stored.part_count - 1)),
+            )
+        } else {
+            stored.part_size
+        };
+        let etag = self
+            .blobs
+            .put_part(&key(stored.blob_key)?, &parts, number, body, size)
+            .await
+            .map_err(blob)?;
+        let part = CompletedPart { number, etag };
+        self.sql.drive().record_part(account, upload, &part).await?;
+        Ok(part)
+    }
+
+    async fn complete_upload(
+        &self,
+        account: &AccountId,
+        upload: &UploadId,
+        parts: Vec<CompletedPart>,
+    ) -> Result<Entry, DriveError> {
+        let stored = self.sql.drive().upload(account, upload).await?;
+        if let Some(parts_id) = stored.parts_id {
+            self.blobs
+                .complete_parts(&key(stored.blob_key)?, &PartsId::new(parts_id), &parts)
+                .await
+                .map_err(blob)?;
+        }
+        let entry = EntryId::try_from(self.uuid()?).map_err(backend)?;
+        let file = self.uuid()?;
+        self.sql
+            .drive()
+            .complete_upload(account, upload, &parts, &entry, &file, self.platform.now())
+            .await
+    }
+
+    async fn purge(&self, account: &AccountId) -> Result<(), DriveError> {
+        let keys = self.sql.drive().purge(account).await?;
+        self.forget(keys).await
+    }
+}

@@ -1,0 +1,130 @@
+use std::fmt;
+use std::sync::Arc;
+
+use async_trait::async_trait;
+use jiff::Timestamp;
+use metis_gateway_contract::address::EmailAddress;
+use metis_gateway_contract::backend::BackendError;
+use metis_gateway_contract::calendar::{
+    Calendar, CalendarError, CalendarTerm, Event, EventDraft, EventPatch, EventTime, Reply,
+};
+use metis_gateway_contract::id::{AccountId, EventId};
+use metis_gateway_contract::page::{Cursor, Limit, Page};
+use metis_gateway_contract::platform::Platform;
+use metis_gateway_contract::search::SearchQuery;
+use metis_gateway_db::Sql;
+
+use crate::ids;
+
+#[derive(Clone)]
+pub struct StoredCalendar {
+    sql: Sql,
+    platform: Arc<dyn Platform>,
+}
+
+impl fmt::Debug for StoredCalendar {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("StoredCalendar").finish_non_exhaustive()
+    }
+}
+
+impl StoredCalendar {
+    #[must_use]
+    pub fn new(sql: Sql, platform: Arc<dyn Platform>) -> Self {
+        Self { sql, platform }
+    }
+
+    fn new_id(&self) -> Result<EventId, CalendarError> {
+        let id = ids::uuid(self.platform.as_ref()).map_err(BackendError::new)?;
+        Ok(EventId::try_from(id).map_err(BackendError::new)?)
+    }
+}
+
+#[async_trait]
+impl Calendar for StoredCalendar {
+    async fn list(
+        &self,
+        account: &AccountId,
+        from: Timestamp,
+        to: Timestamp,
+        cursor: Option<Cursor>,
+        limit: Limit,
+    ) -> Result<Page<Event>, CalendarError> {
+        self.sql
+            .calendar()
+            .list(account, from, to, cursor, limit)
+            .await
+    }
+
+    async fn get(&self, account: &AccountId, id: &EventId) -> Result<Event, CalendarError> {
+        self.sql.calendar().get(account, id).await
+    }
+
+    async fn override_of(
+        &self,
+        account: &AccountId,
+        series: &EventId,
+        original_start: &EventTime,
+    ) -> Result<Option<Event>, CalendarError> {
+        self.sql
+            .calendar()
+            .override_of(account, series, original_start)
+            .await
+    }
+
+    async fn create(&self, account: &AccountId, draft: EventDraft) -> Result<Event, CalendarError> {
+        let id = self.new_id()?;
+        self.sql
+            .calendar()
+            .create(account, &id, draft, self.platform.now())
+            .await
+    }
+
+    async fn update(
+        &self,
+        account: &AccountId,
+        id: &EventId,
+        patch: EventPatch,
+    ) -> Result<Event, CalendarError> {
+        self.sql
+            .calendar()
+            .update(account, id, patch, self.platform.now())
+            .await
+    }
+
+    async fn delete(&self, account: &AccountId, id: &EventId) -> Result<(), CalendarError> {
+        self.sql.calendar().delete(account, id).await
+    }
+
+    async fn respond(
+        &self,
+        account: &AccountId,
+        id: &EventId,
+        attendee: &EmailAddress,
+        reply: Reply,
+    ) -> Result<(), CalendarError> {
+        self.sql
+            .calendar()
+            .respond(account, id, attendee, reply, self.platform.now())
+            .await
+    }
+
+    async fn search(
+        &self,
+        account: &AccountId,
+        query: SearchQuery<CalendarTerm>,
+        from: Timestamp,
+        to: Timestamp,
+        cursor: Option<Cursor>,
+        limit: Limit,
+    ) -> Result<Page<Event>, CalendarError> {
+        self.sql
+            .calendar()
+            .search(account, &query, from, to, cursor, limit)
+            .await
+    }
+
+    async fn purge(&self, account: &AccountId) -> Result<(), CalendarError> {
+        self.sql.calendar().purge(account).await
+    }
+}

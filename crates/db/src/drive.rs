@@ -39,6 +39,7 @@ pub struct StoredUpload {
     pub blob_key: String,
     pub part_size: u64,
     pub part_count: u32,
+    pub parts_id: Option<String>,
     pub created_at: Timestamp,
 }
 
@@ -311,7 +312,7 @@ impl SqlDrive<'_> {
         parent: Option<&EntryId>,
         name: Option<EntryName>,
         now: Timestamp,
-        mut next_id: impl FnMut() -> EntryId,
+        mut next_id: impl FnMut() -> Result<EntryId, DriveError>,
     ) -> Result<Entry, DriveError> {
         let statements = &self.sql.statements().drive;
         self.folder(account, parent).await?;
@@ -332,7 +333,7 @@ impl SqlDrive<'_> {
         for (index, row) in rows.iter().enumerate() {
             let source = entry(row)?;
             let file = row.optional_text(9)?;
-            let copy_id = next_id();
+            let copy_id = next_id()?;
             renamed.insert(source.id.as_str().to_owned(), copy_id.clone());
             let copied = Entry {
                 id: copy_id,
@@ -485,6 +486,7 @@ impl SqlDrive<'_> {
                     Value::from(count(upload.size)?),
                     Value::from(upload.media_type.as_str()),
                     Value::from(upload.blob_key.as_str()),
+                    Value::from(upload.parts_id.as_deref()),
                     Value::from(count(upload.part_size)?),
                     Value::from(upload.part_count),
                     Value::from(upload.created_at),
@@ -518,6 +520,7 @@ impl SqlDrive<'_> {
             part_count: u32::try_from(row.integer(7)?)
                 .map_err(|_| DatabaseError::Stored("a part count"))?,
             created_at: row.timestamp(8)?,
+            parts_id: row.optional_text(9)?,
         })
     }
 

@@ -40,10 +40,10 @@ pub const STATEMENTS: DriveStatements = DriveStatements {
     drop_references: "UPDATE drive_files SET refs = refs - ?3 WHERE account = ?1 AND id = ?2",
     delete_file: "DELETE FROM drive_files WHERE account = ?1 AND id = ?2",
     insert_upload: "INSERT INTO drive_uploads (account, id, parent, name, size, media_type,
-            blob_key, part_size, part_count, created_at)
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            blob_key, parts_id, part_size, part_count, created_at)
+        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
     upload: "SELECT id, parent, name, size, media_type, blob_key, part_size, part_count,
-            created_at
+            created_at, parts_id
         FROM drive_uploads WHERE account = ?1 AND id = ?2",
     record_part: "INSERT INTO drive_upload_parts (account, upload, number, etag)
         VALUES (?1, ?2, ?3, ?4)

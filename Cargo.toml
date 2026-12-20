@@ -17,6 +17,7 @@ jiff = { version = "1", default-features = false, features = ["std"] }
 metis-gateway-blob = { path = "crates/blob" }
 metis-gateway-contract = { path = "crates/contract" }
 metis-gateway-db = { path = "crates/db" }
+metis-gateway-stores = { path = "crates/stores" }
 proptest = "1.12.0"
 rusty-s3 = { version = "0.12.0", default-features = false }
 serde = { version = "1", features = ["derive"] }

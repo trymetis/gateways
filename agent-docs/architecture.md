@@ -12,7 +12,7 @@ The `/v2` contract is in [contract.md](contract.md), the `Sql*` structs and migr
 | `metis-gateway-api`, bin `openapi`             | `crates/api/src/bin/openapi.rs`            | writes `spec/openapi.json` from `ApiDoc`                                                               |
 | `metis-gateway-api`, bin `pages`               | `crates/api/src/bin/pages/main.rs`         | renders each page with invented data into `crates/api/pages/`                                          |
 | `metis-gateway-config`                         | `crates/config`                            | reads the settings every gateway shares from its environment into `Settings` and the accounts `Policy` |
-| `metis-gateway-accounts`                       | `crates/accounts`                          | `LocalAccounts`, which implements `Accounts` over `db`'s account queries and a `PasswordHasher`; the throttle and link lifetime |
+| `metis-gateway-stores`                         | `crates/stores`                            | the `contract` traits over `db`'s `Sql` and a `BlobStore`: `LocalAccounts` with the throttle and link lifetime, and the mail, drive, calendar, contacts, OAuth, subscription and change-log stores |
 | `metis-gateway-blob`                           | `crates/blob`                              | `BlobStore` and the key scheme its drivers share                                                       |
 | `metis-gateway-blob-{local,s3,r2}`             | `crates/blob-local`, `blob-s3`, `blob-r2`  | `BlobStore` over a local directory, the S3 API, and the R2 binding                                     |
 | `metis-gateway-db`                             | `crates/db`                                | `Database`, `Sql` and its `Sql*` views, the SQLite, Turso and Postgres dialects, and the migration runner ([db.md](db.md)) |
@@ -50,16 +50,17 @@ The `/v2` contract is in [contract.md](contract.md), the `Sql*` structs and migr
 - **Each served resource is its own sub-router with its own state, holding its store unwrapped beside the `Gateway`** (`crates/api/src/router.rs` → `build_router`), so a resource handler never meets a missing store.
   - One `route_layer` per sub-router checks the account token and the resource's scope (`crates/api/src/auth.rs` → `scoped`) and hands the handler an `Account`; no handler checks a scope itself.
 - **What a gateway serves is fixed in its `main`, from the crates it links.** No configuration value turns a resource on or off.
-- **Each gateway implements the traits itself; `db`'s `Sql*` structs, `blob`'s `BlobStore` and `accounts`' `LocalAccounts` are building blocks it may call inside them.**
-  - No `Sql*` view implements a `contract` trait, so `SqlMail` holds mail's SQL and a gateway's `Mail` adds sending and the blob store around it.
-  - An implementor may fill `Calendar` from a directory of `.ics` files and never link `db`.
-- **`accounts` holds the password rules once: `LocalAccounts` implements `Accounts` over `db`'s `Sql` and a `PasswordHasher` the gateway supplies** (`crates/accounts/src/local.rs` → `LocalAccounts`).
-  - `Accounts` keeps `sign_in(name, password)`, so a gateway can implement it over LDAP or PAM, which check a password but never hand out its hash; such a gateway links neither `accounts` nor `db`.
-  - `accounts` names no dialect, and `LocalAccounts` calls `SqlAccounts` on the `Sql` the gateway passes it.
+- **`stores` implements every `contract` trait once over `db`'s `Sql` and a `BlobStore`, so the three gateways share one implementation and supply only what differs**: the `Sender` behind `Mail::send`, the `PasswordHasher`, the `Platform` and the `DriveSettings`.
+  - No `Sql*` view implements a `contract` trait; `stores` adds ids and times from the `Platform`, the blob store and sending around them.
+  - A message's raw bytes go to a fresh blob key each time they are written, and the old blob is removed only after the database commits, so a failed write never leaves a row describing other bytes.
+  - Removing a freed blob after a commit can still fail; the call then returns the error, and the orphaned blob stays until a later purge.
+  - An implementor may fill `Calendar` from a directory of `.ics` files and never link `db` or `stores`.
+- **`stores` holds the password rules once: `LocalAccounts` implements `Accounts` over `db`'s `Sql` and a `PasswordHasher` the gateway supplies** (`crates/stores/src/accounts.rs` → `LocalAccounts`).
+  - `Accounts` keeps `sign_in(name, password)`, so a gateway can implement it over LDAP or PAM, which check a password but never hand out its hash; such a gateway uses `stores` for its other traits and leaves `LocalAccounts` out.
   - The hasher is the gateway's, so the Worker can hash with Web Crypto and the others with Argon2id; a stored hash is a PHC string that names its algorithm.
   - `LocalAccounts` generates ids, credential stamps, recovery codes and link tokens from the `Platform`, and the store keeps only the sha256 of each code and link.
 - **Failed sign-ins and wrong password tokens count against the account, because `Accounts::sign_in` gets no client address.**
-  - The first free failures pass, each further one doubles the refusal from the first wait up to the longest, and a success clears the count (`crates/accounts/src/policy.rs` → `Throttle`).
+  - The first free failures pass, each further one doubles the refusal from the first wait up to the longest, and a success clears the count (`crates/stores/src/policy.rs` → `Throttle`).
   - The defaults are the `DEFAULT_*` constants beside it, and `crates/config` reads the four `GATEWAY_*` settings that change them.
   - An unknown name still spends one hash before it is refused, so a sign-in takes as long whether or not the name exists.
 - **Each storage driver is its own crate implementing one trait, with no features.** A gateway depends only on the drivers it uses.
@@ -81,7 +82,7 @@ The `/v2` contract is in [contract.md](contract.md), the `Sql*` structs and migr
   - `contract` bundles jiff's time zone database (`tzdb-bundle-always`), so every runtime checks zones against the same data.
 - **Each gateway's `Mail::send` hands the message to its provider and stores the Sent copy**: the `send_email` binding in `cloudflare`, the Resend API in `resend`, SES in `ses`.
 - **Only `db-d1`, `blob-r2` and `cloudflare` touch Worker types; each holds a binding in `worker::send::SendWrapper` and wraps every binding future in `worker::send::SendFuture`.** A Worker runs on one thread, so the wrapper is sound, and every other crate requires `Send`.
-- **`contract`, `api`, `config`, `accounts`, `blob` and `db` build for `wasm32-unknown-unknown`**, because the Worker links them; none of them depends on tokio or a native-only crate.
+- **`contract`, `api`, `config`, `stores`, `blob` and `db` build for `wasm32-unknown-unknown`**, because the Worker links them; none of them depends on tokio or a native-only crate.
 - **Each gateway crate is its own release track, and its `version` in `Cargo.toml` is that track's version.**
   - The tracks continue v1's `gateway-cloudflare`, `gateway-resend` and `gateway-ses`; `/v2` is a breaking change, so each starts at `0.2.0`, the next minor after v1's `0.1.1`.
   - Library crates carry no version, because git dependents pin a commit.

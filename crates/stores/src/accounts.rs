@@ -14,13 +14,11 @@ use metis_gateway_contract::id::AccountId;
 use metis_gateway_contract::oauth::TokenHash;
 use metis_gateway_contract::platform::{Platform, PlatformError};
 use sha2::{Digest, Sha256};
-use uuid::Builder;
 
 use crate::hasher::PasswordHasher;
+use crate::ids;
 use crate::policy::Policy;
 use metis_gateway_db::{Credentials, NewAccount, NewPassword, Secret, Sql};
-
-const UUID_RANDOM_BYTES: usize = 10;
 
 pub struct LocalAccounts {
     sql: Sql,
@@ -75,14 +73,8 @@ impl LocalAccounts {
     }
 
     fn new_id(&self) -> Result<AccountId, AccountsError> {
-        let random = self.random::<UUID_RANDOM_BYTES>()?;
-        let millis = u64::try_from(self.platform.now().as_millisecond()).unwrap_or(0);
-        AccountId::try_from(
-            Builder::from_unix_timestamp_millis(millis, &random)
-                .into_uuid()
-                .to_string(),
-        )
-        .map_err(|error| AccountsError::Backend(BackendError::new(error)))
+        let id = ids::uuid(self.platform.as_ref()).map_err(backend)?;
+        AccountId::try_from(id).map_err(|error| AccountsError::Backend(BackendError::new(error)))
     }
 
     fn stamp(&self) -> Result<CredentialStamp, AccountsError> {
