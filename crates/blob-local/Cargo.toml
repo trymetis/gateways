@@ -6,3 +6,13 @@ publish.workspace = true
 
 [lints]
 workspace = true
+
+[dependencies]
+async-trait.workspace = true
+futures-util.workspace = true
+jiff.workspace = true
+metis-gateway-blob.workspace = true
+metis-gateway-contract.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["fs", "io-util"] }
+tokio-util = { version = "0.7", features = ["io"] }

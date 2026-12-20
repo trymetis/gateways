@@ -13,4 +13,4 @@ metis-gateway-contract.workspace = true
 metis-gateway-db.workspace = true
 rusqlite = { version = "0.44.0", features = ["bundled"] }
 thiserror.workspace = true
-tokio = { version = "1.54.2", default-features = false, features = ["rt", "sync"] }
+tokio = { workspace = true, features = ["rt", "sync"] }

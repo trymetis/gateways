@@ -64,9 +64,11 @@ The `/v2` contract is in [contract.md](contract.md), the `Sql*` structs and migr
   - An unknown name still spends one hash before it is refused, so a sign-in takes as long whether or not the name exists.
 - **Each storage driver is its own crate implementing one trait, with no features.** A gateway depends only on the drivers it uses.
 - **`blob-r2` uses the Worker's R2 binding; `blob-s3` speaks the S3 API**, which also reaches R2 from outside a Worker.
+  - `blob` holds `BlobStore` and the key scheme; a key's account and item are percent-encoded down to letters, digits, `-` and `_`, so no id can escape its prefix or a directory.
+  - The caller supplies a blob's media type on read, because `db` already stores it; a store keeps only bytes.
 - **`Drive::transfer()` says whether a drive hands out links or relays bytes through Metis.** It is a method, not an associated const, because a const makes `Drive` unusable as `dyn` and cannot come from configuration.
   - Each of the three gateways reads `DRIVE_TRANSFER`, `links` or `relay`, when it starts, refuses any other value, and takes `relay` when it is unset, which works on every runtime and exposes no URL.
-  - With `links`, `blob-s3` hands out presigned links, and `blob-local` and `blob-r2` hand out URLs signed by the gateway, because neither a directory nor the R2 binding can presign.
+  - With `links`, `blob-s3` and `blob-r2` hand out presigned links, `blob-r2` signing through R2's S3 API with an access key, because the binding cannot presign; `blob-local` hands out none, so a gateway on it refuses `DRIVE_TRANSFER=links`.
   - Whether an upload is one PUT or parts stays a per-request answer, because it depends on the file's size and the runtime's limits.
 - **A value that the wire accepts is a type that checks it on construction**, so an id, an address, a password or a search tree that reaches a trait is already valid.
   - A check uses an established crate wherever one exists: `email_address`, `mime`, `url`, `imagesize`, `base32`, `mail-parser`, `winnow` and jiff's time zone database. Only rules of the contract's own, such as account names or bounded lists, are written by hand.
