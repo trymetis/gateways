@@ -8,6 +8,7 @@ mod ids;
 mod mail;
 mod oauth;
 mod policy;
+mod settings;
 mod subscriptions;
 
 pub use accounts::LocalAccounts;
@@ -23,4 +24,5 @@ pub use policy::{
     DEFAULT_FIRST_WAIT, DEFAULT_FREE_ATTEMPTS, DEFAULT_LINK_LIFETIME, DEFAULT_LONGEST_WAIT, Policy,
     Throttle,
 };
+pub use settings::{SharedSettings, SharedSettingsError};
 pub use subscriptions::StoredSubscriptions;

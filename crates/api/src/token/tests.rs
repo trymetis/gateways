@@ -51,3 +51,11 @@ proptest! {
         prop_assert_ne!(access, derived(&TokenKey::new([4; 32]), ACCESS_PREFIX, ACCESS_LABEL, &source));
     }
 }
+
+#[test]
+fn the_admin_key_hash_is_the_lowercase_hex_sha256_of_the_key() {
+    assert_eq!(
+        admin_key_sha256("mga_kiln-shift-token"),
+        "e58813b0a6f88355b3c98b83e30691e0dbd6177755d9068be12802772194ead1"
+    );
+}

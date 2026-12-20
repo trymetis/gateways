@@ -1,0 +1,207 @@
+use std::collections::HashMap;
+
+use jiff::SignedDuration;
+use metis_gateway_config::{SettingError, ValueError};
+
+use super::*;
+
+const SEED: &str = "nWGxne_9WmC6hEr0kuwsxERJxWl7MmkZcDusAxyuf2A";
+const SECOND_SEED: &str = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE";
+const ADMIN_HASH: &str = "9a8cbc3d0e7f4b1c2a6d5e8f7a9b0c1d2e3f4a5b6c7d8e9f0a1b2c3d4e5f6a7b";
+
+fn vars(extra: &[(&str, &str)]) -> HashMap<String, String> {
+    let mut vars: HashMap<String, String> = [
+        ("GATEWAY_DOMAIN", "QuillFeather.org"),
+        ("GATEWAY_URL", "https://gw.quillfeather.org"),
+        ("GATEWAY_ADMIN_KEY_SHA256", ADMIN_HASH),
+        (
+            "GATEWAY_TOKEN_KEY",
+            "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc",
+        ),
+        ("GATEWAY_SIGNING_KEYS", SEED),
+    ]
+    .iter()
+    .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+    .collect();
+    vars.extend(
+        extra
+            .iter()
+            .map(|(name, value)| ((*name).to_owned(), (*value).to_owned())),
+    );
+    vars
+}
+
+fn read(extra: &[(&str, &str)]) -> Result<SharedSettings, SettingError> {
+    SharedSettings::from_vars(&vars(extra))
+}
+
+fn invalid(name: &'static str, reason: &impl ToString) -> SettingError {
+    SettingError::Invalid {
+        name,
+        reason: reason.to_string(),
+    }
+}
+
+#[test]
+fn settings_are_read_from_the_named_variables() {
+    let shared = read(&[]).unwrap();
+    assert_eq!(
+        (
+            shared.domain.as_str(),
+            shared.url.as_str(),
+            shared.admin_key_sha256.0[..2].to_vec(),
+            shared.token_key.0[..2].to_vec(),
+            shared.signing_keys.0.len(),
+            shared.max_body_bytes,
+            shared.drive_transfer,
+        ),
+        (
+            "quillfeather.org",
+            "https://gw.quillfeather.org/",
+            vec![0x9a, 0x8c],
+            vec![0x07, 0x07],
+            1,
+            None,
+            Transfer::Relay,
+        )
+    );
+}
+
+#[test]
+fn the_body_limit_and_transfer_can_be_set() {
+    let shared = read(&[
+        ("GATEWAY_MAX_BODY_BYTES", "1048576"),
+        ("DRIVE_TRANSFER", "links"),
+    ])
+    .unwrap();
+    assert_eq!(
+        (shared.max_body_bytes, shared.drive_transfer),
+        (Some(1_048_576), Transfer::Links)
+    );
+}
+
+#[test]
+fn several_signing_seeds_are_read_in_order() {
+    let shared = read(&[("GATEWAY_SIGNING_KEYS", &format!("{SEED}, {SECOND_SEED}"))]).unwrap();
+    assert_eq!(
+        shared
+            .signing_keys
+            .0
+            .iter()
+            .map(|seed| seed[0])
+            .collect::<Vec<_>>(),
+        [0x9d, 0x01]
+    );
+}
+
+#[test]
+fn each_bad_value_is_refused_naming_its_setting() {
+    let refused = |extra: &[(&str, &str)]| read(extra).unwrap_err();
+    assert_eq!(
+        [
+            refused(&[("GATEWAY_ADMIN_KEY_SHA256", "not-hex")]),
+            refused(&[("GATEWAY_TOKEN_KEY", "short")]),
+            refused(&[("GATEWAY_SIGNING_KEYS", "short")]),
+            refused(&[("GATEWAY_SIGN_IN_FIRST_WAIT_SECONDS", "0")]),
+            refused(&[("GATEWAY_URL", "ftp://gw.quillfeather.org")]),
+        ],
+        [
+            invalid("GATEWAY_ADMIN_KEY_SHA256", &ValueError::Hex),
+            invalid("GATEWAY_TOKEN_KEY", &ValueError::Base64),
+            invalid("GATEWAY_SIGNING_KEYS", &ValueError::Seeds),
+            invalid("GATEWAY_SIGN_IN_FIRST_WAIT_SECONDS", &ValueError::Seconds),
+            invalid(
+                "GATEWAY_URL",
+                &metis_gateway_contract::web::WebUrlError::Scheme
+            ),
+        ]
+    );
+}
+
+#[test]
+fn a_missing_variable_is_refused_naming_it() {
+    let mut missing = vars(&[]);
+    missing.remove("GATEWAY_DOMAIN");
+    assert_eq!(
+        SharedSettings::from_vars(&missing).unwrap_err(),
+        SettingError::Missing {
+            name: "GATEWAY_DOMAIN"
+        }
+    );
+}
+
+#[test]
+fn a_blank_variable_counts_as_unset() {
+    let shared = read(&[("GATEWAY_MAX_BODY_BYTES", "  "), ("DRIVE_TRANSFER", "")]).unwrap();
+    assert_eq!(
+        (shared.max_body_bytes, shared.drive_transfer),
+        (None, Transfer::Relay)
+    );
+}
+
+#[test]
+fn the_sign_in_and_link_settings_default_when_unset() {
+    assert_eq!(
+        read(&[]).unwrap().policy().unwrap(),
+        Policy {
+            throttle: Throttle {
+                free_attempts: 10,
+                first_wait: SignedDuration::from_secs(60),
+                longest_wait: SignedDuration::from_secs(3600),
+            },
+            link_lifetime: SignedDuration::from_secs(86_400),
+        }
+    );
+}
+
+#[test]
+fn the_sign_in_and_link_settings_can_be_set() {
+    let shared = read(&[
+        ("GATEWAY_SIGN_IN_FREE_ATTEMPTS", "5"),
+        ("GATEWAY_SIGN_IN_FIRST_WAIT_SECONDS", "45"),
+        ("GATEWAY_SIGN_IN_LONGEST_WAIT_SECONDS", " 900 "),
+        ("GATEWAY_LINK_LIFETIME_SECONDS", "7200"),
+    ])
+    .unwrap();
+    assert_eq!(
+        shared.policy().unwrap(),
+        Policy {
+            throttle: Throttle {
+                free_attempts: 5,
+                first_wait: SignedDuration::from_secs(45),
+                longest_wait: SignedDuration::from_secs(900),
+            },
+            link_lifetime: SignedDuration::from_secs(7200),
+        }
+    );
+}
+
+#[test]
+fn a_longest_wait_below_the_first_is_refused() {
+    let shared = read(&[
+        ("GATEWAY_SIGN_IN_FIRST_WAIT_SECONDS", "45"),
+        ("GATEWAY_SIGN_IN_LONGEST_WAIT_SECONDS", "30"),
+    ])
+    .unwrap();
+    assert_eq!(shared.policy(), Err(SharedSettingsError::LongestWait));
+}
+
+#[test]
+fn the_shared_names_are_the_gateway_variables_in_field_order() {
+    assert_eq!(
+        SharedSettings::names(),
+        [
+            "GATEWAY_DOMAIN",
+            "GATEWAY_URL",
+            "GATEWAY_ADMIN_KEY_SHA256",
+            "GATEWAY_TOKEN_KEY",
+            "GATEWAY_SIGNING_KEYS",
+            "GATEWAY_MAX_BODY_BYTES",
+            "DRIVE_TRANSFER",
+            "GATEWAY_SIGN_IN_FREE_ATTEMPTS",
+            "GATEWAY_SIGN_IN_FIRST_WAIT_SECONDS",
+            "GATEWAY_SIGN_IN_LONGEST_WAIT_SECONDS",
+            "GATEWAY_LINK_LIFETIME_SECONDS",
+        ]
+    );
+}

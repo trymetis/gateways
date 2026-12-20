@@ -36,4 +36,4 @@ pub use pages::{
 };
 pub use router::build_router;
 pub use settings::{PublicUrl, Settings, SettingsError, SigningKeys, TokenKey};
-pub use token::hash as hash_token;
+pub use token::{admin_key_sha256, hash as hash_token};

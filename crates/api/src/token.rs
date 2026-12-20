@@ -5,6 +5,7 @@ use jiff::{SignedDuration, Timestamp};
 use metis_gateway_contract::oauth::TokenHash;
 use metis_gateway_contract::platform::{Platform, PlatformError};
 use sha2::{Digest, Sha256};
+use std::fmt::Write;
 use subtle::ConstantTimeEq;
 use uuid::Builder;
 
@@ -33,6 +34,17 @@ pub const REFRESH_LABEL: &str = "refresh";
 #[must_use]
 pub fn hash(token: &str) -> TokenHash {
     TokenHash::new(Sha256::digest(token.as_bytes()).into())
+}
+
+#[must_use]
+pub fn admin_key_sha256(admin_key: &str) -> String {
+    hash(admin_key)
+        .bytes()
+        .iter()
+        .fold(String::with_capacity(64), |mut hex, byte| {
+            let _ = write!(hex, "{byte:02x}");
+            hex
+        })
 }
 
 pub fn random(platform: &dyn Platform, prefix: &str) -> Result<String, PlatformError> {
