@@ -15,7 +15,7 @@ pub use accounts::LocalAccounts;
 pub use calendar::StoredCalendar;
 pub use changes::StoredChanges;
 pub use contacts::StoredContacts;
-pub use drive::{DriveSettings, DriveStoreError, StoredDrive};
+pub use drive::{DriveStoreError, StoredDrive};
 pub use hasher::PasswordHasher;
 pub use mail::{MailStoreError, Receipt, SendError, Sender, StoredMail};
 pub use metis_gateway_db::PasswordHash;
@@ -24,5 +24,5 @@ pub use policy::{
     DEFAULT_FIRST_WAIT, DEFAULT_FREE_ATTEMPTS, DEFAULT_LINK_LIFETIME, DEFAULT_LONGEST_WAIT, Policy,
     Throttle,
 };
-pub use settings::{SharedSettings, SharedSettingsError};
+pub use settings::{DriveSettings, SharedSettings, SharedSettingsError};
 pub use subscriptions::StoredSubscriptions;

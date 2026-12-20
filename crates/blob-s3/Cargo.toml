@@ -13,7 +13,7 @@ futures-util.workspace = true
 jiff.workspace = true
 metis-gateway-blob.workspace = true
 metis-gateway-contract.workspace = true
-reqwest = { version = "0.13", features = ["stream"] }
+reqwest = { workspace = true, features = ["stream"] }
 rusty-s3 = { workspace = true, features = ["rustcrypto", "full"] }
 thiserror.workspace = true
 url.workspace = true

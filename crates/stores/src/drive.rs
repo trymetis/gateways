@@ -2,7 +2,7 @@ use std::fmt;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use jiff::{SignedDuration, Timestamp};
+use jiff::Timestamp;
 use metis_gateway_blob::{BlobError, BlobKey, BlobStore, Limits, PartsId};
 use metis_gateway_contract::backend::BackendError;
 use metis_gateway_contract::body::{Blob, Body, MediaType};
@@ -17,20 +17,28 @@ use metis_gateway_contract::search::SearchQuery;
 use metis_gateway_db::{Sql, StoredUpload};
 
 use crate::ids;
+use crate::settings::DriveSettings;
 
 const UNKNOWN_MEDIA_TYPE: &str = "application/octet-stream";
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct DriveSettings {
-    pub transfer: Transfer,
-    pub part_size: u64,
-    pub link_lifetime: SignedDuration,
-}
 
 #[derive(Debug, thiserror::Error)]
 pub enum DriveStoreError {
     #[error("an upload of {0} parts is more than a part number can count")]
     PartCount(u64),
+    #[error("DRIVE_TRANSFER is links, but the blob store hands out no links")]
+    NoLinks,
+}
+
+const fn transfer(
+    wanted: Option<Transfer>,
+    can_presign: bool,
+) -> Result<Transfer, DriveStoreError> {
+    match (wanted, can_presign) {
+        (Some(Transfer::Links), false) => Err(DriveStoreError::NoLinks),
+        (Some(wanted), _) => Ok(wanted),
+        (None, true) => Ok(Transfer::Links),
+        (None, false) => Ok(Transfer::Relay),
+    }
 }
 
 fn backend(error: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> DriveError {
@@ -61,31 +69,33 @@ pub struct StoredDrive {
     sql: Sql,
     blobs: Arc<dyn BlobStore>,
     platform: Arc<dyn Platform>,
+    transfer: Transfer,
     settings: DriveSettings,
 }
 
 impl fmt::Debug for StoredDrive {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("StoredDrive")
+            .field("transfer", &self.transfer)
             .field("settings", &self.settings)
             .finish_non_exhaustive()
     }
 }
 
 impl StoredDrive {
-    #[must_use]
     pub fn new(
         sql: Sql,
         blobs: Arc<dyn BlobStore>,
         platform: Arc<dyn Platform>,
         settings: DriveSettings,
-    ) -> Self {
-        Self {
+    ) -> Result<Self, DriveStoreError> {
+        Ok(Self {
+            transfer: transfer(settings.transfer, blobs.can_presign())?,
             sql,
             blobs,
             platform,
             settings,
-        }
+        })
     }
 
     fn uuid(&self) -> Result<String, DriveError> {
@@ -93,7 +103,7 @@ impl StoredDrive {
     }
 
     fn expiry(&self, now: Timestamp) -> Timestamp {
-        now.saturating_add(self.settings.link_lifetime)
+        now.saturating_add(self.settings.link_seconds.0)
             .unwrap_or(Timestamp::MAX)
     }
 
@@ -111,7 +121,7 @@ impl StoredDrive {
         now: Timestamp,
     ) -> Result<UploadTarget, DriveError> {
         let expires_at = self.expiry(now);
-        match (self.settings.transfer, parts) {
+        match (self.transfer, parts) {
             (Transfer::Links, None) => {
                 let link = self
                     .blobs
@@ -142,7 +152,7 @@ impl StoredDrive {
 #[async_trait]
 impl Drive for StoredDrive {
     fn transfer(&self) -> Transfer {
-        self.settings.transfer
+        self.transfer
     }
 
     async fn list(
@@ -228,7 +238,7 @@ impl Drive for StoredDrive {
         account: &AccountId,
         id: &EntryId,
     ) -> Result<DownloadTarget, DriveError> {
-        match self.settings.transfer {
+        match self.transfer {
             Transfer::Relay => Ok(DownloadTarget::Relay),
             Transfer::Links => {
                 let file = self.sql.drive().file(account, id).await?;
@@ -266,11 +276,11 @@ impl Drive for StoredDrive {
         let id = UploadId::try_from(self.uuid()?).map_err(backend)?;
         let key = BlobKey::file(account, &self.uuid()?);
         let limits = self.blobs.limits();
-        let single = self.settings.transfer == Transfer::Links && upload.size <= limits.max_single;
+        let single = self.transfer == Transfer::Links && upload.size <= limits.max_single;
         let (part_size, part_count) = if single {
             (upload.size, 1)
         } else {
-            parts(upload.size, self.settings.part_size, limits)?
+            parts(upload.size, self.settings.part_bytes, limits)?
         };
         let parts_id = if single {
             None
@@ -373,3 +383,6 @@ impl Drive for StoredDrive {
         self.forget(keys).await
     }
 }
+
+#[cfg(test)]
+mod tests;

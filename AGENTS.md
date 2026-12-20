@@ -71,6 +71,7 @@ cargo deny check
 | [contract.md](agent-docs/contract.md)   | the `/v2` contract: resources, accounts, sign-in, routes, subscriptions, errors, spec |
 | [architecture.md](agent-docs/architecture.md) | the crates, the `Gateway` value, trait objects, the Worker's `Send` rule |
 | [db.md](agent-docs/db.md)               | the `Database` trait, the `Sql*` structs, drivers, migrations        |
+| [resend.md](agent-docs/resend.md)       | the container gateway: build features, settings, sending, webhooks, the poll, the image |
 
 ### Writing AGENTS.md and agent-docs
 

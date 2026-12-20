@@ -53,7 +53,6 @@ fn settings_are_read_from_the_named_variables() {
             shared.token_key.0[..2].to_vec(),
             shared.signing_keys.0.len(),
             shared.max_body_bytes,
-            shared.drive_transfer,
         ),
         (
             "quillfeather.org",
@@ -62,22 +61,14 @@ fn settings_are_read_from_the_named_variables() {
             vec![0x07, 0x07],
             1,
             None,
-            Transfer::Relay,
         )
     );
 }
 
 #[test]
-fn the_body_limit_and_transfer_can_be_set() {
-    let shared = read(&[
-        ("GATEWAY_MAX_BODY_BYTES", "1048576"),
-        ("DRIVE_TRANSFER", "links"),
-    ])
-    .unwrap();
-    assert_eq!(
-        (shared.max_body_bytes, shared.drive_transfer),
-        (Some(1_048_576), Transfer::Links)
-    );
+fn the_body_limit_can_be_set() {
+    let shared = read(&[("GATEWAY_MAX_BODY_BYTES", "1048576")]).unwrap();
+    assert_eq!(shared.max_body_bytes, Some(1_048_576));
 }
 
 #[test]
@@ -132,11 +123,8 @@ fn a_missing_variable_is_refused_naming_it() {
 
 #[test]
 fn a_blank_variable_counts_as_unset() {
-    let shared = read(&[("GATEWAY_MAX_BODY_BYTES", "  "), ("DRIVE_TRANSFER", "")]).unwrap();
-    assert_eq!(
-        (shared.max_body_bytes, shared.drive_transfer),
-        (None, Transfer::Relay)
-    );
+    let shared = read(&[("GATEWAY_MAX_BODY_BYTES", "  ")]).unwrap();
+    assert_eq!(shared.max_body_bytes, None);
 }
 
 #[test]
@@ -197,11 +185,47 @@ fn the_shared_names_are_the_gateway_variables_in_field_order() {
             "GATEWAY_TOKEN_KEY",
             "GATEWAY_SIGNING_KEYS",
             "GATEWAY_MAX_BODY_BYTES",
-            "DRIVE_TRANSFER",
             "GATEWAY_SIGN_IN_FREE_ATTEMPTS",
             "GATEWAY_SIGN_IN_FIRST_WAIT_SECONDS",
             "GATEWAY_SIGN_IN_LONGEST_WAIT_SECONDS",
             "GATEWAY_LINK_LIFETIME_SECONDS",
         ]
+    );
+}
+
+fn drive(pairs: &[(&str, &str)]) -> Result<DriveSettings, SettingError> {
+    DriveSettings::load(
+        pairs
+            .iter()
+            .map(|(name, value)| ((*name).to_owned(), (*value).to_owned())),
+    )
+}
+
+#[test]
+fn an_unset_drive_leaves_the_transfer_to_the_store() {
+    assert_eq!(
+        drive(&[]).unwrap(),
+        DriveSettings {
+            transfer: None,
+            part_bytes: 16_777_216,
+            link_seconds: Seconds(SignedDuration::from_secs(3600)),
+        }
+    );
+}
+
+#[test]
+fn the_drive_settings_can_be_set() {
+    assert_eq!(
+        drive(&[
+            ("DRIVE_TRANSFER", "relay"),
+            ("DRIVE_PART_BYTES", "8388608"),
+            ("DRIVE_LINK_SECONDS", "600"),
+        ])
+        .unwrap(),
+        DriveSettings {
+            transfer: Some(Transfer::Relay),
+            part_bytes: 8_388_608,
+            link_seconds: Seconds(SignedDuration::from_secs(600)),
+        }
     );
 }

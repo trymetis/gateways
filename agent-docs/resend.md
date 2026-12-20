@@ -1,0 +1,46 @@
+# Resend gateway
+
+The container gateway in `crates/resend`: its build features, its settings, how it sends through Resend, and how mail arrives. Paths are relative to the repository root.
+The crates it assembles are in [architecture.md](architecture.md), the stores it runs on in [db.md](db.md), and the contract it serves in [contract.md](contract.md).
+
+## Code map
+
+| Concern              | Where                                                                                        |
+| -------------------- | -------------------------------------------------------------------------------------------- |
+| Startup and assembly | `crates/resend/src/main.rs` → `run`                                                          |
+| Settings             | `crates/resend/src/settings.rs` → `ResendSettings`; `database.rs` and `blobs.rs` → each feature's settings struct |
+| Sending              | `crates/resend/src/send.rs` → `ResendSender`                                                 |
+| Incoming mail        | `crates/resend/src/inbound.rs` → `Inbound`, `verify`                                         |
+| Image                | `crates/resend/Dockerfile`                                                                   |
+
+## Rules
+
+- **A build links exactly one database driver and one blob store, chosen by feature: `db-sqlite`, `db-libsql`, `db-turso` or `db-postgres`, and `blob-local` or `blob-s3`.** The default is `db-sqlite` with `blob-local`; a `compile_error!` stops a build with none or two of either.
+  - `db-d1` and `blob-r2` use Worker bindings and have no feature here; R2 is reached through `blob-s3` and R2's S3 endpoint.
+- **Every setting is a variable read once at startup**: `stores`' `SharedSettings` and `DriveSettings`, `ResendSettings` and the settings struct of the chosen database and blob store, all from one map of the environment.
+- **Resend's API is reached through the official `resend-rs` SDK on the gateway's own `reqwest` client**; the SDK does not check Svix signatures, so `inbound.rs` → `verify` does.
+- **Resend's API takes JSON, not a raw message, so `ResendSender` rebuilds the message from `parse_mail`'s result.**
+  - The addresses, subject, bodies and attachments go as Resend's fields, and `Message-ID`, `In-Reply-To`, `References` and the two `List-Unsubscribe` headers as custom headers; any other header of the built message is not sent.
+  - The Message-ID is the idempotency key, so a retried send within Resend's 24 hours delivers once.
+  - Each message carries an `account` tag with the account's id, because a delivery event names only Resend's email id, and the account is needed to find the stored message.
+- **Webhooks arrive at `POST /resend/webhook`, merged beside `api`'s router, and are refused unless their Svix signature matches `RESEND_WEBHOOK_SECRET` within five minutes.**
+  - The route sits outside `api`'s tracing and body-limit layers.
+  - A failure to handle an event answers 500, so Resend retries it.
+- **`email.received` carries no message, so the gateway fetches the email from Resend's receiving API and downloads its raw bytes**, then hands them to `api`'s `ingest`.
+  - The recipients are the email's `received_for` addresses, or `to` when that list is empty.
+  - A message whose `Authentication-Results` header holds `dmarc=fail` goes to Spam, because the SDK's received email carries no separate authentication field.
+- **Delivery events (`email.sent`, `email.delivered`, `email.delivery_delayed`, `email.bounced`, `email.failed`, `email.suppressed`) update the Sent message's delivery**, found by the `account` tag and Resend's email id; an event without the tag, or for a message no longer stored, is ignored.
+- **A catch-up poll lists received emails at startup and every `RESEND_POLL_SECONDS`, so a missed webhook still reaches the mailbox.**
+  - Each pass reads back to five minutes before the previous pass started, and the first reads back 72 hours; `ingest` skips a message already stored by its Message-ID.
+- **The image is built per database and blob store from `crates/resend/Dockerfile` with the `DB` and `BLOB` build arguments**, on `distroless/cc` as the nonroot user, with `/data` for the SQLite or Turso file and the local blob directory.
+
+## How it works
+
+- **Startup.** Read the settings, open the database and the blob store, migrate every component, build the `Gateway` from `stores`, start the poll, and serve until SIGTERM or Ctrl-C.
+- **Sending.** `api` builds the raw message, `stores`' `Mail::send` calls `ResendSender`, and the Sent copy is stored with Resend's id as its provider id.
+- **Receiving.** A webhook or the poll names a received email; the gateway fetches it, downloads the raw message, and `ingest` stores it for each recipient account.
+
+## Deliberate limits
+
+- **The poll assumes Resend lists received emails newest first and that `after` pages towards older ones**; Resend's documentation does not state the order.
+- **A header outside the passed set is dropped from a sent message**, because Resend's API builds the message itself.

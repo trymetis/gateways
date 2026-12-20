@@ -9,15 +9,21 @@ publish = false
 
 [workspace.dependencies]
 async-trait = "0.1.92"
+axum = { version = "0.8.9", default-features = false }
 base64 = "0.23.1"
 bytes = "1.12.2"
 futures-executor = "0.3.34"
 futures-util = { version = "0.3.34", default-features = false, features = ["std"] }
+hmac = "0.13.0"
 jiff = { version = "1", default-features = false, features = ["std"] }
+metis-gateway-api = { path = "crates/api" }
 metis-gateway-blob = { path = "crates/blob" }
+metis-gateway-config = { path = "crates/config" }
 metis-gateway-contract = { path = "crates/contract" }
 metis-gateway-db = { path = "crates/db" }
+metis-gateway-stores = { path = "crates/stores" }
 proptest = "1.12.0"
+reqwest = "0.13"
 rusty-s3 = { version = "0.12.0", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1.0.157"
@@ -25,6 +31,7 @@ sha2 = "0.11.3"
 strum = { version = "0.28.0", features = ["derive"] }
 thiserror = "2"
 tokio = { version = "1.54.2", default-features = false }
+tracing = "0.1.45"
 url = "2.5.9"
 uuid = { version = "1.29.3", default-features = false }
 worker = "0.9.0"

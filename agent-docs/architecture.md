@@ -18,7 +18,7 @@ The `/v2` contract is in [contract.md](contract.md), the `Sql*` structs and migr
 | `metis-gateway-blob-{local,s3,r2}`             | `crates/blob-local`, `blob-s3`, `blob-r2`  | `BlobStore` over a local directory, the S3 API, and the R2 binding                                     |
 | `metis-gateway-db`                             | `crates/db`                                | `Database`, `Sql` and its `Sql*` views, the SQLite, Turso and Postgres dialects, and the migration runner ([db.md](db.md)) |
 | `metis-gateway-db-{sqlite,libsql,d1,turso,postgres}` | `crates/db-sqlite`, `db-libsql`, `db-d1`, `db-turso`, `db-postgres` | `Database` over a SQLite file, a remote libSQL server, the D1 binding, a local Turso file and a Postgres server |
-| `metis-gateway-resend`                         | `crates/resend`                            | the container gateway                                                                                  |
+| `metis-gateway-resend`                         | `crates/resend`                            | the container gateway, with one database and one blob store chosen by feature ([resend.md](resend.md)) |
 | `metis-gateway-ses`                            | `crates/ses`                               | the Lambda gateway                                                                                     |
 | `metis-gateway-cloudflare`                     | `crates/cloudflare`                        | the Worker gateway, a `cdylib`                                                                         |
 
@@ -73,8 +73,8 @@ The `/v2` contract is in [contract.md](contract.md), the `Sql*` structs and migr
   - `blob` holds `BlobStore` and the key scheme; a key's account and item are percent-encoded down to letters, digits, `-` and `_`, so no id can escape its prefix or a directory.
   - The caller supplies a blob's media type on read, because `db` already stores it; a store keeps only bytes.
 - **`Drive::transfer()` says whether a drive hands out links or relays bytes through Metis.** It is a method, not an associated const, because a const makes `Drive` unusable as `dyn` and cannot come from configuration.
-  - Each of the three gateways reads `DRIVE_TRANSFER`, `links` or `relay`, when it starts, refuses any other value, and takes `relay` when it is unset, which works on every runtime and exposes no URL.
-  - With `links`, `blob-s3` and `blob-r2` hand out presigned links, `blob-r2` signing through R2's S3 API with an access key, because the binding cannot presign; `blob-local` hands out none, so a gateway on it refuses `DRIVE_TRANSFER=links`.
+  - The blob store decides when `DRIVE_TRANSFER` is unset: links when it can presign, relay when it cannot. `blob-s3` and `blob-r2` presign, `blob-r2` through R2's S3 API with an access key, because the binding cannot; `blob-local` cannot.
+  - `DRIVE_TRANSFER=relay` forces relay on a store that presigns, for a self-hosted S3 endpoint clients cannot reach; `DRIVE_TRANSFER=links` on a store that cannot presign refuses to start.
   - Whether an upload is one PUT or parts stays a per-request answer, because it depends on the file's size and the runtime's limits.
 - **A value that the wire accepts is a type that checks it on construction**, so an id, an address, a password or a search tree that reaches a trait is already valid.
   - A check uses an established crate wherever one exists: `email_address`, `mime`, `url`, `imagesize`, `base32`, `mail-parser`, `winnow` and jiff's time zone database. Only rules of the contract's own, such as account names or bounded lists, are written by hand.

@@ -13,7 +13,7 @@ bytes.workspace = true
 futures-util.workspace = true
 jiff.workspace = true
 metis-gateway-blob.workspace = true
-metis-gateway-config = { version = "0.0.0", path = "../config" }
+metis-gateway-config.workspace = true
 metis-gateway-contract.workspace = true
 metis-gateway-db.workspace = true
 sha2.workspace = true

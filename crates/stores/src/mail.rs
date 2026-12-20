@@ -37,7 +37,7 @@ pub enum SendError {
 
 #[async_trait]
 pub trait Sender: Send + Sync {
-    async fn send(&self, raw: &Bytes) -> Result<Receipt, SendError>;
+    async fn send(&self, account: &AccountId, raw: &Bytes) -> Result<Receipt, SendError>;
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -280,10 +280,14 @@ impl Mail for StoredMail {
             .message_id_header
             .clone()
             .ok_or_else(|| backend(MailStoreError::NoMessageId))?;
-        let receipt = self.sender.send(&raw).await.map_err(|error| match error {
-            SendError::Rejected(reason) => MailError::Rejected(reason),
-            SendError::Backend(error) => MailError::Backend(error),
-        })?;
+        let receipt = self
+            .sender
+            .send(account, &raw)
+            .await
+            .map_err(|error| match error {
+                SendError::Rejected(reason) => MailError::Rejected(reason),
+                SendError::Backend(error) => MailError::Backend(error),
+            })?;
         let provider_id = receipt.provider_id.as_deref();
         let id = if let Some(draft) = draft {
             self.swap(account, draft, &raw, &mail, &copy, provider_id)
