@@ -11,8 +11,8 @@ The `/v2` contract is in [contract.md](contract.md), the `Sql*` structs and migr
 | `metis-gateway-api`                            | `crates/api`                               | `Gateway`, `build_router`, handlers, OAuth, pages, subscriptions and notifications, avatars, ingest, `ApiDoc` |
 | `metis-gateway-api`, bin `openapi`             | `crates/api/src/bin/openapi.rs`            | writes `spec/openapi.json` from `ApiDoc`                                                               |
 | `metis-gateway-api`, bin `pages`               | `crates/api/src/bin/pages/main.rs`         | renders each page with invented data into `crates/api/pages/`                                          |
-| `metis-gateway-config`                         | `crates/config`                            | `SettingError`, the key and duration types settings parse into, and the `#[settings]` re-export        |
-| `metis-gateway-macros`                         | `crates/macros`                            | the proc macros: `#[settings]`, which `config` re-exports                                             |
+| `metis-gateway-config`                         | `crates/config`                            | `SettingError`, the key and duration types settings parse into, and the `#[settings]` and `exactly_one!` re-exports |
+| `metis-gateway-macros`                         | `crates/macros`                            | the proc macros: `#[settings]` and `exactly_one!`, which `config` re-exports                          |
 | `metis-gateway-stores`                         | `crates/stores`                            | the `contract` traits over `db`'s `Sql` and a `BlobStore`: `LocalAccounts` with the throttle and link lifetime, and the mail, drive, calendar, contacts, OAuth, subscription and change-log stores; `SharedSettings`, the settings every gateway shares |
 | `metis-gateway-blob`                           | `crates/blob`                              | `BlobStore` and the key scheme its drivers share                                                       |
 | `metis-gateway-blob-{local,s3,r2}`             | `crates/blob-local`, `blob-s3`, `blob-r2`  | `BlobStore` over a local directory, the S3 API, and the R2 binding                                     |
@@ -44,7 +44,7 @@ The `/v2` contract is in [contract.md](contract.md), the `Sql*` structs and migr
 - **A gateway reads `stores`' `SharedSettings` and its own `#[settings]` struct, both from one map of variables it gathers from its runtime**, because a Worker's variables come from bindings rather than a process environment.
   - The gateway passes `SharedSettings`' values into `api`'s `Settings` itself, wrapping the raw keys in `api`'s key types, so `stores` never depends on `api`.
   - `#[settings]` gives a struct inherent `from_vars`, `load` and `names`; no trait, and no struct nests another.
-  - A field's variable is the struct's `prefix` and the field name in upper case, unless `#[setting(name = …)]` names one that breaks the pattern, so a field's name is its variable's name.
+  - A field's variable is the struct's `prefix` and the field name in upper case; `#[setting(name = …)]` replaces the part after the prefix, so a field keeps a Rust name when the variable carries a unit, and `#[setting(no_prefix)]` drops the prefix.
   - Each field names its variable and parses through `FromStr`, so a checked type validates itself and an error names the variable without echoing its value, which may be a secret.
   - A blank variable counts as unset, so a default or `None` applies.
 - **`api` logs through `tracing`, and its `metrics` feature records OpenTelemetry instruments** (`crates/api/src/metrics.rs`); a gateway installs the subscriber and the exporter.

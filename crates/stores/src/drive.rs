@@ -103,7 +103,7 @@ impl StoredDrive {
     }
 
     fn expiry(&self, now: Timestamp) -> Timestamp {
-        now.saturating_add(self.settings.link_seconds.0)
+        now.saturating_add(self.settings.link_lifetime.0)
             .unwrap_or(Timestamp::MAX)
     }
 
@@ -280,7 +280,7 @@ impl Drive for StoredDrive {
         let (part_size, part_count) = if single {
             (upload.size, 1)
         } else {
-            parts(upload.size, self.settings.part_bytes, limits)?
+            parts(upload.size, self.settings.part_size, limits)?
         };
         let parts_id = if single {
             None

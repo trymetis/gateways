@@ -3,9 +3,16 @@ use proc_macro2::TokenStream as Tokens;
 use quote::quote;
 use syn::spanned::Spanned;
 use syn::{
-    Expr, ExprLit, Field, Fields, GenericArgument, ItemStruct, Lit, LitStr, PathArguments, Type,
+    Expr, Field, Fields, GenericArgument, ItemStruct, LitStr, PathArguments, Type,
     parse_macro_input,
 };
+
+mod exactly_one;
+
+#[proc_macro]
+pub fn exactly_one(input: TokenStream) -> TokenStream {
+    exactly_one::expand(&parse_macro_input!(input as exactly_one::ExactlyOne)).into()
+}
 
 #[proc_macro_attribute]
 pub fn settings(arguments: TokenStream, item: TokenStream) -> TokenStream {
@@ -26,12 +33,13 @@ pub fn settings(arguments: TokenStream, item: TokenStream) -> TokenStream {
 }
 
 struct Setting {
-    name: Expr,
+    name: LitStr,
     default: Option<Expr>,
 }
 
 fn setting(field: &Field, prefix: &str) -> syn::Result<Setting> {
     let mut name = None;
+    let mut no_prefix = false;
     let mut default = None;
     for attribute in field
         .attrs
@@ -40,28 +48,29 @@ fn setting(field: &Field, prefix: &str) -> syn::Result<Setting> {
     {
         attribute.parse_nested_meta(|meta| {
             if meta.path.is_ident("name") {
-                name = Some(meta.value()?.parse::<Expr>()?);
+                name = Some(meta.value()?.parse::<LitStr>()?.value());
+                Ok(())
+            } else if meta.path.is_ident("no_prefix") {
+                no_prefix = true;
                 Ok(())
             } else if meta.path.is_ident("default") {
                 default = Some(meta.value()?.parse::<Expr>()?);
                 Ok(())
             } else {
-                Err(meta.error("a setting takes `name` and `default`"))
+                Err(meta.error("a setting takes `name`, `no_prefix` and `default`"))
             }
         })?;
     }
     let name = match (name, &field.ident) {
         (Some(name), _) => name,
-        (None, Some(ident)) => {
-            let derived = format!("{prefix}{}", ident.to_string().to_uppercase());
-            Expr::Lit(ExprLit {
-                attrs: Vec::new(),
-                lit: Lit::Str(LitStr::new(&derived, ident.span())),
-            })
-        }
+        (None, Some(ident)) => ident.to_string().to_uppercase(),
         (None, None) => return Err(syn::Error::new(field.span(), "a setting needs a name")),
     };
-    Ok(Setting { name, default })
+    let prefix = if no_prefix { "" } else { prefix };
+    Ok(Setting {
+        name: LitStr::new(&format!("{prefix}{name}"), field.span()),
+        default,
+    })
 }
 
 fn optional(ty: &Type) -> Option<&Type> {

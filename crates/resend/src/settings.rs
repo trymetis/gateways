@@ -71,8 +71,8 @@ impl FromStr for WebhookSecret {
 pub struct ResendSettings {
     pub api_key: Secret,
     pub webhook_secret: WebhookSecret,
-    #[setting(default = Seconds(SignedDuration::from_mins(5)))]
-    pub poll_seconds: Seconds,
+    #[setting(name = "POLL_SECONDS", default = Seconds(SignedDuration::from_mins(5)))]
+    pub poll_every: Seconds,
     #[setting(default = SocketAddr::from((Ipv4Addr::UNSPECIFIED, 8080)))]
     pub listen: SocketAddr,
 }

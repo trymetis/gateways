@@ -12,7 +12,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use metis_gateway_api::{Gateway, Settings, SettingsError, SigningKeys, TokenKey, build_router};
-use metis_gateway_config::SettingError;
+use metis_gateway_config::{SettingError, exactly_one};
 use metis_gateway_contract::oauth::TokenHash;
 use metis_gateway_contract::platform::Platform;
 use metis_gateway_db::{Component, MigrateError, Sql};
@@ -34,31 +34,17 @@ use resend_rs::{ConfigBuilder, Resend};
 use crate::send::ResendSender;
 use crate::settings::ResendSettings;
 
-#[cfg(not(any(
-    feature = "db-sqlite",
-    feature = "db-libsql",
-    feature = "db-turso",
-    feature = "db-postgres"
-)))]
-compile_error!(
-    "resend is built with one database feature: db-sqlite, db-libsql, db-turso or db-postgres"
+exactly_one!(
+    ["db-sqlite", "db-libsql", "db-turso", "db-postgres"],
+    "resend is built with one database feature: db-sqlite, db-libsql, db-turso or db-postgres",
+    "resend is built with exactly one database feature"
 );
 
-#[cfg(any(
-    all(feature = "db-sqlite", feature = "db-libsql"),
-    all(feature = "db-sqlite", feature = "db-turso"),
-    all(feature = "db-sqlite", feature = "db-postgres"),
-    all(feature = "db-libsql", feature = "db-turso"),
-    all(feature = "db-libsql", feature = "db-postgres"),
-    all(feature = "db-turso", feature = "db-postgres")
-))]
-compile_error!("resend is built with exactly one database feature");
-
-#[cfg(not(any(feature = "blob-local", feature = "blob-s3")))]
-compile_error!("resend is built with one blob feature: blob-local or blob-s3");
-
-#[cfg(all(feature = "blob-local", feature = "blob-s3"))]
-compile_error!("resend is built with exactly one blob feature");
+exactly_one!(
+    ["blob-local", "blob-s3"],
+    "resend is built with one blob feature: blob-local or blob-s3",
+    "resend is built with exactly one blob feature"
+);
 
 const DEFAULT_MAX_BODY_BYTES: usize = 32 * 1024 * 1024;
 
@@ -128,7 +114,7 @@ async fn run() -> Result<(), StartError> {
     let settings = Settings {
         domain: shared.domain,
         public_url: shared.url,
-        admin_key: TokenHash::new(shared.admin_key_sha256.0),
+        admin_key: TokenHash::new(shared.admin_key_hash.0),
         token_key: TokenKey::new(shared.token_key.0),
         signing_keys: SigningKeys::new(shared.signing_keys.0)?,
         max_body_bytes: shared.max_body_bytes.unwrap_or(DEFAULT_MAX_BODY_BYTES),
@@ -174,7 +160,7 @@ async fn run() -> Result<(), StartError> {
     });
 
     let inbound = Inbound::new(gateway.clone(), sql, resend, http, own.webhook_secret);
-    let every = Duration::try_from(own.poll_seconds.0).unwrap_or(Duration::from_secs(300));
+    let every = Duration::try_from(own.poll_every.0).unwrap_or(Duration::from_secs(300));
     tokio::spawn(inbound.clone().poll(every));
     let router = build_router(gateway).merge(inbound.router());
     let listener = TcpListener::bind(own.listen)

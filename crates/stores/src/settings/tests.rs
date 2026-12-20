@@ -49,7 +49,7 @@ fn settings_are_read_from_the_named_variables() {
         (
             shared.domain.as_str(),
             shared.url.as_str(),
-            shared.admin_key_sha256.0[..2].to_vec(),
+            shared.admin_key_hash.0[..2].to_vec(),
             shared.token_key.0[..2].to_vec(),
             shared.signing_keys.0.len(),
             shared.max_body_bytes,
@@ -207,8 +207,8 @@ fn an_unset_drive_leaves_the_transfer_to_the_store() {
         drive(&[]).unwrap(),
         DriveSettings {
             transfer: None,
-            part_bytes: 16_777_216,
-            link_seconds: Seconds(SignedDuration::from_secs(3600)),
+            part_size: 16_777_216,
+            link_lifetime: Seconds(SignedDuration::from_secs(3600)),
         }
     );
 }
@@ -224,8 +224,8 @@ fn the_drive_settings_can_be_set() {
         .unwrap(),
         DriveSettings {
             transfer: Some(Transfer::Relay),
-            part_bytes: 8_388_608,
-            link_seconds: Seconds(SignedDuration::from_secs(600)),
+            part_size: 8_388_608,
+            link_lifetime: Seconds(SignedDuration::from_secs(600)),
         }
     );
 }
