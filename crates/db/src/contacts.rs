@@ -10,6 +10,7 @@ use metis_gateway_contract::search::SearchQuery;
 use crate::cursor::{self, Start};
 use crate::database::{DatabaseError, Row, Statement, Value};
 use crate::encode;
+use crate::search;
 use crate::sql::{Sql, first, json_list, search_failed};
 
 const ANY_VERSION: &str = "*";
@@ -344,7 +345,7 @@ impl SqlContacts<'_> {
         let Some((name, seq)) = after(cursor.as_ref()) else {
             return Ok(cursor::empty());
         };
-        let statement = (self.sql.statements().search.contacts)(
+        let plan = search::contacts(
             query,
             account.as_str(),
             &name,
@@ -352,6 +353,7 @@ impl SqlContacts<'_> {
             i64::from(limit.get()) + 1,
         )
         .map_err(search_failed)?;
+        let statement = (self.sql.statements().search)(&plan);
         let rows = self.sql.query_statement(statement).await?;
         Ok(cursor::page(
             &rows,

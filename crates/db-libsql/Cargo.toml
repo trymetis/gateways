@@ -6,3 +6,10 @@ publish.workspace = true
 
 [lints]
 workspace = true
+
+[dependencies]
+async-trait.workspace = true
+metis-gateway-contract.workspace = true
+metis-gateway-db.workspace = true
+thiserror.workspace = true
+turso_serverless = "0.1.3"

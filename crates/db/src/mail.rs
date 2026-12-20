@@ -14,6 +14,7 @@ use metis_gateway_contract::search::SearchQuery;
 use crate::cursor::{self, Start};
 use crate::database::{DatabaseError, Row, Statement, Value};
 use crate::encode::{self, name, parsed};
+use crate::search;
 use crate::sql::{Sql, count, first, json_list, search_failed, size};
 use crate::statements::After;
 
@@ -454,13 +455,9 @@ impl SqlMail<'_> {
         let Some(after) = after(cursor.as_ref()) else {
             return Ok(cursor::empty());
         };
-        let statement = (self.sql.statements().search.mail)(
-            query,
-            account.as_str(),
-            after,
-            i64::from(limit.get()) + 1,
-        )
-        .map_err(search_failed)?;
+        let plan = search::mail(query, account.as_str(), after, i64::from(limit.get()) + 1)
+            .map_err(search_failed)?;
+        let statement = (self.sql.statements().search)(&plan);
         let rows = self.sql.query_statement(statement).await?;
         Ok(cursor::page(
             &rows,

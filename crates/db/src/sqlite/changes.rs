@@ -1,19 +1,4 @@
-use crate::statements::{ChangeStatements, Migration};
-
-pub const MIGRATIONS: &[Migration] = &[&[
-    "CREATE TABLE changes (
-        seq INTEGER PRIMARY KEY,
-        account TEXT NOT NULL,
-        resource TEXT NOT NULL,
-        item TEXT NOT NULL,
-        kind TEXT NOT NULL,
-        location TEXT,
-        previous TEXT,
-        at INTEGER NOT NULL
-    ) STRICT",
-    "CREATE INDEX changes_since ON changes (account, resource, seq)",
-    "CREATE INDEX changes_item ON changes (account, resource, item, seq)",
-]];
+use crate::statements::ChangeStatements;
 
 pub const STATEMENTS: ChangeStatements = ChangeStatements {
     record: "INSERT INTO changes (account, resource, item, kind, location, previous, at)

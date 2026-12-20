@@ -1,0 +1,19 @@
+[package]
+name = "metis-gateway-db-postgres"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+async-trait.workspace = true
+bytes.workspace = true
+deadpool-postgres = "0.15.0"
+metis-gateway-contract.workspace = true
+metis-gateway-db.workspace = true
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std"] }
+rustls-native-certs = "0.8"
+thiserror.workspace = true
+tokio-postgres-rustls = { version = "0.14.0", features = ["aws-lc-rs"] }

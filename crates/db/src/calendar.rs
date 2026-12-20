@@ -14,6 +14,7 @@ use metis_gateway_contract::search::SearchQuery;
 use crate::cursor::{self, Start};
 use crate::database::{DatabaseError, Row, Statement, Value};
 use crate::encode::{self, name, parsed};
+use crate::search;
 use crate::sql::{Sql, first, json_list, search_failed};
 use crate::statements::{After, Range};
 
@@ -529,7 +530,7 @@ impl SqlCalendar<'_> {
         let Some(after) = after(cursor.as_ref()) else {
             return Ok(cursor::empty());
         };
-        let statement = (self.sql.statements().search.calendar)(
+        let plan = search::calendar(
             query,
             account.as_str(),
             Range {
@@ -540,6 +541,7 @@ impl SqlCalendar<'_> {
             i64::from(limit.get()) + 1,
         )
         .map_err(search_failed)?;
+        let statement = (self.sql.statements().search)(&plan);
         let rows = self.sql.query_statement(statement).await?;
         self.paged(account, rows, limit).await
     }

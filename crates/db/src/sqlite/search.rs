@@ -1,276 +1,200 @@
 use std::borrow::Cow;
 
-use metis_gateway_contract::calendar::CalendarTerm;
-use metis_gateway_contract::contacts::ContactTerm;
-use metis_gateway_contract::drive::DriveTerm;
-use metis_gateway_contract::mail::{MailState, MailTerm};
-use metis_gateway_contract::search::{Query, SearchError, SearchQuery, SearchText};
+use metis_gateway_contract::search::SearchText;
 
 use crate::database::{Statement, Value};
-use crate::encode::name;
-use crate::sqlite::calendar::{EVENT_COLUMNS, IN_RANGE};
-use crate::sqlite::contacts::CONTACT_COLUMNS;
-use crate::sqlite::drive::ENTRY_COLUMNS;
-use crate::sqlite::mail::SUMMARY_COLUMNS;
-use crate::statements::{After, Range};
+use crate::search::{Condition, Field, Search, Target};
+
+pub type Text = fn(&mut Writer, Target, Field, &SearchText);
 
 #[derive(Debug, Default)]
-struct Filter {
+pub struct Writer {
     sql: String,
     params: Vec<Value>,
 }
 
-impl Filter {
-    fn condition(&mut self, sql: &str, params: impl IntoIterator<Item = Value>) {
+impl Writer {
+    pub fn push(&mut self, sql: &str) {
         self.sql.push_str(sql);
-        self.params.extend(params);
     }
 
-    fn text(&mut self, table: &str, column: &str, text: &SearchText) {
-        let phrase = format!("{column} : \"{}\"", text.as_str().replace('"', "\"\""));
-        self.condition(
-            &format!("seq IN (SELECT rowid FROM {table} WHERE {table} MATCH ?)"),
-            [Value::from(phrase)],
-        );
+    pub fn bind(&mut self, value: impl Into<Value>) {
+        self.sql.push('?');
+        self.params.push(value.into());
     }
-}
 
-fn walk<T>(
-    query: &Query<T>,
-    filter: &mut Filter,
-    term: &dyn Fn(&T, &mut Filter) -> Result<(), SearchError>,
-) -> Result<(), SearchError> {
-    match query {
-        Query::And(children) | Query::Or(children) => {
-            let joiner = if matches!(query, Query::And(_)) {
-                " AND "
-            } else {
-                " OR "
-            };
-            filter.sql.push('(');
-            for (index, child) in children.iter().enumerate() {
-                if index > 0 {
-                    filter.sql.push_str(joiner);
-                }
-                walk(child, filter, term)?;
-            }
-            filter.sql.push(')');
+    fn statement(self) -> Statement {
+        Statement {
+            sql: Cow::Owned(self.sql),
+            params: self.params,
         }
-        Query::Not(child) => {
-            filter.sql.push_str("NOT (");
-            walk(child, filter, term)?;
-            filter.sql.push(')');
-        }
-        Query::Term(found) => term(found, filter)?,
-    }
-    Ok(())
-}
-
-const fn statement(sql: String, params: Vec<Value>) -> Statement {
-    Statement {
-        sql: Cow::Owned(sql),
-        params,
     }
 }
 
-pub fn mail(
-    query: &SearchQuery<MailTerm>,
-    account: &str,
-    after: After,
-    limit: i64,
-) -> Result<Statement, SearchError> {
-    let mut filter = Filter::default();
-    walk(query.query(), &mut filter, &|term, filter| {
-        match term {
-            MailTerm::From(text) => filter.text("message_search", "search_from", text),
-            MailTerm::To(text) => filter.text("message_search", "search_to", text),
-            MailTerm::Cc(text) => filter.text("message_search", "search_cc", text),
-            MailTerm::Subject(text) => filter.text("message_search", "subject", text),
-            MailTerm::Body(text) => filter.text("message_search", "search_body", text),
-            MailTerm::Filename(text) => filter.text("message_search", "search_filenames", text),
-            MailTerm::Folder(folder) => {
-                filter.condition("folder = ?", [Value::from(name(*folder))]);
-            }
-            MailTerm::HasAttachment => filter.condition("has_attachments = 1", []),
-            MailTerm::Is(MailState::Read) => filter.condition("read = 1", []),
-            MailTerm::Is(MailState::Unread) => filter.condition("read = 0", []),
-            MailTerm::Is(MailState::Starred) => filter.condition("starred = 1", []),
-            MailTerm::After(date) => {
-                filter.condition("date >= ?", [Value::from(query.end_of(*date)?)]);
-            }
-            MailTerm::Before(date) => {
-                filter.condition("date < ?", [Value::from(query.start_of(*date)?)]);
-            }
-        }
-        Ok(())
-    })?;
-    let mut params = vec![Value::from(account)];
-    params.extend(filter.params);
-    params.extend([
-        Value::from(after.key),
-        Value::from(after.key),
-        Value::from(after.seq),
-        Value::from(limit),
-    ]);
-    Ok(statement(
-        format!(
-            "SELECT {SUMMARY_COLUMNS} FROM messages
-            WHERE account = ? AND {}
-                AND (date < ? OR (date = ? AND seq < ?))
-            ORDER BY date DESC, seq DESC LIMIT ?",
-            filter.sql
-        ),
-        params,
-    ))
+pub const fn column(field: Field) -> &'static str {
+    match field {
+        Field::From => "search_from",
+        Field::To => "search_to",
+        Field::Cc => "search_cc",
+        Field::Subject => "subject",
+        Field::Body => "search_body",
+        Field::Filenames => "search_filenames",
+        Field::Folder => "folder",
+        Field::HasAttachments => "has_attachments",
+        Field::Read => "read",
+        Field::Starred => "starred",
+        Field::Date => "date",
+        Field::EntryName => "name",
+        Field::MediaType => "media_type",
+        Field::Kind => "kind",
+        Field::Parent => "parent",
+        Field::Modified => "modified_at",
+        Field::Title => "title",
+        Field::Description => "description",
+        Field::Location => "location",
+        Field::Attendees => "search_attendees",
+        Field::Organizer => "search_organizer",
+        Field::Status => "status",
+        Field::Start => "start_key",
+        Field::ContactName => "search_name",
+        Field::Email => "search_email",
+        Field::Phone => "search_phone",
+        Field::Organization => "search_organization",
+    }
 }
 
-pub fn drive(
-    query: &SearchQuery<DriveTerm>,
-    account: &str,
-    after_name: &str,
-    after_seq: i64,
-    limit: i64,
-) -> Result<Statement, SearchError> {
-    let mut filter = Filter::default();
-    walk(query.query(), &mut filter, &|term, filter| {
-        match term {
-            DriveTerm::Name(text) => filter.text("drive_search", "name", text),
-            DriveTerm::Media(text) => filter.text("drive_search", "media_type", text),
-            DriveTerm::Type(kind) => filter.condition("kind = ?", [Value::from(name(*kind))]),
-            DriveTerm::In(parent) => {
-                filter.condition("parent = ?", [Value::from(parent.as_str())]);
-            }
-            DriveTerm::After(date) => {
-                filter.condition("modified_at >= ?", [Value::from(query.end_of(*date)?)]);
-            }
-            DriveTerm::Before(date) => {
-                filter.condition("modified_at < ?", [Value::from(query.start_of(*date)?)]);
-            }
-        }
-        Ok(())
-    })?;
-    let mut params = vec![Value::from(account)];
-    params.extend(filter.params);
-    params.extend([
-        Value::from(after_name),
-        Value::from(after_name),
-        Value::from(after_seq),
-        Value::from(limit),
-    ]);
-    Ok(statement(
-        format!(
-            "SELECT {ENTRY_COLUMNS} FROM drive_entries
-            WHERE account = ? AND {}
-                AND (name > ? OR (name = ? AND seq > ?))
-            ORDER BY name, seq LIMIT ?",
-            filter.sql
-        ),
-        params,
-    ))
+pub fn render(search: &Search) -> Statement {
+    render_with(search, fts5)
 }
 
-pub fn calendar(
-    query: &SearchQuery<CalendarTerm>,
-    account: &str,
-    range: Range,
-    after: After,
-    limit: i64,
-) -> Result<Statement, SearchError> {
-    let mut filter = Filter::default();
-    walk(query.query(), &mut filter, &|term, filter| {
-        match term {
-            CalendarTerm::Title(text) => filter.text("calendar_search", "title", text),
-            CalendarTerm::Description(text) => {
-                filter.text("calendar_search", "description", text);
-            }
-            CalendarTerm::Location(text) => filter.text("calendar_search", "location", text),
-            CalendarTerm::Attendee(text) => {
-                filter.text("calendar_search", "search_attendees", text);
-            }
-            CalendarTerm::Organizer(text) => {
-                filter.text("calendar_search", "search_organizer", text);
-            }
-            CalendarTerm::Status(status) => {
-                filter.condition("status = ?", [Value::from(name(*status))]);
-            }
-            CalendarTerm::After(date) => {
-                filter.condition("start_key >= ?", [Value::from(query.end_of(*date)?)]);
-            }
-            CalendarTerm::Before(date) => {
-                filter.condition("start_key < ?", [Value::from(query.start_of(*date)?)]);
-            }
-        }
-        Ok(())
-    })?;
-    let mut params = vec![
-        Value::from(account),
-        Value::from(range.to),
-        Value::from(range.from),
-        Value::from(range.to),
-        Value::from(range.to),
-        Value::from(range.from),
-        Value::from(range.to),
-        Value::from(range.from),
-    ];
-    params.extend(filter.params);
-    params.extend([
-        Value::from(after.key),
-        Value::from(after.key),
-        Value::from(after.seq),
-        Value::from(limit),
-    ]);
-    Ok(statement(
-        format!(
-            "SELECT {EVENT_COLUMNS} FROM calendar_events
-            WHERE account = ? AND {IN_RANGE} AND {}
-                AND (start_key > ? OR (start_key = ? AND seq > ?))
-            ORDER BY start_key, seq LIMIT ?",
-            filter.sql
+pub fn render_with(search: &Search, text: Text) -> Statement {
+    let (columns, table, key, descending) = match search.target {
+        Target::Messages => (
+            "seq, id, thread, folder, sender, recipients, subject, snippet, date, read, starred,
+                has_attachments",
+            "messages",
+            "date",
+            true,
         ),
-        params,
-    ))
+        Target::Entries => (
+            "seq, id, parent, name, kind, size, media_type, created_at, modified_at",
+            "drive_entries",
+            "name",
+            false,
+        ),
+        Target::Events => (
+            "seq, id, series, original_start, title, description, location, starts, ends,
+                status, recurrence, conference, created_at, updated_at, start_key",
+            "calendar_events",
+            "start_key",
+            false,
+        ),
+        Target::Contacts => (
+            "seq, id, version, display_name, card, updated_at",
+            "contacts",
+            "display_name",
+            false,
+        ),
+    };
+    let mut writer = Writer::default();
+    writer.push(&format!("SELECT {columns} FROM {table}\nWHERE account = "));
+    writer.bind(search.account.as_str());
+    if let Some(range) = search.range {
+        writer.push("\n    AND ((recurring = 0 AND series IS NULL AND start_key < ");
+        writer.bind(range.to);
+        writer.push(" AND end_key > ");
+        writer.bind(range.from);
+        writer.push(")\n        OR (recurring = 1 AND start_key < ");
+        writer.bind(range.to);
+        writer.push(")\n        OR (series IS NOT NULL AND ((original_key < ");
+        writer.bind(range.to);
+        writer.push(" + 50400000000 AND original_key >= ");
+        writer.bind(range.from);
+        writer.push(" - 50400000000)\n            OR (start_key < ");
+        writer.bind(range.to);
+        writer.push(" AND end_key > ");
+        writer.bind(range.from);
+        writer.push("))))");
+    }
+    writer.push("\n    AND ");
+    condition(&mut writer, search, &search.condition, text);
+    let side = if descending { "<" } else { ">" };
+    writer.push(&format!("\n    AND ({key} {side} "));
+    writer.bind(search.after.key.clone());
+    writer.push(&format!(" OR ({key} = "));
+    writer.bind(search.after.key.clone());
+    writer.push(&format!(" AND seq {side} "));
+    writer.bind(search.after.seq);
+    writer.push("))");
+    if descending {
+        writer.push(&format!("\nORDER BY {key} DESC, seq DESC LIMIT "));
+    } else {
+        writer.push(&format!("\nORDER BY {key}, seq LIMIT "));
+    }
+    writer.bind(search.limit);
+    writer.statement()
 }
 
-pub fn contacts(
-    query: &SearchQuery<ContactTerm>,
-    account: &str,
-    after_name: &str,
-    after_seq: i64,
-    limit: i64,
-) -> Result<Statement, SearchError> {
-    let mut filter = Filter::default();
-    walk(query.query(), &mut filter, &|term, filter| {
-        match term {
-            ContactTerm::Name(text) => filter.text("contact_search", "search_name", text),
-            ContactTerm::Email(text) => filter.text("contact_search", "search_email", text),
-            ContactTerm::Phone(text) => filter.text("contact_search", "search_phone", text),
-            ContactTerm::Organization(text) => {
-                filter.text("contact_search", "search_organization", text);
-            }
-            ContactTerm::Group(group) => filter.condition(
-                "id IN (SELECT contact FROM contact_group_members
-                    WHERE account = ? AND group_id = ?)",
-                [Value::from(account), Value::from(group.as_str())],
-            ),
+fn condition(writer: &mut Writer, search: &Search, condition: &Condition, text: Text) {
+    match condition {
+        Condition::Text { field, text: found } => text(writer, search.target, *field, found),
+        Condition::Equals { field, value } => {
+            writer.push(&format!("{} = ", column(*field)));
+            writer.bind(value.clone());
         }
-        Ok(())
-    })?;
-    let mut params = vec![Value::from(account)];
-    params.extend(filter.params);
-    params.extend([
-        Value::from(after_name),
-        Value::from(after_name),
-        Value::from(after_seq),
-        Value::from(limit),
-    ]);
-    Ok(statement(
-        format!(
-            "SELECT {CONTACT_COLUMNS} FROM contacts
-            WHERE account = ? AND {}
-                AND (display_name > ? OR (display_name = ? AND seq > ?))
-            ORDER BY display_name, seq LIMIT ?",
-            filter.sql
-        ),
-        params,
-    ))
+        Condition::AtLeast { field, value } => {
+            writer.push(&format!("{} >= ", column(*field)));
+            writer.bind(*value);
+        }
+        Condition::Below { field, value } => {
+            writer.push(&format!("{} < ", column(*field)));
+            writer.bind(*value);
+        }
+        Condition::Flag { field, set } => {
+            writer.push(&format!("{} = {}", column(*field), u8::from(*set)));
+        }
+        Condition::InGroup(group) => {
+            writer.push("id IN (SELECT contact FROM contact_group_members WHERE account = ");
+            writer.bind(search.account.as_str());
+            writer.push(" AND group_id = ");
+            writer.bind(group.as_str());
+            writer.push(")");
+        }
+        Condition::All(children) => join(writer, search, children, " AND ", text),
+        Condition::Any(children) => join(writer, search, children, " OR ", text),
+        Condition::Not(child) => {
+            writer.push("NOT (");
+            self::condition(writer, search, child, text);
+            writer.push(")");
+        }
+    }
+}
+
+fn join(writer: &mut Writer, search: &Search, children: &[Condition], joiner: &str, text: Text) {
+    writer.push("(");
+    for (index, child) in children.iter().enumerate() {
+        if index > 0 {
+            writer.push(joiner);
+        }
+        condition(writer, search, child, text);
+    }
+    writer.push(")");
+}
+
+fn fts5(writer: &mut Writer, target: Target, field: Field, text: &SearchText) {
+    let table = match target {
+        Target::Messages => "message_search",
+        Target::Entries => "drive_search",
+        Target::Events => "calendar_search",
+        Target::Contacts => "contact_search",
+    };
+    writer.push(&format!(
+        "seq IN (SELECT rowid FROM {table} WHERE {table} MATCH "
+    ));
+    writer.bind(format!(
+        "{} : \"{}\"",
+        column(field),
+        text.as_str().replace('"', "\"\"")
+    ));
+    writer.push(")");
 }

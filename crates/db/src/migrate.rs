@@ -21,28 +21,73 @@ pub enum Component {
     Contacts,
 }
 
-impl Sql {
-    fn migrations(&self, component: Component) -> &'static [Migration] {
-        let migrations = &self.statements().migrations;
-        match component {
-            Component::Accounts => migrations.accounts,
-            Component::OAuth => migrations.oauth,
-            Component::Subscriptions => migrations.subscriptions,
-            Component::Changes => migrations.changes,
-            Component::Mail => migrations.mail,
-            Component::Drive => migrations.drive,
-            Component::Calendar => migrations.calendar,
-            Component::Contacts => migrations.contacts,
-        }
-    }
+#[derive(Debug, thiserror::Error)]
+pub enum MigrateError {
+    #[error("the database holds migrations this release does not ship: {}", .0.join(", "))]
+    Newer(Vec<String>),
+    #[error(transparent)]
+    Database(#[from] DatabaseError),
+}
 
-    async fn applied(&self) -> Result<HashSet<(String, i64)>, DatabaseError> {
+const NUMBER_DIGITS: usize = 4;
+
+#[expect(
+    clippy::as_conversions,
+    clippy::cast_possible_truncation,
+    reason = "a remainder of division by ten fits a byte"
+)]
+pub const fn check(migrations: &[Migration]) {
+    let mut index = 0;
+    while index < migrations.len() {
+        let id = migrations[index].id.as_bytes();
+        assert!(
+            id.len() > NUMBER_DIGITS + 1 && id[NUMBER_DIGITS] == b'_',
+            "a migration id is four digits, an underscore and a name"
+        );
+        let mut place = 0;
+        let mut rest = index;
+        while place < NUMBER_DIGITS {
+            assert!(
+                id[NUMBER_DIGITS - 1 - place] == b'0' + (rest % 10) as u8,
+                "a migration id starts with its position in the list as four digits"
+            );
+            rest /= 10;
+            place += 1;
+        }
+        assert!(rest == 0, "a list holds at most ten thousand migrations");
+        let mut at = NUMBER_DIGITS + 1;
+        while at < id.len() {
+            let byte = id[at];
+            assert!(
+                byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_',
+                "a migration name is lowercase letters, digits and underscores"
+            );
+            at += 1;
+        }
+        index += 1;
+    }
+}
+
+fn pending<'a>(
+    migrations: &'a [Migration],
+    components: &[Component],
+    applied: &HashSet<String>,
+) -> Vec<&'a Migration> {
+    migrations
+        .iter()
+        .filter(|migration| components.contains(&migration.component))
+        .filter(|migration| !applied.contains(migration.id))
+        .collect()
+}
+
+impl Sql {
+    async fn applied(&self) -> Result<HashSet<String>, DatabaseError> {
         let schema = &self.statements().schema;
         self.execute(schema.create, Vec::new()).await?;
-        self.query(schema.versions, Vec::new())
+        self.query(schema.applied, Vec::new())
             .await?
             .iter()
-            .map(|row| Ok((row.text(0)?, row.integer(1)?)))
+            .map(|row| row.text(0))
             .collect()
     }
 
@@ -50,32 +95,37 @@ impl Sql {
         &self,
         components: &[Component],
         now: Timestamp,
-    ) -> Result<(), DatabaseError> {
+    ) -> Result<(), MigrateError> {
+        let migrations = self.statements().migrations;
         let mut applied = self.applied().await?;
-        for component in components {
-            for (index, migration) in self.migrations(*component).iter().enumerate() {
-                let version = i64::try_from(index + 1)
-                    .map_err(|_| DatabaseError::Stored("a migration number"))?;
-                let name: &'static str = (*component).into();
-                let key = (name.to_owned(), version);
-                if applied.contains(&key) {
-                    continue;
-                }
-                let mut statements: Vec<Statement> = migration
+        let mut unknown: Vec<String> = applied
+            .iter()
+            .filter(|id| {
+                !migrations
                     .iter()
-                    .map(|sql| Statement::new(sql, Vec::new()))
-                    .collect();
-                statements.push(Statement::new(
-                    self.statements().schema.record,
-                    vec![Value::from(name), Value::from(version), Value::from(now)],
-                ));
-                if let Err(error) = self.batch(statements).await {
-                    applied = self.applied().await?;
-                    if !applied.contains(&key) {
-                        return Err(error);
-                    }
+                    .any(|migration| migration.id == id.as_str())
+            })
+            .cloned()
+            .collect();
+        if !unknown.is_empty() {
+            unknown.sort();
+            return Err(MigrateError::Newer(unknown));
+        }
+        for migration in pending(migrations, components, &applied) {
+            let mut statements: Vec<Statement> = migration
+                .statements
+                .iter()
+                .map(|sql| Statement::new(sql, Vec::new()))
+                .collect();
+            statements.push(Statement::new(
+                self.statements().schema.record,
+                vec![Value::from(migration.id), Value::from(now)],
+            ));
+            if let Err(error) = self.batch(statements).await {
+                applied = self.applied().await?;
+                if !applied.contains(migration.id) {
+                    return Err(error.into());
                 }
-                applied.insert(key);
             }
         }
         Ok(())
@@ -85,7 +135,7 @@ impl Sql {
         &self,
         components: &[Component],
         now: Timestamp,
-    ) -> Result<(), DatabaseError> {
+    ) -> Result<(), MigrateError> {
         if self.ready.get().is_some() {
             return Ok(());
         }

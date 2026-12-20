@@ -1,0 +1,182 @@
+use std::borrow::Cow;
+
+use crate::database::{Statement, Value};
+use crate::search::{Condition, Field, Search, Target};
+
+#[derive(Debug, Default)]
+struct Writer {
+    sql: String,
+    params: Vec<Value>,
+}
+
+impl Writer {
+    fn push(&mut self, sql: &str) {
+        self.sql.push_str(sql);
+    }
+
+    fn bind(&mut self, value: impl Into<Value>) {
+        self.params.push(value.into());
+        self.sql.push('$');
+        self.sql.push_str(&self.params.len().to_string());
+    }
+
+    fn statement(self) -> Statement {
+        Statement {
+            sql: Cow::Owned(self.sql),
+            params: self.params,
+        }
+    }
+}
+
+const fn column(field: Field) -> &'static str {
+    match field {
+        Field::From => "search_from",
+        Field::To => "search_to",
+        Field::Cc => "search_cc",
+        Field::Subject => "subject",
+        Field::Body => "search_body",
+        Field::Filenames => "search_filenames",
+        Field::Folder => "folder",
+        Field::HasAttachments => "has_attachments",
+        Field::Read => "read",
+        Field::Starred => "starred",
+        Field::Date => "date",
+        Field::EntryName => "name",
+        Field::MediaType => "media_type",
+        Field::Kind => "kind",
+        Field::Parent => "parent",
+        Field::Modified => "modified_at",
+        Field::Title => "title",
+        Field::Description => "description",
+        Field::Location => "location",
+        Field::Attendees => "search_attendees",
+        Field::Organizer => "search_organizer",
+        Field::Status => "status",
+        Field::Start => "start_key",
+        Field::ContactName => "search_name",
+        Field::Email => "search_email",
+        Field::Phone => "search_phone",
+        Field::Organization => "search_organization",
+    }
+}
+
+pub fn render(search: &Search) -> Statement {
+    let (columns, table, key, descending) = match search.target {
+        Target::Messages => (
+            "seq, id, thread, folder, sender, recipients, subject, snippet, date, read, starred,
+                has_attachments",
+            "messages",
+            "date",
+            true,
+        ),
+        Target::Entries => (
+            "seq, id, parent, name, kind, size, media_type, created_at, modified_at",
+            "drive_entries",
+            "name",
+            false,
+        ),
+        Target::Events => (
+            "seq, id, series, original_start, title, description, location, starts, ends,
+                status, recurrence, conference, created_at, updated_at, start_key",
+            "calendar_events",
+            "start_key",
+            false,
+        ),
+        Target::Contacts => (
+            "seq, id, version, display_name, card, updated_at",
+            "contacts",
+            "display_name",
+            false,
+        ),
+    };
+    let mut writer = Writer::default();
+    writer.push(&format!("SELECT {columns} FROM {table}\nWHERE account = "));
+    writer.bind(search.account.as_str());
+    if let Some(range) = search.range {
+        writer.push("\n    AND ((recurring = 0 AND series IS NULL AND start_key < ");
+        writer.bind(range.to);
+        writer.push(" AND end_key > ");
+        writer.bind(range.from);
+        writer.push(")\n        OR (recurring = 1 AND start_key < ");
+        writer.bind(range.to);
+        writer.push(")\n        OR (series IS NOT NULL AND ((original_key < ");
+        writer.bind(range.to);
+        writer.push(" + 50400000000 AND original_key >= ");
+        writer.bind(range.from);
+        writer.push(" - 50400000000)\n            OR (start_key < ");
+        writer.bind(range.to);
+        writer.push(" AND end_key > ");
+        writer.bind(range.from);
+        writer.push("))))");
+    }
+    writer.push("\n    AND ");
+    condition(&mut writer, search, &search.condition);
+    let side = if descending { "<" } else { ">" };
+    writer.push(&format!("\n    AND ({key} {side} "));
+    writer.bind(search.after.key.clone());
+    writer.push(&format!(" OR ({key} = "));
+    writer.bind(search.after.key.clone());
+    writer.push(&format!(" AND seq {side} "));
+    writer.bind(search.after.seq);
+    writer.push("))");
+    if descending {
+        writer.push(&format!("\nORDER BY {key} DESC, seq DESC LIMIT "));
+    } else {
+        writer.push(&format!("\nORDER BY {key}, seq LIMIT "));
+    }
+    writer.bind(search.limit);
+    writer.statement()
+}
+
+fn condition(writer: &mut Writer, search: &Search, condition: &Condition) {
+    match condition {
+        Condition::Text { field, text } => {
+            writer.push(&format!(
+                "{}_vector @@ phraseto_tsquery('simple', regexp_replace(",
+                column(*field)
+            ));
+            writer.bind(text.as_str());
+            writer.push(", '[^[:alnum:]]+', ' ', 'g'))");
+        }
+        Condition::Equals { field, value } => {
+            writer.push(&format!("{} = ", column(*field)));
+            writer.bind(value.clone());
+        }
+        Condition::AtLeast { field, value } => {
+            writer.push(&format!("{} >= ", column(*field)));
+            writer.bind(*value);
+        }
+        Condition::Below { field, value } => {
+            writer.push(&format!("{} < ", column(*field)));
+            writer.bind(*value);
+        }
+        Condition::Flag { field, set } => {
+            writer.push(&format!("{} = {}", column(*field), u8::from(*set)));
+        }
+        Condition::InGroup(group) => {
+            writer.push("id IN (SELECT contact FROM contact_group_members WHERE account = ");
+            writer.bind(search.account.as_str());
+            writer.push(" AND group_id = ");
+            writer.bind(group.as_str());
+            writer.push(")");
+        }
+        Condition::All(children) => join(writer, search, children, " AND "),
+        Condition::Any(children) => join(writer, search, children, " OR "),
+        Condition::Not(child) => {
+            writer.push("NOT (");
+            self::condition(writer, search, child);
+            writer.push(")");
+        }
+    }
+}
+
+fn join(writer: &mut Writer, search: &Search, children: &[Condition], joiner: &str) {
+    writer.push("(");
+    for (index, child) in children.iter().enumerate() {
+        if index > 0 {
+            writer.push(joiner);
+        }
+        condition(writer, search, child);
+    }
+    writer.push(")");
+}

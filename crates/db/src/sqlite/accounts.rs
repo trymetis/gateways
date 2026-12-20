@@ -1,30 +1,4 @@
-use crate::statements::{AccountStatements, Migration};
-
-pub const MIGRATIONS: &[Migration] = &[&[
-    "CREATE TABLE accounts (
-        id TEXT PRIMARY KEY,
-        name TEXT NOT NULL UNIQUE,
-        display_name TEXT,
-        password_hash TEXT,
-        deleted INTEGER NOT NULL DEFAULT 0,
-        failures INTEGER NOT NULL DEFAULT 0,
-        refused_until INTEGER,
-        stamp BLOB NOT NULL,
-        avatar BLOB,
-        created_at INTEGER NOT NULL
-    ) STRICT",
-    "CREATE TABLE account_recovery_codes (
-        account TEXT NOT NULL,
-        hash BLOB NOT NULL,
-        PRIMARY KEY (account, hash)
-    ) STRICT",
-    "CREATE TABLE account_links (
-        account TEXT NOT NULL,
-        hash BLOB NOT NULL,
-        expires_at INTEGER NOT NULL,
-        PRIMARY KEY (account, hash)
-    ) STRICT",
-]];
+use crate::statements::AccountStatements;
 
 pub const STATEMENTS: AccountStatements = AccountStatements {
     create: "INSERT INTO accounts (id, name, display_name, password_hash, stamp, created_at)

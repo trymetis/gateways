@@ -1,52 +1,33 @@
-use metis_gateway_contract::calendar::CalendarTerm;
-use metis_gateway_contract::contacts::ContactTerm;
-use metis_gateway_contract::drive::DriveTerm;
-use metis_gateway_contract::mail::MailTerm;
-use metis_gateway_contract::search::{SearchError, SearchQuery};
-
 use crate::database::Statement;
-
-pub type Migration = &'static [&'static str];
+use crate::migrate::Component;
+use crate::search::Search;
 
 #[derive(Debug, Clone, Copy)]
-pub struct Versions {
-    pub accounts: usize,
-    pub oauth: usize,
-    pub subscriptions: usize,
-    pub changes: usize,
-    pub mail: usize,
-    pub drive: usize,
-    pub calendar: usize,
-    pub contacts: usize,
+pub struct Migration {
+    pub id: &'static str,
+    pub component: Component,
+    pub statements: &'static [&'static str],
 }
 
-pub const VERSIONS: Versions = Versions {
-    accounts: 1,
-    oauth: 1,
-    subscriptions: 1,
-    changes: 1,
-    mail: 1,
-    drive: 1,
-    calendar: 1,
-    contacts: 1,
-};
-
-#[derive(Debug, Clone, Copy)]
-pub struct Migrations {
-    pub accounts: &'static [Migration],
-    pub oauth: &'static [Migration],
-    pub subscriptions: &'static [Migration],
-    pub changes: &'static [Migration],
-    pub mail: &'static [Migration],
-    pub drive: &'static [Migration],
-    pub calendar: &'static [Migration],
-    pub contacts: &'static [Migration],
+impl Migration {
+    #[must_use]
+    pub const fn new(
+        id: &'static str,
+        component: Component,
+        statements: &'static [&'static str],
+    ) -> Self {
+        Self {
+            id,
+            component,
+            statements,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
 pub struct SchemaStatements {
     pub create: &'static str,
-    pub versions: &'static str,
+    pub applied: &'static str,
     pub record: &'static str,
 }
 
@@ -252,27 +233,12 @@ pub struct Range {
     pub to: i64,
 }
 
-pub type MailSearch =
-    fn(&SearchQuery<MailTerm>, &str, After, i64) -> Result<Statement, SearchError>;
-pub type DriveSearch =
-    fn(&SearchQuery<DriveTerm>, &str, &str, i64, i64) -> Result<Statement, SearchError>;
-pub type CalendarSearch =
-    fn(&SearchQuery<CalendarTerm>, &str, Range, After, i64) -> Result<Statement, SearchError>;
-pub type ContactSearch =
-    fn(&SearchQuery<ContactTerm>, &str, &str, i64, i64) -> Result<Statement, SearchError>;
-
-#[derive(Debug, Clone, Copy)]
-pub struct SearchStatements {
-    pub mail: MailSearch,
-    pub drive: DriveSearch,
-    pub calendar: CalendarSearch,
-    pub contacts: ContactSearch,
-}
+pub type Render = fn(&Search) -> Statement;
 
 #[derive(Debug, Clone, Copy)]
 pub struct Statements {
     pub schema: SchemaStatements,
-    pub migrations: Migrations,
+    pub migrations: &'static [Migration],
     pub accounts: AccountStatements,
     pub oauth: OAuthStatements,
     pub subscriptions: SubscriptionStatements,
@@ -281,5 +247,5 @@ pub struct Statements {
     pub drive: DriveStatements,
     pub calendar: CalendarStatements,
     pub contacts: ContactStatements,
-    pub search: SearchStatements,
+    pub search: Render,
 }

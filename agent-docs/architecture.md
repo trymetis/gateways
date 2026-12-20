@@ -15,8 +15,8 @@ The `/v2` contract is in [contract.md](contract.md), the `Sql*` structs and migr
 | `metis-gateway-accounts`                       | `crates/accounts`                          | `LocalAccounts`, which implements `Accounts` over `db`'s account queries and a `PasswordHasher`; the throttle and link lifetime |
 | `metis-gateway-blob`                           | `crates/blob`                              | `BlobStore` and the key scheme its drivers share                                                       |
 | `metis-gateway-blob-{local,s3,r2}`             | `crates/blob-local`, `blob-s3`, `blob-r2`  | `BlobStore` over a local directory, the S3 API, and the R2 binding                                     |
-| `metis-gateway-db`                             | `crates/db`                                | `Database`, `Sql` and its `Sql*` views, the SQLite dialect behind `dialect-sqlite`, and the migration runner ([db.md](db.md)) |
-| `metis-gateway-db-{sqlite,libsql,d1}`          | `crates/db-sqlite`, `db-libsql`, `db-d1`   | `Database` over a SQLite file, libSQL, and the D1 binding                                              |
+| `metis-gateway-db`                             | `crates/db`                                | `Database`, `Sql` and its `Sql*` views, the SQLite, Turso and Postgres dialects, and the migration runner ([db.md](db.md)) |
+| `metis-gateway-db-{sqlite,libsql,d1,turso,postgres}` | `crates/db-sqlite`, `db-libsql`, `db-d1`, `db-turso`, `db-postgres` | `Database` over a SQLite file, a remote libSQL server, the D1 binding, a local Turso file and a Postgres server |
 | `metis-gateway-resend`                         | `crates/resend`                            | the container gateway                                                                                  |
 | `metis-gateway-ses`                            | `crates/ses`                               | the Lambda gateway                                                                                     |
 | `metis-gateway-cloudflare`                     | `crates/cloudflare`                        | the Worker gateway, a `cdylib`                                                                         |
@@ -55,7 +55,7 @@ The `/v2` contract is in [contract.md](contract.md), the `Sql*` structs and migr
   - An implementor may fill `Calendar` from a directory of `.ics` files and never link `db`.
 - **`accounts` holds the password rules once: `LocalAccounts` implements `Accounts` over `db`'s `Sql` and a `PasswordHasher` the gateway supplies** (`crates/accounts/src/local.rs` → `LocalAccounts`).
   - `Accounts` keeps `sign_in(name, password)`, so a gateway can implement it over LDAP or PAM, which check a password but never hand out its hash; such a gateway links neither `accounts` nor `db`.
-  - `accounts` depends on `db` with no dialect, and `LocalAccounts` calls `SqlAccounts` on the `Sql` the gateway passes it.
+  - `accounts` names no dialect, and `LocalAccounts` calls `SqlAccounts` on the `Sql` the gateway passes it.
   - The hasher is the gateway's, so the Worker can hash with Web Crypto and the others with Argon2id; a stored hash is a PHC string that names its algorithm.
   - `LocalAccounts` generates ids, credential stamps, recovery codes and link tokens from the `Platform`, and the store keeps only the sha256 of each code and link.
 - **Failed sign-ins and wrong password tokens count against the account, because `Accounts::sign_in` gets no client address.**
@@ -78,7 +78,7 @@ The `/v2` contract is in [contract.md](contract.md), the `Sql*` structs and migr
   - `chrono` is never added: it carries an unmaintained advisory that `cargo deny` refuses.
   - `contract` bundles jiff's time zone database (`tzdb-bundle-always`), so every runtime checks zones against the same data.
 - **Each gateway's `Mail::send` hands the message to its provider and stores the Sent copy**: the `send_email` binding in `cloudflare`, the Resend API in `resend`, SES in `ses`.
-- **Only `db-d1`, `blob-r2` and `cloudflare` touch Worker types, and each wraps every binding future in `worker::send::SendFuture`.** A Worker runs on one thread, so the wrapper is sound, and every other crate requires `Send`.
+- **Only `db-d1`, `blob-r2` and `cloudflare` touch Worker types; each holds a binding in `worker::send::SendWrapper` and wraps every binding future in `worker::send::SendFuture`.** A Worker runs on one thread, so the wrapper is sound, and every other crate requires `Send`.
 - **`contract`, `api`, `config`, `accounts`, `blob` and `db` build for `wasm32-unknown-unknown`**, because the Worker links them; none of them depends on tokio or a native-only crate.
 - **Each gateway crate is its own release track, and its `version` in `Cargo.toml` is that track's version.**
   - The tracks continue v1's `gateway-cloudflare`, `gateway-resend` and `gateway-ses`; `/v2` is a breaking change, so each starts at `0.2.0`, the next minor after v1's `0.1.1`.
