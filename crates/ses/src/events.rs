@@ -5,15 +5,17 @@ use std::sync::Arc;
 
 use aws_sdk_s3::Client;
 use axum::Router;
+use axum::body::BodyDataStream;
+use axum::http::header::SET_COOKIE;
 use jiff::Timestamp;
 use lambda_http::request::LambdaRequest;
-use lambda_http::{Adapter, Service as _};
-use lambda_runtime::LambdaEvent;
-use metis_gateway_api::{Gateway, Incoming, IngestError, Verdict, ingest};
+use lambda_runtime::{
+    FunctionResponse, LambdaEvent, MetadataPrelude, Service as _, StreamResponse,
+};
+use metis_gateway_api::{Gateway, Incoming, IngestError, Verdict, ingest, unstored};
 use metis_gateway_contract::address::EmailAddress;
 use metis_gateway_contract::id::{AccountId, IdError};
 use metis_gateway_contract::mail::{Delivery, DeliveryStatus, MailError};
-use metis_gateway_db::Sql;
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -235,11 +237,30 @@ pub struct Events {
     #[debug(skip)]
     router: Router,
     #[debug(skip)]
-    sql: Sql,
-    #[debug(skip)]
     s3: Client,
     bucket: String,
     prefix: String,
+}
+
+pub type Answer = FunctionResponse<Value, BodyDataStream>;
+
+fn streamed(response: axum::response::Response) -> Answer {
+    let (parts, body) = response.into_parts();
+    let mut headers = parts.headers;
+    let cookies = headers
+        .get_all(SET_COOKIE)
+        .iter()
+        .map(|cookie| String::from_utf8_lossy(cookie.as_bytes()).into_owned())
+        .collect();
+    headers.remove(SET_COOKIE);
+    FunctionResponse::StreamingResponse(StreamResponse {
+        metadata_prelude: MetadataPrelude {
+            status_code: parts.status,
+            headers,
+            cookies,
+        },
+        stream: body.into_data_stream(),
+    })
 }
 
 impl Events {
@@ -247,7 +268,6 @@ impl Events {
         gateway: Arc<Gateway>,
         platform: Arc<LambdaPlatform>,
         router: Router,
-        sql: Sql,
         s3: Client,
         bucket: String,
         prefix: String,
@@ -256,34 +276,59 @@ impl Events {
             gateway,
             platform,
             router,
-            sql,
             s3,
             bucket,
             prefix,
         }
     }
 
-    pub async fn handle(self, event: LambdaEvent<Value>) -> Result<Value, lambda_runtime::Error> {
-        let LambdaEvent { payload, context } = event;
-        let answer = match source(&payload) {
-            Some(SES_SOURCE) => self.received(payload).await.map(|()| Value::Null),
-            Some(SNS_SOURCE) => self.delivered(payload).await.map(|()| Value::Null),
+    pub async fn handle(self, event: LambdaEvent<Value>) -> Result<Answer, lambda_runtime::Error> {
+        let answer = match source(&event.payload) {
+            Some(SES_SOURCE) => self
+                .received(event.payload)
+                .await
+                .map(|()| FunctionResponse::BufferedResponse(Value::Null)),
+            Some(SNS_SOURCE) => self
+                .delivered(event.payload)
+                .await
+                .map(|()| FunctionResponse::BufferedResponse(Value::Null)),
             _ => {
-                let request: LambdaRequest = serde_json::from_value(payload)?;
-                let pending =
-                    Adapter::from(self.router.clone()).call(LambdaEvent::new(request, context));
-                let response = pending.await?;
-                Ok(serde_json::to_value(response)?)
+                let request: LambdaRequest = serde_json::from_value(event.payload)?;
+                let request: lambda_http::Request = request.into();
+                let Ok(response) = self.router.clone().call(request).await;
+                Ok(streamed(response))
             }
         };
         self.platform.settle().await;
         Ok(answer?)
     }
 
+    async fn forget(&self, key: &str) -> Result<(), EventError> {
+        self.s3
+            .delete_object()
+            .bucket(&self.bucket)
+            .key(key)
+            .send()
+            .await
+            .map_err(|error| EventError::Inbound(error.to_string()))?;
+        Ok(())
+    }
+
     async fn received(&self, payload: Value) -> Result<(), EventError> {
         let event: SesEvent = serde_json::from_value(payload)?;
         for record in event.records {
+            let provider_id = record.ses.mail.message_id;
+            let key = format!("{}{provider_id}", self.prefix);
             let receipt = &record.ses.receipt;
+            let recipients: Vec<EmailAddress> = receipt
+                .recipients
+                .iter()
+                .filter_map(|address| EmailAddress::from_str(address).ok())
+                .collect();
+            if !unstored(&self.gateway, &recipients, &provider_id).await? {
+                self.forget(&key).await?;
+                continue;
+            }
             let spam = failed(receipt.spam_verdict.as_ref())
                 || failed(receipt.virus_verdict.as_ref())
                 || failed(receipt.dmarc_verdict.as_ref());
@@ -291,7 +336,7 @@ impl Events {
                 .s3
                 .get_object()
                 .bucket(&self.bucket)
-                .key(format!("{}{}", self.prefix, record.ses.mail.message_id))
+                .key(&key)
                 .send()
                 .await
                 .map_err(|error| EventError::Inbound(error.to_string()))?;
@@ -301,20 +346,17 @@ impl Events {
                 .await
                 .map_err(|error| EventError::Inbound(error.to_string()))?
                 .into_bytes();
-            let recipients = receipt
-                .recipients
-                .iter()
-                .filter_map(|address| EmailAddress::from_str(address).ok())
-                .collect();
             ingest(
                 &self.gateway,
                 Incoming {
                     raw,
                     recipients,
                     verdict: if spam { Verdict::Spam } else { Verdict::Clean },
+                    provider_id: Some(provider_id),
                 },
             )
             .await?;
+            self.forget(&key).await?;
         }
         Ok(())
     }
@@ -335,15 +377,13 @@ impl Events {
                 continue;
             };
             let account = AccountId::try_from(tag.clone())?;
-            let Some(message) = self
-                .sql
-                .mail()
+            let mail = self.gateway.mail.as_ref().ok_or(EventError::NoMail)?;
+            let Some(message) = mail
                 .find_by_provider_id(&account, &sending.mail.message_id)
                 .await?
             else {
                 continue;
             };
-            let mail = self.gateway.mail.as_ref().ok_or(EventError::NoMail)?;
             let at = sending.at().unwrap_or_else(|| self.gateway.platform.now());
             mail.set_delivery(
                 &account,

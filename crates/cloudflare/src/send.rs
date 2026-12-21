@@ -3,7 +3,7 @@ use bytes::Bytes;
 use metis_gateway_contract::address::Mailbox;
 use metis_gateway_contract::backend::BackendError;
 use metis_gateway_contract::id::AccountId;
-use metis_gateway_contract::mail::{ParsedMail, parse_mail};
+use metis_gateway_contract::mail::{MessageIdHeader, ParsedMail, parse_mail};
 use metis_gateway_macros::DebugCustom;
 use metis_gateway_stores::{Receipt, SendError, Sender};
 use worker::js_sys::{Object, Reflect, Uint8Array};
@@ -150,8 +150,15 @@ impl Sender for WorkerSender {
         let sent = SendFuture::new(async move { email.send_with_builder(&message(&mail)).await })
             .await
             .map_err(|error| refused(&error))?;
+        let id = sent.message_id();
+        let bracketed = if id.starts_with('<') {
+            id.clone()
+        } else {
+            format!("<{id}>")
+        };
         Ok(Receipt {
-            provider_id: Some(sent.message_id()),
+            message_id: MessageIdHeader::try_from(bracketed).ok(),
+            provider_id: Some(id),
         })
     }
 }

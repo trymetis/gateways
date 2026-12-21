@@ -321,6 +321,11 @@ pub trait Mail: Send + Sync {
         account: &AccountId,
         header: &MessageIdHeader,
     ) -> Result<Option<MessageId>, MailError>;
+    async fn find_by_provider_id(
+        &self,
+        account: &AccountId,
+        provider_id: &str,
+    ) -> Result<Option<MessageId>, MailError>;
     async fn headers(
         &self,
         account: &AccountId,
@@ -339,6 +344,7 @@ pub trait Mail: Send + Sync {
         account: &AccountId,
         raw: Bytes,
         placement: Placement,
+        provider_id: Option<&str>,
     ) -> Result<MessageId, MailError>;
     async fn replace(
         &self,

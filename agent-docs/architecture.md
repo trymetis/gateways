@@ -33,6 +33,8 @@ The `/v2` contract is in [contract.md](contract.md), the `Sql*` structs and migr
   - `api` builds the raw message for every draft and send, and `Mail` takes only raw messages, which its implementation reads with `parse_mail`.
   - `Mail::send` hands the message to the provider before storing anything; given a draft's id, it then replaces that draft with the Sent copy under the same id, in one batch.
   - The raw message `api` builds carries Bcc; `Mail::send` delivers to those recipients without the header and keeps it on the Sent copy.
+  - A provider that replaces the Message-ID returns it in the `Sender`'s `Receipt`, and `stores` rewrites the Sent copy's header to it before storing, so the copy matches what recipients reply to.
+  - `Mail::store` takes the provider's id for a received message, and `api`'s `ingest` skips an account already holding it, so a redelivered message without a Message-ID is stored once.
   - `parse_mail` returns the header block: each header's decoded value and position, and byte ranges into the raw message for its name and value, plus the lines it skipped and why.
   - An implementation can store the block when a message arrives and answer `Mail::headers` without reading the raw message; the exact bytes stay in the raw message, reached through the ranges.
   - `Calendar::list` also returns the overrides whose original start falls in the range, so `api` hides an occurrence an override moved away; `Calendar::override_of` finds one override by its original start.

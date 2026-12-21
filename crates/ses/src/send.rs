@@ -5,11 +5,12 @@ use aws_sdk_sesv2::types::{Destination, EmailContent, MessageTag, RawMessage};
 use bytes::Bytes;
 use metis_gateway_contract::backend::BackendError;
 use metis_gateway_contract::id::AccountId;
-use metis_gateway_contract::mail::{ParsedMail, parse_mail};
+use metis_gateway_contract::mail::{MessageIdHeader, ParsedMail, parse_mail};
 use metis_gateway_stores::{Receipt, SendError, Sender};
 
 const ACCOUNT_TAG: &str = "account";
 const BLIND_COPY: &str = "bcc";
+const FIRST_REGION: &str = "us-east-1";
 
 #[derive(Debug, thiserror::Error)]
 pub enum SendFailure {
@@ -30,15 +31,26 @@ fn backend(failure: SendFailure) -> SendError {
 #[derive(Debug, Clone)]
 pub struct SesSender {
     client: Client,
+    region: String,
     configuration_set: Option<String>,
 }
 
 impl SesSender {
-    pub const fn new(client: Client, configuration_set: Option<String>) -> Self {
+    pub const fn new(client: Client, region: String, configuration_set: Option<String>) -> Self {
         Self {
             client,
+            region,
             configuration_set,
         }
+    }
+
+    fn message_id(&self, id: &str) -> Option<MessageIdHeader> {
+        let host = if self.region == FIRST_REGION {
+            "email.amazonses.com".to_owned()
+        } else {
+            format!("{}.amazonses.com", self.region)
+        };
+        MessageIdHeader::try_from(format!("<{id}@{host}>")).ok()
     }
 }
 
@@ -98,6 +110,7 @@ impl Sender for SesSender {
                     .set_to_addresses(Some(recipients(&mail)))
                     .build(),
             )
+            .from_email_address(mail.head.from.address.as_str())
             .email_tags(tag)
             .set_configuration_set_name(self.configuration_set.clone())
             .send()
@@ -117,6 +130,7 @@ impl Sender for SesSender {
             .ok_or_else(|| backend(SendFailure::NoMessageId))?;
         Ok(Receipt {
             provider_id: Some(id.to_owned()),
+            message_id: self.message_id(id),
         })
     }
 }

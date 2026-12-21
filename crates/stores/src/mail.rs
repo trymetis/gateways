@@ -21,10 +21,12 @@ use metis_gateway_db::{NewMail, Sql};
 use crate::ids;
 
 const RAW_MEDIA_TYPE: &str = "message/rfc822";
+const MESSAGE_ID: &str = "message-id";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Receipt {
     pub provider_id: Option<String>,
+    pub message_id: Option<MessageIdHeader>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -68,6 +70,34 @@ async fn collect(mut body: Body) -> Result<Bytes, BodyError> {
 
 fn size(bytes: &Bytes) -> u64 {
     u64::try_from(bytes.len()).unwrap_or(u64::MAX)
+}
+
+fn offset(position: u32) -> usize {
+    usize::try_from(position).unwrap_or(usize::MAX)
+}
+
+fn with_message_id(raw: &Bytes, mail: &ParsedMail, assigned: &MessageIdHeader) -> Bytes {
+    let Some(found) = mail
+        .header_block
+        .headers
+        .iter()
+        .find(|header| header.name.as_str().eq_ignore_ascii_case(MESSAGE_ID))
+    else {
+        return raw.clone();
+    };
+    let (start, end) = (offset(found.raw.start), offset(found.raw.end));
+    let ending: &[u8] = if raw.get(..end).is_some_and(|value| value.ends_with(b"\r\n")) {
+        b"\r\n"
+    } else {
+        b"\n"
+    };
+    let mut rewritten = BytesMut::with_capacity(raw.len() + assigned.as_str().len());
+    rewritten.extend_from_slice(raw.get(..start).unwrap_or_default());
+    rewritten.extend_from_slice(b" ");
+    rewritten.extend_from_slice(assigned.as_str().as_bytes());
+    rewritten.extend_from_slice(ending);
+    rewritten.extend_from_slice(raw.get(end..).unwrap_or_default());
+    rewritten.freeze()
 }
 
 fn parsed(raw: &Bytes) -> Result<ParsedMail, MailError> {
@@ -254,6 +284,17 @@ impl Mail for StoredMail {
         self.sql.mail().find_by_message_id(account, header).await
     }
 
+    async fn find_by_provider_id(
+        &self,
+        account: &AccountId,
+        provider_id: &str,
+    ) -> Result<Option<MessageId>, MailError> {
+        self.sql
+            .mail()
+            .find_by_provider_id(account, provider_id)
+            .await
+    }
+
     async fn headers(
         &self,
         account: &AccountId,
@@ -283,6 +324,14 @@ impl Mail for StoredMail {
                 SendError::Rejected(reason) => MailError::Rejected(reason),
                 SendError::Backend(error) => MailError::Backend(error),
             })?;
+        let (raw, mail, header) = match receipt.message_id {
+            Some(assigned) if assigned != header => {
+                let raw = with_message_id(&raw, &mail, &assigned);
+                let mail = parsed(&raw)?;
+                (raw, mail, assigned)
+            }
+            _ => (raw, mail, header),
+        };
         let provider_id = receipt.provider_id.as_deref();
         let id = if let Some(draft) = draft {
             self.swap(account, draft, &raw, &mail, &copy, provider_id)
@@ -305,10 +354,11 @@ impl Mail for StoredMail {
         account: &AccountId,
         raw: Bytes,
         placement: Placement,
+        provider_id: Option<&str>,
     ) -> Result<MessageId, MailError> {
         let mail = parsed(&raw)?;
         let id = MessageId::try_from(self.uuid()?).map_err(backend)?;
-        self.keep(account, &id, &raw, &mail, &placement, None)
+        self.keep(account, &id, &raw, &mail, &placement, provider_id)
             .await?;
         Ok(id)
     }
@@ -416,3 +466,6 @@ impl Mail for StoredMail {
         self.forget(keys).await
     }
 }
+
+#[cfg(test)]
+mod tests;

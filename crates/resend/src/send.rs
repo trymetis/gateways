@@ -130,6 +130,7 @@ impl Sender for ResendSender {
             })?;
         Ok(Receipt {
             provider_id: Some(sent.id.to_string()),
+            message_id: None,
         })
     }
 }

@@ -12,11 +12,30 @@ Message-ID: <kiln-7@lanternworks.net>\r\n\
 \r\n\
 Firing starts at noon.\r\n";
 
+const RAW_WITHOUT_MESSAGE_ID: &[u8] = b"From: Odile Marchetti <odile@lanternworks.net>\r\n\
+To: ana.rivas@quillfeather.org\r\n\
+Subject: Glaze order\r\n\
+Date: Wed, 04 Mar 2026 11:15:00 +0000\r\n\
+\r\n\
+Twelve jars of celadon.\r\n";
+
+const PROVIDER_ID: &str = "0100018e-ses-glaze-4417";
+
 fn incoming(recipients: &[&str], verdict: Verdict) -> Incoming {
     Incoming {
         raw: Bytes::from_static(RAW),
         recipients: recipients.iter().map(|address| id(address)).collect(),
         verdict,
+        provider_id: None,
+    }
+}
+
+fn from_provider(raw: &'static [u8]) -> Incoming {
+    Incoming {
+        raw: Bytes::from_static(raw),
+        recipients: vec![id("ana.rivas@quillfeather.org")],
+        verdict: Verdict::Clean,
+        provider_id: Some(PROVIDER_ID.to_owned()),
     }
 }
 
@@ -112,11 +131,66 @@ fn a_message_that_does_not_parse_is_reported_and_not_announced() {
             raw: Bytes::from_static(b"no headers at all"),
             recipients: vec![id("ana.rivas@quillfeather.org")],
             verdict: Verdict::Clean,
+            provider_id: None,
         },
     ))
     .unwrap();
     assert_eq!(
         (report.unparsed, fakes.changes.all().len()),
         (vec![(ana, None)], 0)
+    );
+}
+
+#[test]
+fn a_message_without_a_message_id_redelivered_under_its_provider_id_is_stored_once() {
+    let (gateway, fakes) = gateway();
+    let ana = fakes.accounts.add("ana.rivas", None, None);
+    block_on(ingest(&gateway, from_provider(RAW_WITHOUT_MESSAGE_ID))).unwrap();
+    let again = block_on(ingest(&gateway, from_provider(RAW_WITHOUT_MESSAGE_ID))).unwrap();
+    assert_eq!((again.duplicates, fakes.mail.count(&ana)), (vec![ana], 1));
+}
+
+#[test]
+fn a_provider_id_no_claimed_account_holds_is_unstored() {
+    let (gateway, fakes) = gateway();
+    fakes.accounts.add("ana.rivas", None, None);
+    assert!(
+        block_on(unstored(
+            &gateway,
+            &[id("ana.rivas@quillfeather.org")],
+            PROVIDER_ID
+        ))
+        .unwrap()
+    );
+}
+
+#[test]
+fn a_provider_id_every_claimed_account_holds_is_not_unstored() {
+    let (gateway, fakes) = gateway();
+    fakes.accounts.add("ana.rivas", None, None);
+    block_on(ingest(&gateway, from_provider(RAW))).unwrap();
+    assert!(
+        !block_on(unstored(
+            &gateway,
+            &[
+                id("ana.rivas@quillfeather.org"),
+                id("nobody@quillfeather.org")
+            ],
+            PROVIDER_ID
+        ))
+        .unwrap()
+    );
+}
+
+#[test]
+fn mail_for_no_known_account_is_not_unstored() {
+    let (gateway, _) = gateway();
+    assert!(
+        !block_on(unstored(
+            &gateway,
+            &[id("nobody@quillfeather.org")],
+            PROVIDER_ID
+        ))
+        .unwrap()
     );
 }

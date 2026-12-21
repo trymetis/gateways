@@ -12,7 +12,7 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use hmac::{Hmac, KeyInit, Mac};
 use jiff::{SignedDuration, Timestamp};
-use metis_gateway_api::{Gateway, Incoming, IngestError, Verdict, ingest};
+use metis_gateway_api::{Gateway, Incoming, IngestError, Verdict, ingest, unstored};
 use metis_gateway_contract::address::EmailAddress;
 use metis_gateway_contract::id::{AccountId, IdError};
 use metis_gateway_contract::mail::{Delivery, DeliveryStatus, MailError};
@@ -27,8 +27,9 @@ use crate::settings::WebhookSecret;
 
 const WEBHOOK_PATH: &str = "/resend/webhook";
 const TOLERANCE: SignedDuration = SignedDuration::from_mins(5);
-const OVERLAP: SignedDuration = SignedDuration::from_mins(5);
-const FIRST_WINDOW: SignedDuration = SignedDuration::from_hours(72);
+const MAX_PAGES: usize = 10;
+const SVIX_PREFIX: &str = "svix-";
+const STANDARD_PREFIX: &str = "webhook-";
 const SIGNATURE_VERSION: &str = "v1,";
 const ACCOUNT_TAG: &str = "account";
 const PAGE: u8 = 100;
@@ -72,9 +73,10 @@ pub struct Inbound {
     secret: WebhookSecret,
 }
 
-fn header<'a>(headers: &'a HeaderMap, name: &str) -> Result<&'a str, VerifyError> {
-    headers
-        .get(name)
+fn header<'a>(headers: &'a HeaderMap, field: &str) -> Result<&'a str, VerifyError> {
+    [SVIX_PREFIX, STANDARD_PREFIX]
+        .iter()
+        .find_map(|prefix| headers.get(format!("{prefix}{field}")))
         .and_then(|value| value.to_str().ok())
         .ok_or(VerifyError::Header)
 }
@@ -85,9 +87,9 @@ fn verify(
     body: &[u8],
     now: Timestamp,
 ) -> Result<(), VerifyError> {
-    let id = header(headers, "svix-id")?;
-    let sent = header(headers, "svix-timestamp")?;
-    let signatures = header(headers, "svix-signature")?;
+    let id = header(headers, "id")?;
+    let sent = header(headers, "timestamp")?;
+    let signatures = header(headers, "signature")?;
     let seconds = sent.parse::<i64>().map_err(|_| VerifyError::Header)?;
     let at = Timestamp::from_second(seconds).map_err(|_| VerifyError::Header)?;
     if now.duration_since(at).abs() > TOLERANCE {
@@ -153,6 +155,18 @@ fn detail(data: &EmailBody) -> Option<String> {
         })
 }
 
+fn recipients(email: &InboundEmail) -> Vec<EmailAddress> {
+    let listed = if email.received_for.is_empty() {
+        &email.to
+    } else {
+        &email.received_for
+    };
+    listed
+        .iter()
+        .filter_map(|address| EmailAddress::from_str(address).ok())
+        .collect()
+}
+
 fn spam(email: &InboundEmail) -> bool {
     email
         .header("Authentication-Results")
@@ -199,6 +213,10 @@ impl Inbound {
         }
     }
 
+    async fn unstored(&self, id: &str, email: &InboundEmail) -> Result<bool, InboundError> {
+        Ok(unstored(&self.gateway, &recipients(email), id).await?)
+    }
+
     async fn receive(&self, id: &str) -> Result<(), InboundError> {
         let email = self
             .resend
@@ -206,7 +224,9 @@ impl Inbound {
             .get(id, GetInboundEmailOptions::default())
             .await
             .map_err(|error| resend(&error))?;
-        let spam = spam(&email);
+        if !self.unstored(id, &email).await? {
+            return Ok(());
+        }
         let link = email
             .raw
             .as_ref()
@@ -219,21 +239,17 @@ impl Inbound {
             .error_for_status()?
             .bytes()
             .await?;
-        let listed = if email.received_for.is_empty() {
-            &email.to
-        } else {
-            &email.received_for
-        };
-        let recipients = listed
-            .iter()
-            .filter_map(|address| EmailAddress::from_str(address).ok())
-            .collect();
         ingest(
             &self.gateway,
             Incoming {
                 raw,
-                recipients,
-                verdict: if spam { Verdict::Spam } else { Verdict::Clean },
+                recipients: recipients(&email),
+                verdict: if spam(&email) {
+                    Verdict::Spam
+                } else {
+                    Verdict::Clean
+                },
+                provider_id: Some(id.to_owned()),
             },
         )
         .await?;
@@ -285,37 +301,32 @@ impl Inbound {
         listed.map_err(|error| resend(&error))
     }
 
-    async fn catch_up(&self, since: Timestamp) -> Result<(), InboundError> {
+    async fn catch_up(&self) -> Result<(), InboundError> {
         let mut after: Option<String> = None;
-        loop {
+        for _ in 0..MAX_PAGES {
             let page = self.page(after.as_deref()).await?;
-            let mut reached = false;
+            let mut pending = false;
             for email in &page.data {
-                if timestamp(&email.created_at).is_some_and(|at| at < since) {
-                    reached = true;
-                    break;
+                if !self.unstored(&email.id, email).await? {
+                    continue;
                 }
+                pending = true;
                 if let Err(error) = self.receive(&email.id).await {
                     tracing::warn!(email = %&*email.id, %error, "a received email could not be stored");
                 }
             }
             match page.data.last() {
-                Some(last) if page.has_more && !reached => after = Some(last.id.to_string()),
+                Some(last) if page.has_more && pending => after = Some(last.id.to_string()),
                 _ => return Ok(()),
             }
         }
+        Ok(())
     }
 
     pub async fn poll(self, every: Duration) {
-        let mut since = self
-            .now()
-            .saturating_sub(FIRST_WINDOW)
-            .unwrap_or(Timestamp::MIN);
         loop {
-            let started = self.now();
-            match self.catch_up(since).await {
-                Ok(()) => since = started.saturating_sub(OVERLAP).unwrap_or(started),
-                Err(error) => tracing::warn!(%error, "the catch-up poll failed"),
+            if let Err(error) = self.catch_up().await {
+                tracing::warn!(%error, "the catch-up poll failed");
             }
             tokio::time::sleep(every).await;
         }

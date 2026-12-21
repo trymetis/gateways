@@ -23,6 +23,7 @@ pub struct Incoming {
     pub raw: Bytes,
     pub recipients: Vec<EmailAddress>,
     pub verdict: Verdict,
+    pub provider_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -68,6 +69,25 @@ async fn recipient(
     }
 }
 
+pub async fn unstored(
+    gateway: &Arc<Gateway>,
+    recipients: &[EmailAddress],
+    provider_id: &str,
+) -> Result<bool, IngestError> {
+    let store = gateway.mail.as_ref().ok_or(IngestError::NotServed)?;
+    for address in recipients {
+        if let Some(account) = recipient(gateway, address).await?
+            && store
+                .find_by_provider_id(&account, provider_id)
+                .await?
+                .is_none()
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 pub async fn ingest(
     gateway: &Arc<Gateway>,
     incoming: Incoming,
@@ -92,6 +112,16 @@ pub async fn ingest(
             continue;
         }
         seen.push(account.clone());
+        if let Some(provider_id) = &incoming.provider_id
+            && store
+                .find_by_provider_id(&account, provider_id)
+                .await?
+                .is_some()
+        {
+            metrics::arrival("duplicate");
+            report.duplicates.push(account);
+            continue;
+        }
         if let Some(header) = &header
             && store.find_by_message_id(&account, header).await?.is_some()
         {
@@ -106,7 +136,15 @@ pub async fn ingest(
             starred: false,
             received_at: Some(now),
         };
-        match store.store(&account, incoming.raw.clone(), placement).await {
+        match store
+            .store(
+                &account,
+                incoming.raw.clone(),
+                placement,
+                incoming.provider_id.as_deref(),
+            )
+            .await
+        {
             Ok(id) => {
                 notify::record(gateway, &account, vec![created(id.clone(), folder, now)]).await?;
                 metrics::arrival("stored");

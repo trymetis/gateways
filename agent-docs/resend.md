@@ -24,14 +24,16 @@ The crates it assembles are in [architecture.md](architecture.md), the stores it
   - The Message-ID is the idempotency key, so a retried send within Resend's 24 hours delivers once.
   - Each message carries an `account` tag with the account's id, because a delivery event names only Resend's email id, and the account is needed to find the stored message.
 - **Webhooks arrive at `POST /resend/webhook`, merged beside `api`'s router, and are refused unless their Svix signature matches `RESEND_WEBHOOK_SECRET` within five minutes.**
+  - The signature headers are read as `svix-id`, `svix-timestamp` and `svix-signature`, or their unbranded `webhook-` forms.
   - The route sits outside `api`'s tracing and body-limit layers.
   - A failure to handle an event answers 500, so Resend retries it.
-- **`email.received` carries no message, so the gateway fetches the email from Resend's receiving API and downloads its raw bytes**, then hands them to `api`'s `ingest`.
+- **`email.received` carries no message, so the gateway fetches the email from Resend's receiving API and downloads its raw bytes**, then hands them to `api`'s `ingest` with Resend's email id as the provider id.
+  - The raw message is downloaded only when `api`'s `unstored` finds a recipient account that does not yet hold that email id, so mail for unknown addresses and redeliveries cost one metadata read.
   - The recipients are the email's `received_for` addresses, or `to` when that list is empty.
   - A message whose `Authentication-Results` header holds `dmarc=fail` goes to Spam, because the SDK's received email carries no separate authentication field.
 - **Delivery events (`email.sent`, `email.delivered`, `email.delivery_delayed`, `email.bounced`, `email.failed`, `email.suppressed`) update the Sent message's delivery**, found by the `account` tag and Resend's email id; an event without the tag, or for a message no longer stored, is ignored.
 - **A catch-up poll lists received emails at startup and every `RESEND_POLL_SECONDS`, so a missed webhook still reaches the mailbox.**
-  - Each pass reads back to five minutes before the previous pass started, and the first reads back 72 hours; `ingest` skips a message already stored by its Message-ID.
+  - Resend lists newest first and `after` pages towards older mail; a pass stops at the first page holding nothing `unstored` reports, or after ten pages, and fetches only what is unstored, judged from the listing's recipients.
 - **The image is built per database and blob store from `crates/resend/Dockerfile` with the `DB` and `BLOB` build arguments**, on `distroless/cc` as the nonroot user, with `/data` for the SQLite or Turso file and the local blob directory.
 
 ## How it works

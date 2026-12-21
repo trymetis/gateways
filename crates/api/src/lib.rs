@@ -29,7 +29,7 @@ mod wire;
 pub use error::{ApiError, ErrorBody};
 pub use fonts::{FONTS, Font, Fonts};
 pub use gateway::Gateway;
-pub use mail::{Incoming, IngestError, IngestReport, Verdict, ingest};
+pub use mail::{Incoming, IngestError, IngestReport, Verdict, ingest, unstored};
 pub use openapi::ApiDoc;
 pub use pages::{
     CodesPage, ConsentPage, Icon, MessagePage, PasswordPage, Permission, SignInPage, Wait,

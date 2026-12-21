@@ -73,6 +73,8 @@ enum StartError {
     Drive(#[from] DriveStoreError),
     #[error("SES_INBOUND_BUCKET is required when files are not in S3")]
     NoInboundBucket,
+    #[error("AWS_REGION is not set")]
+    NoRegion,
     #[error("the Lambda runtime stopped: {0}")]
     Runtime(#[source] lambda_runtime::Error),
 }
@@ -93,6 +95,14 @@ async fn run() -> Result<(), StartError> {
     };
 
     let aws = aws_config::load_defaults(BehaviorVersion::latest()).await;
+    let region = aws
+        .region()
+        .map(|region| region.as_ref().to_owned())
+        .ok_or(StartError::NoRegion)?;
+    let mut inbound = aws_sdk_s3::config::Builder::from(&aws).force_path_style(true);
+    if let Some(inbound_region) = own.inbound_region {
+        inbound = inbound.region(aws_sdk_s3::config::Region::new(inbound_region));
+    }
     let platform = Arc::new(LambdaPlatform::new(reqwest::Client::new()));
     let sql = Sql::new(database::open(&vars).await?);
     let blobs::Opened { blobs, bucket } = blobs::open(&vars)?;
@@ -120,6 +130,7 @@ async fn run() -> Result<(), StartError> {
             platform.clone(),
             Arc::new(SesSender::new(
                 aws_sdk_sesv2::Client::new(&aws),
+                region,
                 own.configuration_set,
             )),
         ))),
@@ -137,8 +148,7 @@ async fn run() -> Result<(), StartError> {
         gateway.clone(),
         platform,
         build_router(gateway),
-        sql,
-        aws_sdk_s3::Client::new(&aws),
+        aws_sdk_s3::Client::from_conf(inbound.build()),
         inbound_bucket,
         own.inbound_prefix,
     );

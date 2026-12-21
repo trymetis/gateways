@@ -978,6 +978,7 @@ struct StoredMessage {
     account: AccountId,
     raw: Bytes,
     placement: Placement,
+    provider_id: Option<String>,
 }
 
 #[derive(Debug, Default)]
@@ -1054,6 +1055,7 @@ impl FakeMail {
                     starred: false,
                     received_at: None,
                 },
+                provider_id: None,
             });
             message
         })
@@ -1192,6 +1194,18 @@ impl Mail for FakeMail {
         }))
     }
 
+    async fn find_by_provider_id(
+        &self,
+        account: &AccountId,
+        provider_id: &str,
+    ) -> Result<Option<MessageId>, MailError> {
+        Ok(self
+            .mine(account, None)
+            .into_iter()
+            .find(|stored| stored.provider_id.as_deref() == Some(provider_id))
+            .map(|stored| stored.id))
+    }
+
     async fn headers(
         &self,
         account: &AccountId,
@@ -1230,7 +1244,7 @@ impl Mail for FakeMail {
             self.replace(account, draft, raw, copy).await?;
             draft.clone()
         } else {
-            self.store(account, raw, copy).await?
+            self.store(account, raw, copy, None).await?
         };
         Ok(Sent {
             message_id_header: header,
@@ -1243,6 +1257,7 @@ impl Mail for FakeMail {
         account: &AccountId,
         raw: Bytes,
         placement: Placement,
+        provider_id: Option<&str>,
     ) -> Result<MessageId, MailError> {
         parse_mail(&raw).map_err(|reason| MailError::Unparsed { id: None, reason })?;
         let message = self.put(account, &raw, placement.folder);
@@ -1253,6 +1268,7 @@ impl Mail for FakeMail {
                 .find(|stored| stored.id == message)
             {
                 stored.placement = placement;
+                stored.provider_id = provider_id.map(str::to_owned);
             }
         });
         Ok(message)

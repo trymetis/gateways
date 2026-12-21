@@ -29,7 +29,7 @@ use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 
 pub use compose::{Attachment, Outgoing, compose};
-pub use ingest::{Incoming, IngestError, IngestReport, Verdict, ingest};
+pub use ingest::{Incoming, IngestError, IngestReport, Verdict, ingest, unstored};
 
 use crate::auth::Account;
 use crate::error::{ApiError, ErrorBody};
@@ -944,7 +944,7 @@ pub async fn create_draft(
     JsonBody(draft): JsonBody<Draft>,
 ) -> Result<(StatusCode, Json<DraftSaved>), ApiError> {
     let raw = raw_of(&outgoing(&gateway, store.as_ref(), &account, draft).await?)?;
-    let id = store.store(&account, raw, draft_placement()).await?;
+    let id = store.store(&account, raw, draft_placement(), None).await?;
     let now = gateway.platform.now();
     notify::record(
         &gateway,
