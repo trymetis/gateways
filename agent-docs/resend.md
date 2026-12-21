@@ -34,7 +34,9 @@ The crates it assembles are in [architecture.md](architecture.md), the stores it
 - **Delivery events (`email.sent`, `email.delivered`, `email.delivery_delayed`, `email.bounced`, `email.failed`, `email.suppressed`) update the Sent message's delivery**, found by the `account` tag and Resend's email id; an event without the tag, or for a message no longer stored, is ignored.
 - **A catch-up poll lists received emails at startup and every `RESEND_POLL_SECONDS`, so a missed webhook still reaches the mailbox.**
   - Resend lists newest first and `after` pages towards older mail; a pass stops at the first page holding nothing `unstored` reports, or after ten pages, and fetches only what is unstored, judged from the listing's recipients.
-- **The image is built per database and blob store from `crates/gateway-resend/Dockerfile` with the `DB` and `BLOB` build arguments**, on `distroless/cc` as the nonroot user, with `/data` for the SQLite or Turso file and the local blob directory.
+- **The image compiles nothing: `crates/gateway-resend/Dockerfile` copies a prebuilt static musl binary from `dist/<amd64|arm64>/metis-gateway-resend`** onto `distroless/static` as the nonroot user, with `/data` for the SQLite or Turso file and the local blob directory.
+  - `WORKDIR /data` creates `/data` owned by nonroot, because BuildKit creates a missing working directory for the active `USER`; Docker's reference leaves this undocumented, and the legacy builder would make it root's.
+  - One multi-platform build per database and blob store makes the amd64 and arm64 image under one tag with no emulated compiling; a local build puts the binaries in `dist/` first.
 
 ## How it works
 

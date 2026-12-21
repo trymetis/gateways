@@ -1,0 +1,81 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Comment gate
+        run: |
+          ! grep -rnE --include='*.rs' --exclude-dir=target '^[[:space:]]*//' . \
+            | grep -vE '//[[:space:]]*(NOTE|TODO|FIXME):'
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Formatting
+        run: cargo fmt --all --check
+
+      - name: Lints
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Tests
+        run: cargo test --workspace
+
+  deny:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
+
+  gateways:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        gateway: [resend, ses]
+        db: [sqlite, libsql, turso, postgres]
+        blob: [local, s3]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: ${{ matrix.gateway }}-${{ matrix.db }}-${{ matrix.blob }}
+
+      - name: Lints for ${{ matrix.gateway }} on ${{ matrix.db }} and ${{ matrix.blob }}
+        run: >
+          cargo clippy -p metis-gateway-${{ matrix.gateway }} --all-targets
+          --no-default-features --features db-${{ matrix.db }},blob-${{ matrix.blob }}
+          -- -D warnings
+
+  wasm:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: wasm
+
+      - name: Lints for the Worker
+        run: cargo clippy -p metis-gateway-cloudflare --target wasm32-unknown-unknown -- -D warnings
+
+      - name: The libraries the Worker links
+        run: >
+          cargo check --target wasm32-unknown-unknown
+          -p metis-gateway-contract -p metis-gateway-api -p metis-gateway-config
+          -p metis-gateway-stores -p metis-gateway-blob -p metis-gateway-db

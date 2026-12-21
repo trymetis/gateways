@@ -18,7 +18,7 @@ The everyday commands and the dependency rules are in [AGENTS.md](../AGENTS.md).
 
 - **The toolchain is one exact stable release, never the floating `stable` channel**, with `rustfmt` and `clippy` on the minimal profile, so every machine and CI build with the same compiler and lints.
   - A toolchain update changes `channel` in `rust-toolchain.toml` and every CI toolchain step in one change, and fixes what the lints report in the same change.
-- **The toolchain carries the `wasm32-unknown-unknown` target**, which the Cloudflare Worker builds for; `deny.toml`'s `[graph]` lists it with the two Linux targets.
+- **The toolchain carries the `wasm32-unknown-unknown` target**, which the Cloudflare Worker builds for; `deny.toml`'s `[graph]` lists it with the glibc Linux targets and the musl ones the SES release builds for.
 - **Every crate takes the workspace's package fields and lints** (`edition.workspace = true` and the rest, `[lints] workspace = true`), so no crate sets its own edition, licence or lint level.
   - A library crate sets no `version`, so Cargo reads it as `0.0.0`; each gateway crate sets its own ([architecture.md](architecture.md)).
 - **`unsafe_code` is forbidden and `clippy::pedantic` and `clippy::nursery` are denied in the workspace, with these also set**:

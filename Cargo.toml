@@ -64,3 +64,4 @@ module_name_repetitions = "allow"
 strip = true
 lto = true
 codegen-units = 1
+panic = "abort"
