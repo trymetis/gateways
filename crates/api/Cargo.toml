@@ -21,7 +21,7 @@ axum = { workspace = true, features = ["json", "form", "query", "matched-path", 
 axum-extra = { version = "0.12.6", default-features = false, features = ["cookie", "query", "typed-header"] }
 base64.workspace = true
 bytes.workspace = true
-ed25519-dalek = "3.0.0"
+ed25519-dalek.workspace = true
 futures-util.workspace = true
 hmac.workspace = true
 jiff = { workspace = true, features = ["serde"] }

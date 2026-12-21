@@ -1,16 +1,14 @@
 name: Gateway release
 
 on:
-  release:
-    types: [published]
+  push:
+    tags: ["gateway-*-v*"]
 
 permissions:
-  contents: write
-  packages: write
+  contents: read
 
 jobs:
   release:
-    if: startsWith(github.event.release.tag_name, 'gateway-')
     runs-on: ubuntu-latest
     outputs:
       gateway: ${{ steps.tag.outputs.gateway }}
@@ -21,7 +19,7 @@ jobs:
       - name: Read the tag
         id: tag
         env:
-          TAG: ${{ github.event.release.tag_name }}
+          TAG: ${{ github.ref_name }}
         run: |
           if [[ ! "$TAG" =~ ^gateway-(resend|ses|cloudflare)-v(.+)$ ]]; then
             echo "::error::$TAG names no gateway"
@@ -36,9 +34,15 @@ jobs:
           fi
           printf 'gateway=%s\nversion=%s\n' "$gateway" "$version" >> "$GITHUB_OUTPUT"
 
-  resend-binaries:
+  e2e:
     needs: release
-    if: needs.release.outputs.gateway == 'resend'
+    uses: ./.github/workflows/e2e.yml
+    with:
+      gateway: ${{ needs.release.outputs.gateway }}
+
+  binaries:
+    needs: [release, e2e]
+    if: needs.release.outputs.gateway == 'resend' || needs.release.outputs.gateway == 'ses'
     runs-on: ${{ matrix.arch.runner }}
     strategy:
       fail-fast: false
@@ -49,7 +53,8 @@ jobs:
         db: [sqlite, libsql, turso, postgres]
         blob: [local, s3]
     env:
-      FILE: metis-gateway-resend-${{ matrix.arch.name }}-${{ matrix.db }}-${{ matrix.blob }}.tar.gz
+      GATEWAY: ${{ needs.release.outputs.gateway }}
+      NAME: metis-gateway-${{ needs.release.outputs.gateway }}-${{ matrix.arch.name }}-${{ matrix.db }}-${{ matrix.blob }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -61,112 +66,24 @@ jobs:
 
       - name: Build
         run: >
-          cargo build --release --locked -p metis-gateway-resend
+          cargo build --release --locked -p "metis-gateway-$GATEWAY"
           --target ${{ matrix.arch.target }}
           --no-default-features --features db-${{ matrix.db }},blob-${{ matrix.blob }}
 
       - name: Package
-        run: tar -czf "$FILE" -C "target/${{ matrix.arch.target }}/release" metis-gateway-resend
+        run: .github/scripts/package.sh "$GATEWAY" ${{ matrix.arch.target }} "$NAME"
 
-      - name: Attach to the release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.event.release.tag_name }}
-        run: gh release upload "$TAG" "$FILE" --clobber
-
-  resend-images:
-    needs: [release, resend-binaries]
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        db: [sqlite, libsql, turso, postgres]
-        blob: [local, s3]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Fetch the binaries
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.event.release.tag_name }}
-          COMBINATION: ${{ matrix.db }}-${{ matrix.blob }}
-        run: |
-          for pair in x86_64:amd64 arm64:arm64; do
-            mkdir -p "dist/${pair#*:}"
-            gh release download "$TAG" -p "metis-gateway-resend-${pair%%:*}-$COMBINATION.tar.gz" -O - \
-              | tar -xz -C "dist/${pair#*:}"
-          done
-
-      - name: Image name
-        id: image
-        env:
-          OWNER: ${{ github.repository_owner }}
-        run: echo "name=ghcr.io/${OWNER,,}/metis-gateway-resend" >> "$GITHUB_OUTPUT"
-
-      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
+          name: ${{ env.NAME }}
+          path: ${{ env.FILE }}
+          retention-days: 1
+          if-no-files-found: error
 
-      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-
-      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: .
-          file: crates/gateway-resend/Dockerfile
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: ${{ steps.image.outputs.name }}:v${{ needs.release.outputs.version }}-${{ matrix.db }}-${{ matrix.blob }}
-          labels: org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
-
-  ses:
-    needs: release
-    if: needs.release.outputs.gateway == 'ses'
-    runs-on: ${{ matrix.arch.runner }}
-    strategy:
-      fail-fast: false
-      matrix:
-        arch:
-          - { name: x86_64, runner: ubuntu-24.04, target: x86_64-unknown-linux-musl }
-          - { name: arm64, runner: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl }
-        db: [sqlite, libsql, turso, postgres]
-        blob: [local, s3]
-    env:
-      FILE: metis-gateway-ses-${{ matrix.arch.name }}-${{ matrix.db }}-${{ matrix.blob }}.zip
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Install musl
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y musl-tools
-          rustup target add ${{ matrix.arch.target }}
-
-      - name: Build
-        run: >
-          cargo build --release --locked -p metis-gateway-ses
-          --target ${{ matrix.arch.target }}
-          --no-default-features --features db-${{ matrix.db }},blob-${{ matrix.blob }}
-
-      - name: Package
-        run: |
-          mkdir out
-          cp "target/${{ matrix.arch.target }}/release/metis-gateway-ses" out/bootstrap
-          (cd out && zip -9 "../$FILE" bootstrap)
-
-      - name: Attach to the release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.event.release.tag_name }}
-        run: gh release upload "$TAG" "$FILE" --clobber
-
-  cloudflare:
-    needs: release
+  worker:
+    needs: [release, e2e]
     if: needs.release.outputs.gateway == 'cloudflare'
     runs-on: ubuntu-latest
-    env:
-      FILE: metis-gateway-cloudflare.zip
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -179,10 +96,31 @@ jobs:
 
       - name: Package
         working-directory: crates/gateway-cloudflare
-        run: zip -9 -r "$GITHUB_WORKSPACE/$FILE" build
+        run: zip -9 -r "$GITHUB_WORKSPACE/metis-gateway-cloudflare.zip" build
 
-      - name: Attach to the release
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: metis-gateway-cloudflare
+          path: metis-gateway-cloudflare.zip
+          retention-days: 1
+          if-no-files-found: error
+
+  draft:
+    needs: [release, e2e, binaries, worker]
+    if: >-
+      always() && needs.e2e.result == 'success'
+      && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: files
+          merge-multiple: true
+
+      - name: Create the draft release
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.event.release.tag_name }}
-        run: gh release upload "$TAG" "$FILE" --clobber
+          TAG: ${{ github.ref_name }}
+        run: gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --verify-tag --title "$TAG" --notes "" files/*

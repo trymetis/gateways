@@ -20,6 +20,7 @@ The `/v2` contract is in [contract.md](contract.md), the `Sql*` structs and migr
 | `metis-gateway-db-{sqlite,libsql,d1,turso,postgres}` | `crates/db-sqlite`, `db-libsql`, `db-d1`, `db-turso`, `db-postgres` | `Database` over a SQLite file, a remote libSQL server, the D1 binding, a local Turso file and a Postgres server |
 | `metis-gateway-resend` | `crates/gateway-resend` | the container gateway, with one database and one blob store chosen by feature ([resend.md](resend.md)) |
 | `metis-gateway-ses` | `crates/gateway-ses` | the Lambda gateway, with one database and one blob store chosen by feature ([ses.md](ses.md)) |
+| `metis-gateway-e2e` | `crates/e2e` | the end-to-end runner, which tests any gateway through `/v2` given its URL and admin key, and one local per gateway playing its provider ([e2e.md](e2e.md)) |
 | `metis-gateway-cloudflare` | `crates/gateway-cloudflare` | the Worker gateway, a `cdylib` ([cloudflare.md](cloudflare.md)) |
 
 ## Rules
@@ -95,13 +96,12 @@ The `/v2` contract is in [contract.md](contract.md), the `Sql*` structs and migr
 - **Each gateway crate is its own release track, and its `version` in `Cargo.toml` is that track's version.**
   - The tracks continue v1's `gateway-cloudflare`, `gateway-resend` and `gateway-ses`; `/v2` is a breaking change, so each starts at `0.2.0`, the next minor after v1's `0.1.1`.
   - Library crates carry no version, because git dependents pin a commit.
-- **Publishing a GitHub release tagged `gateway-<name>-v<version>` builds that gateway's files** (`.github/workflows/release.yml`), and refuses a tag whose version differs from the crate's.
+- **Pushing a tag `gateway-<name>-v<version>` releases that gateway** (`.github/workflows/release.yml`): the tag's version must equal the crate's, the gateway's e2e run must pass ([e2e.md](e2e.md)), and only once every build has passed is a draft release created with all the files, for notes to be written before it is published.
   - Native binaries are static musl builds on the x86_64 and arm64 runners, so they run on any Linux, Lambda's Amazon Linux with its older glibc included.
-  - `gateway-resend` attaches `metis-gateway-resend-<arch>-<db>-<blob>.tar.gz`, then builds each `ghcr.io/<owner>/metis-gateway-resend:v<version>-<db>-<blob>` image for amd64 and arm64 from the release's own binaries, so nothing passes between jobs as an artifact and no tag exists per architecture.
-  - `gateway-ses` attaches `metis-gateway-ses-<arch>-<db>-<blob>.zip`, holding the binary as `bootstrap`.
-  - `gateway-cloudflare` attaches `metis-gateway-cloudflare.zip`, worker-build's `build` folder.
-  - Files go on the release and images on GHCR, both free for a public repository; nothing is kept as a workflow artifact.
-- **Release builds use fat LTO, one codegen unit and `panic = "abort"`** (`Cargo.toml` → `[profile.release]`), so a panic in a release binary ends the process.
+  - `gateway-resend` gets `metis-gateway-resend-<arch>-<db>-<blob>.tar.gz`, `gateway-ses` gets `metis-gateway-ses-<arch>-<db>-<blob>.zip` holding the binary as `bootstrap`, and `gateway-cloudflare` gets `metis-gateway-cloudflare.zip`, worker-build's `build` folder.
+  - The builds hand their files to the draft job as workflow artifacts kept for one day; the release's assets are the published files.
+  - A failed run leaves the tag without a release, so the tag can be moved to a fixed commit and pushed again.
+- **Publishing a `gateway-resend` release as a full release pushes its images** (`.github/workflows/images.yml`): each `ghcr.io/<owner>/metis-gateway-resend:v<version>-<db>-<blob>` holds amd64 and arm64, built from the release's own binaries with no compiling, so nothing reaches GHCR before the release is public and no tag exists per architecture.
 - **CI runs the five checks, clippy for every resend and SES feature combination, and the wasm build on every push to `main` and every pull request** (`.github/workflows/ci.yml`).
 - **The spec comes from `ApiDoc` through the `openapi` binary**; its rules are in [contract.md](contract.md).
 - **The committed `crates/api/pages/` comes from the `pages` binary, and its tests fail when a file differs from its template**, so a template change regenerates them with `cargo run -p metis-gateway-api --bin pages`.

@@ -11,9 +11,9 @@ workspace = true
 [dependencies]
 argon2.workspace = true
 async-trait.workspace = true
-aws-config = "1.15.0"
-aws-sdk-s3 = "1.166.0"
-aws-sdk-sesv2 = "1.154.0"
+aws-config.workspace = true
+aws-sdk-s3.workspace = true
+aws-sdk-sesv2.workspace = true
 axum.workspace = true
 bytes.workspace = true
 getrandom.workspace = true

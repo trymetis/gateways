@@ -1,0 +1,97 @@
+name: E2E
+
+on:
+  workflow_call:
+    inputs:
+      gateway:
+        type: string
+        required: true
+  workflow_dispatch:
+    inputs:
+      gateway:
+        type: choice
+        required: true
+        options: [resend, ses, cloudflare]
+
+permissions:
+  contents: read
+
+env:
+  DOMAIN: kilnworks.test
+  RECEIVER_HOST: hooks.kilnworks.test
+  RECEIVER_LISTEN: 127.0.0.1:8443
+  FLOCI_VERSION: 2.7.0
+  WRANGLER_VERSION: 4.176.2
+
+jobs:
+  e2e:
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:18.7
+        env:
+          POSTGRES_USER: gateway
+          POSTGRES_PASSWORD: kiln-e2e-password
+          POSTGRES_DB: gateway
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U gateway"
+          --health-interval 2s --health-timeout 2s --health-retries 30
+    env:
+      GATEWAY: ${{ inputs.gateway }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: e2e-${{ inputs.gateway }}
+
+      - name: Trust the e2e certificate authority and name the receiver
+        run: .github/scripts/e2e-trust.sh
+
+      - name: Generate the gateway's keys
+        run: .github/scripts/e2e-keys.sh
+
+      - name: Build the runner and the locals
+        run: cargo build --locked -p metis-gateway-e2e --bins
+
+      - name: Start the Resend gateway
+        if: inputs.gateway == 'resend'
+        run: .github/scripts/e2e-resend.sh
+
+      - name: Install musl
+        if: inputs.gateway == 'ses'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y musl-tools
+
+      - name: Start Floci and deploy the SES gateway
+        if: inputs.gateway == 'ses'
+        env:
+          DATABASE_URL: postgres://gateway:kiln-e2e-password@localhost:5432/gateway
+        run: .github/scripts/e2e-ses.sh
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: inputs.gateway == 'cloudflare'
+        with:
+          node-version: 24
+
+      - name: Start the Worker under wrangler dev
+        if: inputs.gateway == 'cloudflare'
+        run: .github/scripts/e2e-cloudflare.sh
+
+      - name: Wait for the gateway
+        run: .github/scripts/e2e-wait.sh
+
+      - name: Run the e2e suite
+        run: |
+          target/debug/e2e --url "$GATEWAY_URL" --admin-key "$ADMIN_KEY" --control "$CONTROL_URL" \
+            --receiver-listen "$RECEIVER_LISTEN" --receiver-host "$RECEIVER_HOST"
+
+      - name: Show the logs
+        if: always()
+        run: |
+          for log in gateway.log local.log floci.log; do
+            [ -f "$log" ] && { echo "::group::$log"; cat "$log"; echo "::endgroup::"; }
+          done
+          true
