@@ -18,9 +18,9 @@ The `/v2` contract is in [contract.md](contract.md), the `Sql*` structs and migr
 | `metis-gateway-blob-{local,s3,r2}`             | `crates/blob-local`, `blob-s3`, `blob-r2`  | `BlobStore` over a local directory, the S3 API, and the R2 binding                                     |
 | `metis-gateway-db`                             | `crates/db`                                | `Database`, `Sql` and its `Sql*` views, the SQLite, Turso and Postgres dialects, and the migration runner ([db.md](db.md)) |
 | `metis-gateway-db-{sqlite,libsql,d1,turso,postgres}` | `crates/db-sqlite`, `db-libsql`, `db-d1`, `db-turso`, `db-postgres` | `Database` over a SQLite file, a remote libSQL server, the D1 binding, a local Turso file and a Postgres server |
-| `metis-gateway-resend`                         | `crates/resend`                            | the container gateway, with one database and one blob store chosen by feature ([resend.md](resend.md)) |
-| `metis-gateway-ses`                            | `crates/ses`                               | the Lambda gateway, with one database and one blob store chosen by feature ([ses.md](ses.md))          |
-| `metis-gateway-cloudflare`                     | `crates/cloudflare`                        | the Worker gateway, a `cdylib` ([cloudflare.md](cloudflare.md))                                        |
+| `metis-gateway-resend` | `crates/gateway-resend` | the container gateway, with one database and one blob store chosen by feature ([resend.md](resend.md)) |
+| `metis-gateway-ses` | `crates/gateway-ses` | the Lambda gateway, with one database and one blob store chosen by feature ([ses.md](ses.md)) |
+| `metis-gateway-cloudflare` | `crates/gateway-cloudflare` | the Worker gateway, a `cdylib` ([cloudflare.md](cloudflare.md)) |
 
 ## Rules
 
@@ -89,8 +89,8 @@ The `/v2` contract is in [contract.md](contract.md), the `Sql*` structs and migr
 - **Times and dates are `jiff` types.**
   - `chrono` is never added: it carries an unmaintained advisory that `cargo deny` refuses.
   - `contract` bundles jiff's time zone database (`tzdb-bundle-always`), so every runtime checks zones against the same data.
-- **Each gateway's `Mail::send` hands the message to its provider and stores the Sent copy**: the `send_email` binding in `cloudflare`, the Resend API in `resend`, SES in `ses`.
-- **Only `db-d1`, `blob-r2` and `cloudflare` touch Worker types; each holds a binding in `worker::send::SendWrapper` and wraps every binding future in `worker::send::SendFuture`.** A Worker runs on one thread, so the wrapper is sound, and every other crate requires `Send`.
+- **Each gateway's `Mail::send` hands the message to its provider and stores the Sent copy**: the `send_email` binding in `gateway-cloudflare`, the Resend API in `gateway-resend`, SES in `gateway-ses`.
+- **Only `db-d1`, `blob-r2` and `gateway-cloudflare` touch Worker types; each holds a binding in `worker::send::SendWrapper` and wraps every binding future in `worker::send::SendFuture`.** A Worker runs on one thread, so the wrapper is sound, and every other crate requires `Send`.
 - **`contract`, `api`, `config`, `stores`, `blob` and `db` build for `wasm32-unknown-unknown`**, because the Worker links them; none of them depends on tokio or a native-only crate.
 - **Each gateway crate is its own release track, and its `version` in `Cargo.toml` is that track's version.**
   - The tracks continue v1's `gateway-cloudflare`, `gateway-resend` and `gateway-ses`; `/v2` is a breaking change, so each starts at `0.2.0`, the next minor after v1's `0.1.1`.
@@ -107,9 +107,9 @@ The `/v2` contract is in [contract.md](contract.md), the `Sql*` structs and migr
 
 | Gateway      | Database    | Files        | Mail out             | Mail in                     | Deferred work           |
 | ------------ | ----------- | ------------ | -------------------- | --------------------------- | ----------------------- |
-| `cloudflare` | `db-d1`     | `blob-r2`    | `send_email` binding | `email` event               | `wait_until`            |
-| `resend`     | by feature  | by feature   | Resend API           | webhook, plus a catch-up poll | a spawned task        |
-| `ses`        | by feature  | by feature   | SES API              | SES receipt event           | awaited before returning |
+| `gateway-cloudflare` | `db-d1`     | `blob-r2`    | `send_email` binding | `email` event               | `wait_until`            |
+| `gateway-resend`     | by feature  | by feature   | Resend API           | webhook, plus a catch-up poll | a spawned task        |
+| `gateway-ses`        | by feature  | by feature   | SES API              | SES receipt event           | awaited before returning |
 
 ## Deliberate limits
 

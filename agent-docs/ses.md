@@ -1,17 +1,17 @@
 # SES gateway
 
-The Lambda gateway in `crates/ses`: its build features, its settings, how it receives HTTP requests and SES and SNS events in one function, how it sends through SES and how mail arrives. Paths are relative to the repository root.
+The Lambda gateway in `crates/gateway-ses`: its build features, its settings, how it receives HTTP requests and SES and SNS events in one function, how it sends through SES and how mail arrives. Paths are relative to the repository root.
 The crates it assembles are in [architecture.md](architecture.md), the stores it runs on in [db.md](db.md), and the contract it serves in [contract.md](contract.md).
 
 ## Code map
 
 | Concern              | Where                                                                       |
 | -------------------- | --------------------------------------------------------------------------- |
-| Startup and assembly | `crates/ses/src/main.rs` → `run`                                            |
-| Settings             | `crates/ses/src/settings.rs` → `SesSettings`; `database.rs` and `blobs.rs` → their settings structs |
-| Event dispatch       | `crates/ses/src/events.rs` → `Events::handle`                               |
-| Sending              | `crates/ses/src/send.rs` → `SesSender`                                      |
-| Deferred work        | `crates/ses/src/platform.rs` → `LambdaPlatform::settle`                     |
+| Startup and assembly | `crates/gateway-ses/src/main.rs` → `run`                                            |
+| Settings             | `crates/gateway-ses/src/settings.rs` → `SesSettings`; `database.rs` and `blobs.rs` → their settings structs |
+| Event dispatch       | `crates/gateway-ses/src/events.rs` → `Events::handle`                               |
+| Sending              | `crates/gateway-ses/src/send.rs` → `SesSender`                                      |
+| Deferred work        | `crates/gateway-ses/src/platform.rs` → `LambdaPlatform::settle`                     |
 
 ## Rules
 

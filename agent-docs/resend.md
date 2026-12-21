@@ -1,17 +1,17 @@
 # Resend gateway
 
-The container gateway in `crates/resend`: its build features, its settings, how it sends through Resend, and how mail arrives. Paths are relative to the repository root.
+The container gateway in `crates/gateway-resend`: its build features, its settings, how it sends through Resend, and how mail arrives. Paths are relative to the repository root.
 The crates it assembles are in [architecture.md](architecture.md), the stores it runs on in [db.md](db.md), and the contract it serves in [contract.md](contract.md).
 
 ## Code map
 
 | Concern              | Where                                                                                        |
 | -------------------- | -------------------------------------------------------------------------------------------- |
-| Startup and assembly | `crates/resend/src/main.rs` → `run`                                                          |
-| Settings             | `crates/resend/src/settings.rs` → `ResendSettings`; `database.rs` and `blobs.rs` → each feature's settings struct |
-| Sending              | `crates/resend/src/send.rs` → `ResendSender`                                                 |
-| Incoming mail        | `crates/resend/src/inbound.rs` → `Inbound`, `verify`                                         |
-| Image                | `crates/resend/Dockerfile`                                                                   |
+| Startup and assembly | `crates/gateway-resend/src/main.rs` → `run`                                                          |
+| Settings             | `crates/gateway-resend/src/settings.rs` → `ResendSettings`; `database.rs` and `blobs.rs` → each feature's settings struct |
+| Sending              | `crates/gateway-resend/src/send.rs` → `ResendSender`                                                 |
+| Incoming mail        | `crates/gateway-resend/src/inbound.rs` → `Inbound`, `verify`                                         |
+| Image                | `crates/gateway-resend/Dockerfile`                                                                   |
 
 ## Rules
 
@@ -34,7 +34,7 @@ The crates it assembles are in [architecture.md](architecture.md), the stores it
 - **Delivery events (`email.sent`, `email.delivered`, `email.delivery_delayed`, `email.bounced`, `email.failed`, `email.suppressed`) update the Sent message's delivery**, found by the `account` tag and Resend's email id; an event without the tag, or for a message no longer stored, is ignored.
 - **A catch-up poll lists received emails at startup and every `RESEND_POLL_SECONDS`, so a missed webhook still reaches the mailbox.**
   - Resend lists newest first and `after` pages towards older mail; a pass stops at the first page holding nothing `unstored` reports, or after ten pages, and fetches only what is unstored, judged from the listing's recipients.
-- **The image is built per database and blob store from `crates/resend/Dockerfile` with the `DB` and `BLOB` build arguments**, on `distroless/cc` as the nonroot user, with `/data` for the SQLite or Turso file and the local blob directory.
+- **The image is built per database and blob store from `crates/gateway-resend/Dockerfile` with the `DB` and `BLOB` build arguments**, on `distroless/cc` as the nonroot user, with `/data` for the SQLite or Turso file and the local blob directory.
 
 ## How it works
 
