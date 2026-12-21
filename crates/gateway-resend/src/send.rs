@@ -6,7 +6,7 @@ use bytes::Bytes;
 use metis_gateway_contract::address::Mailbox;
 use metis_gateway_contract::backend::BackendError;
 use metis_gateway_contract::id::AccountId;
-use metis_gateway_contract::mail::{ParsedMail, parse_mail};
+use metis_gateway_contract::mail::{MessageIdHeader, ParsedMail, parse_mail};
 use metis_gateway_stores::{Receipt, SendError, Sender};
 use resend_rs::Resend;
 use resend_rs::types::{CreateAttachment, CreateEmailBaseOptions, Tag};
@@ -40,6 +40,22 @@ pub struct ResendSender {
 impl ResendSender {
     pub const fn new(resend: Arc<Resend>) -> Self {
         Self { resend }
+    }
+
+    async fn assigned(&self, id: &str) -> Option<MessageIdHeader> {
+        let header = match self.resend.emails.get(id).await {
+            Ok(email) => email.message_id?,
+            Err(error) => {
+                tracing::warn!(email = id, %error, "the sent email's Message-ID cannot be read back");
+                return None;
+            }
+        };
+        let bracketed = if header.starts_with('<') {
+            header
+        } else {
+            format!("<{header}>")
+        };
+        MessageIdHeader::try_from(bracketed).ok()
     }
 }
 
@@ -129,8 +145,8 @@ impl Sender for ResendSender {
                 }
             })?;
         Ok(Receipt {
+            message_id: self.assigned(&sent.id).await,
             provider_id: Some(sent.id.to_string()),
-            message_id: None,
         })
     }
 }
