@@ -471,3 +471,48 @@ fn a_conversation_marks_a_message_deleted_for_good_without_its_text() {
         )
     );
 }
+
+#[test]
+fn unread_messages_are_counted_per_folder() {
+    let (gateway, fakes, account) = setup();
+    let read = fakes.mail.put(&account, ARRIVED, Folder::Inbox);
+    fakes.mail.put(&account, ARRIVED, Folder::Inbox);
+    fakes.mail.put(&account, ARRIVED, Folder::Inbox);
+    fakes.mail.put(&account, ARRIVED, Folder::Spam);
+    answer(
+        &gateway,
+        "PATCH",
+        &format!("/v2/mail/messages/{read}"),
+        Some(&json!({"read": true})),
+    );
+    let counts = ["inbox", "spam", "archive"].map(|folder| {
+        answer(
+            &gateway,
+            "GET",
+            &format!("/v2/mail/unread?folder={folder}"),
+            None,
+        )
+        .json()
+    });
+    assert_eq!(
+        counts,
+        [
+            json!({"unread": 2}),
+            json!({"unread": 1}),
+            json!({"unread": 0})
+        ]
+    );
+}
+
+#[test]
+fn an_unread_count_needs_a_folder() {
+    let (gateway, _, _) = setup();
+    let status = |path| answer(&gateway, "GET", path, None).status.as_u16();
+    assert_eq!(
+        (
+            status("/v2/mail/unread"),
+            status("/v2/mail/unread?folder=kiln")
+        ),
+        (400, 400)
+    );
+}

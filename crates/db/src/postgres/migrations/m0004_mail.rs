@@ -42,6 +42,7 @@ pub const MIGRATION: Migration = Migration::new(
             UNIQUE (account, id)
         )",
         "CREATE INDEX messages_folder ON messages (account, folder, date, seq)",
+        "CREATE INDEX messages_unread ON messages (account, folder) WHERE read = 0",
         "CREATE INDEX messages_thread ON messages (account, thread)",
         "CREATE INDEX messages_thread_key ON messages (account, thread_key)",
         "CREATE INDEX messages_message_id ON messages (account, message_id_header)",
@@ -58,5 +59,19 @@ pub const MIGRATION: Migration = Migration::new(
             size BIGINT NOT NULL,
             PRIMARY KEY (account, message, id)
         )",
+        "CREATE TABLE pending_deliveries (
+            account TEXT NOT NULL,
+            provider_id TEXT NOT NULL,
+            at BIGINT NOT NULL,
+            delivery TEXT NOT NULL,
+            PRIMARY KEY (account, provider_id)
+        )",
+        "CREATE TABLE deleted_messages (
+            account TEXT NOT NULL,
+            thread TEXT NOT NULL,
+            date BIGINT NOT NULL,
+            deleted_at BIGINT NOT NULL
+        )",
+        "CREATE INDEX deleted_messages_thread ON deleted_messages (account, thread)",
     ],
 );

@@ -448,3 +448,39 @@ async fn a_reply_that_was_never_sent_leaves_no_marker() {
         vec![marker("2026-03-03T13:30:00Z")]
     );
 }
+
+#[tokio::test]
+async fn unread_messages_are_counted_in_one_folder_of_one_account() {
+    let studio = Studio::open().await;
+    let mail = mail(&studio, studio.blobs.clone());
+    let mut inbox = Vec::new();
+    for (number, folder) in [
+        (1, Folder::Inbox),
+        (2, Folder::Inbox),
+        (3, Folder::Inbox),
+        (4, Folder::Archive),
+    ] {
+        let arrived = placed(folder, Some("2026-03-04T12:00:00Z"));
+        let id = mail
+            .store(&account(), reply(number, "Noon works."), arrived, None)
+            .await
+            .unwrap();
+        inbox.push(id);
+    }
+    let other = id("account-bo.tanaka");
+    let arrived = placed(Folder::Inbox, Some("2026-03-04T12:00:00Z"));
+    mail.store(&other, reply(5, "Noon works."), arrived, None)
+        .await
+        .unwrap();
+    let read = MessageIds::try_from(vec![inbox[0].clone()]).unwrap();
+    let flags = Flags {
+        read: Some(true),
+        starred: None,
+    };
+    mail.set_flags(&account(), &read, flags).await.unwrap();
+    let mut counts = Vec::new();
+    for folder in [Folder::Inbox, Folder::Archive, Folder::Spam] {
+        counts.push(mail.unread(&account(), folder).await.unwrap());
+    }
+    assert_eq!(counts, [2, 1, 0]);
+}

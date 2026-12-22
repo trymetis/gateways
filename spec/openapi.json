@@ -3421,6 +3421,41 @@
         ]
       }
     },
+    "/v2/mail/unread": {
+      "get": {
+        "tags": [
+          "mail"
+        ],
+        "operationId": "unread",
+        "parameters": [
+          {
+            "name": "folder",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/FolderName"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "How many messages in a folder are unread",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnreadView"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "account": []
+          }
+        ]
+      }
+    },
     "/v2/subscriptions": {
       "get": {
         "tags": [
@@ -6240,6 +6275,19 @@
           },
           "token_type": {
             "type": "string"
+          }
+        }
+      },
+      "UnreadView": {
+        "type": "object",
+        "required": [
+          "unread"
+        ],
+        "properties": {
+          "unread": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
           }
         }
       },

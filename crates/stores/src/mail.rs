@@ -288,6 +288,10 @@ impl Mail for StoredMail {
         self.sql.mail().ids(account, folder, cursor).await
     }
 
+    async fn unread(&self, account: &AccountId, folder: Folder) -> Result<u64, MailError> {
+        self.sql.mail().unread(account, folder).await
+    }
+
     async fn get(&self, account: &AccountId, id: &MessageId) -> Result<Message, MailError> {
         self.sql.mail().get(account, id).await
     }

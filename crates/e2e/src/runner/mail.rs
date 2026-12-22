@@ -425,6 +425,52 @@ async fn drafts(context: &Context) -> Result<(), Failure> {
     )
 }
 
+async fn unread(account: &Account, folder: &str) -> Result<u64, Failure> {
+    let counted: Value = account
+        .api
+        .get(&format!("/v2/mail/unread?folder={folder}"))
+        .await?
+        .expect(StatusCode::OK)?
+        .json()?;
+    counted["unread"]
+        .as_u64()
+        .ok_or_else(|| Failure::new(format!("the unread count is not a number: {counted}")))
+}
+
+async fn unread_counts(context: &Context) -> Result<(), Failure> {
+    let (ana, bo) = (&context.world.accounts[0], &context.world.accounts[1]);
+    let topic = subject(context, "Clay delivery");
+    let (inbox, archive) = (unread(bo, "inbox").await?, unread(bo, "archive").await?);
+    send(
+        ana,
+        &json!({ "to": [mailbox(bo, "Bo Tanaka")], "subject": topic, "text": "At the back door." }),
+    )
+    .await?;
+    let received = context.message(&bo.api, "inbox", &topic).await?;
+    let path = format!("/v2/mail/messages/{}", view::string(&received, "/id")?);
+    equal(
+        "the unread count after a message arrives",
+        &unread(bo, "inbox").await?,
+        &(inbox + 1),
+    )?;
+    for (change, expected) in [
+        (json!({ "read": true }), (inbox, archive)),
+        (json!({ "read": false }), (inbox + 1, archive)),
+        (json!({ "folder": "archive" }), (inbox, archive + 1)),
+    ] {
+        bo.api
+            .patch(&path, &change)
+            .await?
+            .expect(StatusCode::NO_CONTENT)?;
+        equal(
+            &format!("the unread counts of inbox and archive after {change}"),
+            &(unread(bo, "inbox").await?, unread(bo, "archive").await?),
+            &expected,
+        )?;
+    }
+    Ok(())
+}
+
 async fn thrown_away(context: &Context) -> Result<(), Failure> {
     let bo = &context.world.accounts[1];
     let topic = subject(context, "Abandoned order");
@@ -853,6 +899,10 @@ pub async fn run(context: &Context, report: &mut Report) {
     report.record(
         "mail: flags, folders and restore",
         folders_and_flags(context).await,
+    );
+    report.record(
+        "mail: the unread count follows arrivals, reading and moves",
+        unread_counts(context).await,
     );
     report.record(
         "mail: search, threads and changes",

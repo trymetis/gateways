@@ -1151,6 +1151,15 @@ impl Mail for FakeMail {
         ))
     }
 
+    async fn unread(&self, account: &AccountId, folder: Folder) -> Result<u64, MailError> {
+        let unread = self
+            .mine(account, Some(folder))
+            .iter()
+            .filter(|stored| !stored.placement.read)
+            .count();
+        Ok(u64::try_from(unread).unwrap())
+    }
+
     async fn get(&self, account: &AccountId, message: &MessageId) -> Result<Message, MailError> {
         message_of(&self.one(account, message)?)
     }

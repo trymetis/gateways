@@ -349,6 +349,34 @@ pub async fn list_ids(
     }))
 }
 
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct UnreadParams {
+    folder: FolderName,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct UnreadView {
+    pub unread: u64,
+}
+
+#[utoipa::path(
+    get,
+    path = "/v2/mail/unread",
+    params(UnreadParams),
+    responses((status = 200, description = "How many messages in a folder are unread", body = UnreadView)),
+    security(("account" = [])),
+    tag = "mail"
+)]
+pub async fn unread(
+    State(store): State<Arc<dyn Mail>>,
+    Account(account): Account,
+    Params(params): Params<UnreadParams>,
+) -> Result<Json<UnreadView>, ApiError> {
+    let unread = store.unread(&account, params.folder.into()).await?;
+    Ok(Json(UnreadView { unread }))
+}
+
 #[utoipa::path(
     get,
     path = "/v2/mail/messages/{id}",

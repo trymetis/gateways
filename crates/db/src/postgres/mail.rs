@@ -9,6 +9,8 @@ pub const STATEMENTS: MailStatements = MailStatements {
     ids: "SELECT seq, id, date FROM messages
         WHERE account = $1 AND folder = $2 AND (date < $3 OR (date = $3 AND seq < $4))
         ORDER BY date DESC, seq DESC LIMIT $5",
+    unread: "SELECT count(*) FROM messages
+        WHERE account = $1 AND folder = $2 AND read = 0",
     get: "SELECT seq, id, thread, folder, sender, recipients, subject, snippet, date, read,
             starred, has_attachments, copied, blind, reply_to, html, text, in_reply_to, refs,
             received_at, message_id_header, unsubscribe, delivery

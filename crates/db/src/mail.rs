@@ -310,6 +310,20 @@ impl SqlMail<'_> {
         )?)
     }
 
+    pub async fn unread(&self, account: &AccountId, folder: Folder) -> Result<u64, MailError> {
+        let rows = self
+            .sql
+            .query(
+                self.sql.statements().mail.unread,
+                vec![Value::from(account.as_str()), Value::from(name(folder))],
+            )
+            .await?;
+        let counted = first(rows)
+            .ok_or(DatabaseError::Stored("a count"))?
+            .integer(0)?;
+        Ok(u64::try_from(counted).map_err(|_| DatabaseError::Stored("a count"))?)
+    }
+
     async fn attachments(
         &self,
         account: &AccountId,

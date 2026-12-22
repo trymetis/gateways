@@ -312,6 +312,7 @@ pub trait Mail: Send + Sync {
         folder: Folder,
         cursor: Option<Cursor>,
     ) -> Result<Page<MessageId>, MailError>;
+    async fn unread(&self, account: &AccountId, folder: Folder) -> Result<u64, MailError>;
     async fn get(&self, account: &AccountId, id: &MessageId) -> Result<Message, MailError>;
     async fn threads(
         &self,
