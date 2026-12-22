@@ -75,7 +75,8 @@ pub const STATEMENTS: MailStatements = MailStatements {
         WHERE account = ?1 AND id IN (SELECT value FROM json_each(?2))",
     keep_markers: "INSERT INTO deleted_messages (account, thread, date, deleted_at)
         SELECT account, thread, date, ?3 FROM messages
-        WHERE account = ?1 AND id IN (SELECT value FROM json_each(?2))",
+        WHERE account = ?1 AND id IN (SELECT value FROM json_each(?2))
+            AND (received_at IS NOT NULL OR provider_id IS NOT NULL)",
     markers: "SELECT date, deleted_at FROM deleted_messages
         WHERE account = ?1 AND thread = ?2 ORDER BY date, deleted_at",
     drop_markers: "DELETE FROM deleted_messages

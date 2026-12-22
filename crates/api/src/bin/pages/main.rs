@@ -53,6 +53,7 @@ const fn password() -> PasswordPage<'static> {
         token: "",
         from_link: false,
         min_chars: MIN_PASSWORD_CHARS,
+        sign_out_apps: false,
     }
 }
 
@@ -74,7 +75,7 @@ fn samples() -> Result<Vec<(&'static str, String)>, Box<dyn std::error::Error>> 
 fn rendered() -> Result<Vec<(&'static str, String)>, Box<dyn std::error::Error>> {
     let codes = (1..=10)
         .map(|n| RecoveryCode::from_random([n, 3, 1, 4, 1, 5, 9, n]).to_string())
-        .collect();
+        .collect::<Vec<_>>();
     let message = |icon, title, text| MessagePage { icon, title, text };
     Ok(vec![
         ("sign_in.html", sign_in().render()?),
@@ -145,7 +146,17 @@ fn rendered() -> Result<Vec<(&'static str, String)>, Box<dyn std::error::Error>>
             "codes.html",
             CodesPage {
                 account: "ana.rivas@quillfeather.org",
+                codes: codes.clone(),
+                apps_kept: false,
+            }
+            .render()?,
+        ),
+        (
+            "codes_apps_kept.html",
+            CodesPage {
+                account: "ana.rivas@quillfeather.org",
                 codes,
+                apps_kept: true,
             }
             .render()?,
         ),

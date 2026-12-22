@@ -25,7 +25,7 @@ const MESSAGE_ID: &str = "message-id";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Receipt {
-    pub provider_id: Option<String>,
+    pub provider_id: String,
     pub message_id: Option<MessageIdHeader>,
 }
 
@@ -232,7 +232,7 @@ impl StoredMail {
             }
             _ => (raw.clone(), mail),
         };
-        let provider_id = receipt.provider_id.as_deref();
+        let provider_id = Some(receipt.provider_id.as_str());
         if let Some(draft) = draft {
             self.swap(account, draft, &raw, &mail, copy, provider_id)
                 .await?;
@@ -368,7 +368,7 @@ impl Mail for StoredMail {
                 SendError::Rejected(reason) => MailError::Rejected(reason),
                 SendError::Backend(error) => MailError::Backend(error),
             })?;
-        tracing::info!(account = %account, provider_id = ?receipt.provider_id, "a message was sent");
+        tracing::info!(account = %account, provider_id = %receipt.provider_id, "a message was sent");
         let header = receipt.message_id.clone().unwrap_or(header);
         let id = match self
             .keep_sent(account, &raw, mail, &receipt, &copy, draft)

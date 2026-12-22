@@ -153,6 +153,7 @@ pub struct PasswordPage<'a> {
     pub token: &'a str,
     pub from_link: bool,
     pub min_chars: usize,
+    pub sign_out_apps: bool,
 }
 
 #[derive(Debug, Template)]
@@ -160,6 +161,7 @@ pub struct PasswordPage<'a> {
 pub struct CodesPage<'a> {
     pub account: &'a str,
     pub codes: Vec<String>,
+    pub apps_kept: bool,
 }
 
 #[derive(Debug, Template)]

@@ -1,5 +1,7 @@
 use futures_executor::block_on;
+use metis_gateway_contract::mail::Folder;
 use metis_gateway_contract::oauth::OAuthStore;
+use metis_gateway_contract::subscription::{Subscription, SubscriptionTarget};
 use serde_json::json;
 
 use crate::fakes::{Answer, Fakes, at, call, client, form_request, gateway, id, json_request};
@@ -706,5 +708,134 @@ fn using_another_account_ends_the_sign_in_with_a_cookie_browsers_accept() {
         ["=;", "Secure", "Path=/", "Max-Age=0"].map(|part| ended.contains(part)),
         [true; 4],
         "{ended}"
+    );
+}
+
+fn connected() -> (std::sync::Arc<crate::gateway::Gateway>, Fakes, String) {
+    let (gateway, fakes) = setup();
+    let (code, _) = code_after_sign_in(&gateway, "mail");
+    let token = exchange(&gateway, &code).json()["access_token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    fakes.subscriptions.put(Subscription {
+        id: id("subscription-inbox"),
+        client: id("client-lantern"),
+        account: id("account-ana.rivas"),
+        target: SubscriptionTarget::Mail(Folder::Inbox),
+        url: id("https://metis.lanternworks.net/api/inbound/gateway"),
+        expires_at: at("2026-03-11T12:00:00Z"),
+        failing_since: None,
+    });
+    (gateway, fakes, token)
+}
+
+fn set_password(
+    gateway: &std::sync::Arc<crate::gateway::Gateway>,
+    code: [u8; 8],
+    extra: &[(&str, &str)],
+) -> Answer {
+    let code = metis_gateway_contract::account::RecoveryCode::from_random(code).to_string();
+    let mut form = vec![
+        ("name", "ana.rivas"),
+        ("token", code.as_str()),
+        ("password", "a-new-kiln-password-26"),
+    ];
+    form.extend(extra);
+    call(gateway, form_request("/account/password", &form, None))
+}
+
+const RIGHT_CODE: [u8; 8] = [1, 1, 3, 4, 5, 6, 7, 8];
+const WRONG_CODE: [u8; 8] = [9, 9, 9, 9, 9, 9, 9, 9];
+const SIGN_OUT: &[(&str, &str)] = &[("sign_out_apps", "true")];
+
+fn access(
+    gateway: &std::sync::Arc<crate::gateway::Gateway>,
+    fakes: &Fakes,
+    token: &str,
+) -> (u16, usize) {
+    let answer = call(
+        gateway,
+        json_request("GET", "/v2/account", Some(token), None),
+    );
+    (answer.status.as_u16(), fakes.subscriptions.all().len())
+}
+
+#[test]
+fn a_new_password_leaves_connected_apps_alone() {
+    let (gateway, fakes, token) = connected();
+    set_password(&gateway, RIGHT_CODE, &[]);
+    assert_eq!(access(&gateway, &fakes, &token), (200, 1));
+}
+
+#[test]
+fn a_new_password_signs_out_connected_apps_when_asked() {
+    let (gateway, fakes, token) = connected();
+    let answer = set_password(&gateway, RIGHT_CODE, SIGN_OUT);
+    assert_eq!(
+        (
+            answer.text().matches("<code>").count(),
+            answer.text().contains("could not be signed out"),
+            access(&gateway, &fakes, &token)
+        ),
+        (10, false, (401, 0))
+    );
+}
+
+#[test]
+fn a_refused_password_signs_out_no_app_and_keeps_the_box_ticked() {
+    let (gateway, fakes, token) = connected();
+    let answer = set_password(&gateway, WRONG_CODE, SIGN_OUT);
+    assert_eq!(
+        (
+            answer.status.as_u16(),
+            answer.text().contains(r#"value="true" checked"#),
+            access(&gateway, &fakes, &token)
+        ),
+        (400, true, (200, 1))
+    );
+}
+
+#[test]
+fn the_password_page_leaves_the_box_unticked() {
+    let (gateway, _) = setup();
+    let page = call(
+        &gateway,
+        json_request("GET", "/account/password", None, None),
+    )
+    .text();
+    assert_eq!(
+        (
+            page.contains(r#"name="sign_out_apps" type="checkbox" value="true""#),
+            page.contains(" checked")
+        ),
+        (true, false)
+    );
+}
+
+#[test]
+fn apps_that_could_not_be_signed_out_are_named_beside_the_new_codes() {
+    let (gateway, fakes, _) = connected();
+    fakes.oauth.go_down();
+    let answer = set_password(&gateway, RIGHT_CODE, SIGN_OUT);
+    assert_eq!(
+        (
+            answer.status.as_u16(),
+            answer.text().matches("<code>").count(),
+            answer.text().contains("could not be signed out")
+        ),
+        (200, 10, true)
+    );
+}
+
+#[test]
+fn a_consent_opened_before_a_new_password_connects_no_app() {
+    let (gateway, fakes) = setup();
+    let consent = consent_field(&sign_in(&gateway, "mail"));
+    set_password(&gateway, RIGHT_CODE, &[]);
+    let answer = allow(&gateway, &consent);
+    assert_eq!(
+        (answer.status.as_u16(), fakes.oauth.grants().len()),
+        (400, 0)
     );
 }

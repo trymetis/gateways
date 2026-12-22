@@ -144,7 +144,7 @@ impl Sender for ResendSender {
             })?;
         Ok(Receipt {
             message_id: self.assigned(&sent.id).await,
-            provider_id: Some(sent.id.to_string()),
+            provider_id: sent.id.to_string(),
         })
     }
 }

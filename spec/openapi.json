@@ -5757,6 +5757,9 @@
               "null"
             ]
           },
+          "sign_out_apps": {
+            "type": "boolean"
+          },
           "token": {
             "type": [
               "string",

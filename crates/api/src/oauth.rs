@@ -11,7 +11,8 @@ use axum_extra::extract::cookie::{Cookie, SameSite};
 use axum_extra::headers::authorization::Basic;
 use axum_extra::headers::{Authorization, HeaderMapExt};
 use metis_gateway_contract::account::{
-    AccountName, AccountsError, LINK_TOKEN_PREFIX, MIN_PASSWORD_CHARS, Password, PasswordToken,
+    AccountName, AccountsError, CredentialStamp, LINK_TOKEN_PREFIX, MIN_PASSWORD_CHARS, Password,
+    PasswordToken,
 };
 use metis_gateway_contract::backend::Chain;
 use metis_gateway_contract::id::{AccountId, ClientId};
@@ -29,7 +30,7 @@ use crate::metrics;
 use crate::pages::{
     self, CodesPage, ConsentPage, Icon, PasswordPage, Permission, SignInPage, Wait,
 };
-use crate::session::{self, Consent, SIGN_IN_COOKIE, SignIn, SignInClaim};
+use crate::session::{self, Consent, ConsentClaim, SIGN_IN_COOKIE, SignIn, SignInClaim};
 use crate::settings::encode_x;
 use crate::token::{
     self, ACCESS_LABEL, ACCESS_LIFETIME, ACCESS_PREFIX, CLIENT_TOKEN_LIFETIME, CLIENT_TOKEN_PREFIX,
@@ -229,6 +230,17 @@ async fn validate(gateway: &Gateway, params: &AuthorizeParams) -> Result<Authori
     })
 }
 
+async fn current_stamp(
+    gateway: &Gateway,
+    account: &AccountId,
+) -> Result<Option<CredentialStamp>, ApiError> {
+    match gateway.accounts.profile(account).await {
+        Ok(profile) => Ok(Some(profile.credential_stamp)),
+        Err(AccountsError::NotFound | AccountsError::Deleted) => Ok(None),
+        Err(error) => Err(error.into()),
+    }
+}
+
 async fn signed_in(gateway: &Gateway, jar: &CookieJar) -> Result<Option<AccountId>, ApiError> {
     let Some(claim) = jar
         .get(SIGN_IN_COOKIE)
@@ -236,14 +248,10 @@ async fn signed_in(gateway: &Gateway, jar: &CookieJar) -> Result<Option<AccountI
     else {
         return Ok(None);
     };
-    match gateway.accounts.profile(claim.account()).await {
-        Ok(profile) => Ok(claim
-            .verify(&gateway.settings.token_key, &profile.credential_stamp)
-            .ok()
-            .map(|sign_in| sign_in.account)),
-        Err(AccountsError::NotFound | AccountsError::Deleted) => Ok(None),
-        Err(error) => Err(error.into()),
-    }
+    let stamp = current_stamp(gateway, claim.account()).await?;
+    Ok(stamp
+        .and_then(|stamp| claim.verify(&gateway.settings.token_key, &stamp).ok())
+        .map(|sign_in| sign_in.account))
 }
 
 fn sign_in_cookie(value: &str) -> Cookie<'static> {
@@ -368,6 +376,7 @@ async fn continue_as(
             scopes: request.scopes.clone(),
             expires_at: token::after(gateway.platform.now(), CONSENT_LIFETIME),
         },
+        &profile.credential_stamp,
     );
     let back_to = url::Url::parse(request.redirect_uri.as_str())
         .ok()
@@ -520,10 +529,20 @@ async fn sign_in(gateway: &Gateway, jar: CookieJar, form: &AuthorizeForm) -> Res
     }
 }
 
+async fn consented(gateway: &Gateway, form: &AuthorizeForm) -> Result<Option<Consent>, ApiError> {
+    let Some(claim) = form
+        .consent
+        .as_deref()
+        .and_then(|value| ConsentClaim::read(value, gateway.platform.now()).ok())
+    else {
+        return Ok(None);
+    };
+    let stamp = current_stamp(gateway, claim.account()).await?;
+    Ok(stamp.and_then(|stamp| claim.verify(&gateway.settings.token_key, &stamp).ok()))
+}
+
 async fn decide(gateway: &Gateway, form: &AuthorizeForm) -> Result<Response, ApiError> {
-    let Some(consent) = form.consent.as_deref().and_then(|value| {
-        session::read_consent(&gateway.settings.token_key, value, gateway.platform.now()).ok()
-    }) else {
+    let Some(consent) = consented(gateway, form).await? else {
         return Ok(pages::message(
             StatusCode::BAD_REQUEST,
             Icon::Expired,
@@ -1027,6 +1046,7 @@ pub async fn password_page(
                 .as_deref()
                 .is_some_and(|token| token.starts_with(LINK_TOKEN_PREFIX)),
             min_chars: MIN_PASSWORD_CHARS,
+            sign_out_apps: false,
         },
     )
 }
@@ -1036,6 +1056,16 @@ pub struct PasswordForm {
     name: Option<String>,
     token: Option<String>,
     password: Option<String>,
+    #[serde(default)]
+    sign_out_apps: bool,
+}
+
+async fn sign_out_apps(gateway: &Gateway, name: &AccountName) -> Result<(), ApiError> {
+    if let Some(account) = gateway.accounts.find(name).await? {
+        gateway.oauth.revoke_account(&account).await?;
+        gateway.subscriptions.end_for_account(&account).await?;
+    }
+    Ok(())
 }
 
 #[utoipa::path(
@@ -1067,6 +1097,7 @@ pub async fn set_password(
                 token: presented,
                 from_link: presented.starts_with(LINK_TOKEN_PREFIX),
                 min_chars: MIN_PASSWORD_CHARS,
+                sign_out_apps: form.sign_out_apps,
             },
         )
     };
@@ -1099,11 +1130,21 @@ pub async fn set_password(
     {
         Ok(codes) => {
             tracing::info!(account = %account, "a password was set");
+            let mut apps_kept = false;
+            if form.sign_out_apps {
+                match sign_out_apps(&gateway, &account).await {
+                    Ok(()) => {
+                        tracing::info!(account = %account, "every connected app was signed out");
+                    }
+                    Err(_) => apps_kept = true,
+                }
+            }
             pages::page(
                 StatusCode::OK,
                 &CodesPage {
                     account: &format!("{account}@{domain}"),
                     codes: codes.codes().iter().map(ToString::to_string).collect(),
+                    apps_kept,
                 },
             )
         }

@@ -129,7 +129,7 @@ impl Sender for SesSender {
             .message_id()
             .ok_or_else(|| backend(SendFailure::NoMessageId))?;
         Ok(Receipt {
-            provider_id: Some(id.to_owned()),
+            provider_id: id.to_owned(),
             message_id: self.message_id(id),
         })
     }

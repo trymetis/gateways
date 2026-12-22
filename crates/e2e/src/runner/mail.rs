@@ -321,6 +321,59 @@ async fn trashed_in_a_thread(context: &Context) -> Result<(), Failure> {
         "the fields of a marker",
         &fields,
         &vec!["date", "deletedAt"],
+    )?;
+    discarded_reply(ana, &topic, &thread).await
+}
+
+async fn opened(account: &Account, thread: &str) -> Result<Value, Failure> {
+    account
+        .api
+        .get(&format!("/v2/mail/threads/{thread}"))
+        .await?
+        .expect(StatusCode::OK)?
+        .json()
+}
+
+async fn discarded_reply(account: &Account, topic: &str, thread: &str) -> Result<(), Failure> {
+    let before = opened(account, thread).await?;
+    let header = view::string(&before, "/messages/0/messageIdHeader")?;
+    let draft: Value = account
+        .api
+        .post(
+            "/v2/mail/drafts",
+            &json!({
+                "to": [{ "address": OUTSIDE }],
+                "subject": topic,
+                "text": "Never mind.",
+                "inReplyTo": header,
+                "references": [header],
+            }),
+        )
+        .await?
+        .expect(StatusCode::CREATED)?
+        .json()?;
+    let draft = view::string(&draft, "/id")?;
+    equal(
+        "the messages with a reply being written",
+        &opened(account, thread).await?["messages"]
+            .as_array()
+            .map(Vec::len),
+        &Some(2),
+    )?;
+    account
+        .api
+        .delete(&format!("/v2/mail/drafts/{draft}"))
+        .await?
+        .expect(StatusCode::NO_CONTENT)?;
+    account
+        .api
+        .delete(&format!("/v2/mail/messages/{draft}"))
+        .await?
+        .expect(StatusCode::NO_CONTENT)?;
+    equal(
+        "the conversation after the unsent reply is deleted for good",
+        &opened(account, thread).await?,
+        &before,
     )
 }
 

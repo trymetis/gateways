@@ -158,7 +158,7 @@ impl Sender for WorkerSender {
         };
         Ok(Receipt {
             message_id: MessageIdHeader::try_from(bracketed).ok(),
-            provider_id: Some(id),
+            provider_id: id,
         })
     }
 }

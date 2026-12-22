@@ -15,6 +15,7 @@ use metis_gateway_contract::account::{
     PasswordToken, RECOVERY_CODE_COUNT, RecoveryCode, RecoveryCodes,
 };
 use metis_gateway_contract::address::{Domain, EmailAddress};
+use metis_gateway_contract::backend::BackendError;
 use metis_gateway_contract::body::{Blob, Body};
 use metis_gateway_contract::calendar::{
     Attendee, AttendeeResponse, Calendar, CalendarError, CalendarTerm, Event, EventDraft,
@@ -451,6 +452,7 @@ struct OAuthState {
     access: Vec<(TokenHash, GrantId, Timestamp)>,
     refresh: Vec<RefreshRecord>,
     client_tokens: Vec<ClientToken>,
+    unreachable: bool,
 }
 
 impl OAuthState {
@@ -490,6 +492,10 @@ pub struct FakeOAuth {
 }
 
 impl FakeOAuth {
+    pub fn go_down(&self) {
+        self.with(|state| state.unreachable = true);
+    }
+
     fn with<R>(&self, work: impl FnOnce(&mut OAuthState) -> R) -> R {
         work(&mut self.state.lock().unwrap())
     }
@@ -726,6 +732,9 @@ impl OAuthStore for FakeOAuth {
     }
 
     async fn revoke_account(&self, account: &AccountId) -> Result<(), OAuthStoreError> {
+        if self.with(|state| state.unreachable) {
+            return Err(BackendError::new(std::io::Error::other("the store is down")).into());
+        }
         self.with(|state| {
             let gone: Vec<GrantId> = state
                 .grants

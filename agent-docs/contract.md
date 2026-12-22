@@ -99,6 +99,7 @@ Workspace rules are in [AGENTS.md](../AGENTS.md), the crates in [architecture.md
 - **A conversation in `GET /v2/mail/threads` leaves the messages in Trash and Spam out of its count, unread state and preview**; listing the conversations of Trash or Spam counts only that folder's messages.
   - `GET /v2/mail/threads/{id}` answers every message of the conversation, each with its folder.
   - Its `deleted` holds one `{ date, deletedAt }` for each message deleted for good, oldest first: the message's own date and when it was deleted, with no sender, subject or text. Metis merges neighbours into one line.
+  - A draft leaves none, because nothing was sent.
   - The markers go when the conversation has no message left, and with the account's purge.
 - **A delivery event that is older than the stored one is ignored, and one that arrives before the Sent copy is stored is kept and applied when it is**, because providers report events out of order and sometimes before the send returns.
 - **Sending a draft moves it to Sent under the same id, and deleting a draft moves it to Trash.**
@@ -146,9 +147,12 @@ Workspace rules are in [AGENTS.md](../AGENTS.md), the crates in [architecture.md
   - The account name is always typed, because a recovery code means nothing without its account and a leaked link is useless without the name.
 - **Each time a password is set, a new set of recovery codes is shown once and the old set stops working.** The gateway stores only their sha256 hashes.
   - Every other unused link of the account stops working too; connected apps keep their access.
+  - `/account/password` has an unticked box, "Sign out of all connected apps", which revokes every grant of the account and ends its subscriptions once the password is set.
+  - When that revoking fails, the page still shows the new codes, because they are shown once, and says to set the password again with one of them.
   - A first password set by the admin returns the codes in the create response, for the admin to hand over with the password.
   - A password set on `/account/password` shows them on the page.
 - **A sign-in sets a signed cookie holding the account and an expiry, and the signature covers the account's credential stamp**, so setting a password or deleting the account ends every sign-in at once.
+  - The consent page's signed field covers the stamp too, so a page opened before a new password connects no app after it.
 - **Only registered clients reach the sign-in page.** An unknown client id, or a redirect URI other than the client's, is refused before the page renders.
 - **The admin key is a static secret, not an OAuth token.** The gateway's environment holds only its sha256 hash, so a leaked environment does not give the key.
   - It manages clients and accounts, and every other route refuses it.

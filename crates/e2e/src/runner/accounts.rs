@@ -175,6 +175,116 @@ async fn password(context: &Context, name: &str) -> Result<(), Failure> {
         .map(|_| ())
 }
 
+async fn set_password(
+    context: &Context,
+    name: &str,
+    extra: &[(&str, &str)],
+) -> Result<(), Failure> {
+    let token = password_token(context, name).await?;
+    let mut form = vec![
+        ("name", name),
+        ("token", token.as_str()),
+        ("password", NEW_PASSWORD),
+    ];
+    form.extend(extra);
+    context
+        .world
+        .api
+        .form("/account/password", &form)
+        .await?
+        .expect(StatusCode::OK)
+        .map(|_| ())
+}
+
+async fn subscriptions_of(context: &Context, account: &Account) -> Result<usize, Failure> {
+    let listed: Value = context
+        .world
+        .client_api
+        .get("/v2/subscriptions")
+        .await?
+        .expect(StatusCode::OK)?
+        .json()?;
+    Ok(view::items(&listed)?
+        .iter()
+        .filter(|subscription| subscription["account"] == account.id)
+        .count())
+}
+
+async fn connected_apps(context: &Context, account: &Account) -> Result<(), Failure> {
+    let world = &context.world;
+    let resource = world
+        .resources
+        .first()
+        .ok_or_else(|| Failure::new("the gateway serves no resource"))?;
+    let scope = if resource == "mail" {
+        json!("inbox")
+    } else {
+        Value::Null
+    };
+    world
+        .client_api
+        .post(
+            "/v2/subscriptions",
+            &json!({
+                "account": account.id,
+                "resource": resource,
+                "scope": scope,
+                "url": world.client.redirect_uri,
+            }),
+        )
+        .await?
+        .expect(StatusCode::CREATED)?;
+    set_password(context, &account.name, &[]).await?;
+    account
+        .api
+        .get("/v2/account")
+        .await?
+        .expect(StatusCode::OK)?;
+    equal(
+        "the subscriptions after a new password",
+        &subscriptions_of(context, account).await?,
+        &1,
+    )?;
+    set_password(context, &account.name, &[("sign_out_apps", "true")]).await?;
+    account
+        .api
+        .get("/v2/account")
+        .await?
+        .expect(StatusCode::UNAUTHORIZED)?;
+    let refresh = account
+        .token
+        .refresh_token
+        .as_deref()
+        .ok_or_else(|| Failure::new("the sign-in gave no refresh token"))?;
+    world
+        .api
+        .form(
+            "/oauth/token",
+            &[
+                ("grant_type", "refresh_token"),
+                ("refresh_token", refresh),
+                ("client_id", world.client.id.as_str()),
+                ("client_secret", world.client.secret.as_str()),
+            ],
+        )
+        .await?
+        .expect(StatusCode::BAD_REQUEST)?;
+    equal(
+        "the subscriptions after the apps are signed out",
+        &subscriptions_of(context, account).await?,
+        &0,
+    )
+}
+
+async fn apps(context: &Context) -> Result<(), Failure> {
+    let world = &context.world;
+    let name = format!("dov.{}", world.run);
+    let account = setup::account(world, &name, "Dov Aster").await?;
+    let checked = connected_apps(context, &account).await;
+    let removed = setup::remove(world, &account).await;
+    checked.and(removed)
+}
+
 async fn revocation(context: &Context, account: &Account) -> Result<(), Failure> {
     let world = &context.world;
     world
@@ -312,6 +422,10 @@ pub async fn run(context: &Context, report: &mut Report) {
     report.record(
         "accounts: a token is revoked and a new password ends every password link",
         credentials(context).await,
+    );
+    report.record(
+        "accounts: a new password signs out connected apps only when asked",
+        apps(context).await,
     );
 }
 

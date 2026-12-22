@@ -38,7 +38,7 @@ struct Post;
 impl Sender for Post {
     async fn send(&self, _: &AccountId, _: &Bytes) -> Result<Receipt, SendError> {
         Ok(Receipt {
-            provider_id: Some("send-7".to_owned()),
+            provider_id: "send-7".to_owned(),
             message_id: None,
         })
     }
@@ -370,7 +370,12 @@ async fn a_conversation_its_last_draft_leaves_keeps_no_marker() {
         .await
         .unwrap();
     let gone = mail
-        .store(&account(), answer, placed(Folder::Trash, None), None)
+        .store(
+            &account(),
+            answer,
+            placed(Folder::Trash, Some("2026-03-04T12:00:00Z")),
+            None,
+        )
         .await
         .unwrap();
     delete(&mail, &[&gone]).await;
@@ -402,4 +407,44 @@ async fn purging_an_account_removes_its_markers() {
     let before = stored_markers(&studio).await;
     mail.purge(&account()).await.unwrap();
     assert_eq!((before, stored_markers(&studio).await), (1, 0));
+}
+
+#[tokio::test]
+async fn a_reply_that_was_never_sent_leaves_no_marker() {
+    let studio = Studio::open().await;
+    let mail = mail(&studio, studio.blobs.clone());
+    let received = arrive(&mail, 1).await;
+    let thread = thread_of(&mail, &received).await;
+    let draft = mail
+        .store(
+            &account(),
+            reply(2, "Never mind."),
+            placed(Folder::Drafts, None),
+            None,
+        )
+        .await
+        .unwrap();
+    mail.move_to(
+        &account(),
+        &MessageIds::try_from(vec![draft.clone()]).unwrap(),
+        Folder::Trash,
+    )
+    .await
+    .unwrap();
+    let sent = mail
+        .send(
+            &account(),
+            reply(3, "Noon works."),
+            placed(Folder::Sent, None),
+            None,
+        )
+        .await
+        .unwrap()
+        .id
+        .unwrap();
+    delete(&mail, &[&draft, &sent]).await;
+    assert_eq!(
+        mail.thread(&account(), &thread).await.unwrap().deleted,
+        vec![marker("2026-03-03T13:30:00Z")]
+    );
 }

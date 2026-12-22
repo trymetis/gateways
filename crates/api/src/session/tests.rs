@@ -65,26 +65,42 @@ fn consent() -> Consent {
     }
 }
 
+fn stamp(byte: u8) -> CredentialStamp {
+    CredentialStamp::new([byte; 32])
+}
+
 #[test]
 fn a_consent_field_reads_back_as_written() {
-    let value = consent_value(&key(), &consent());
-    assert_eq!(read_consent(&key(), &value, at(NOW)), Ok(consent()));
+    let value = consent_value(&key(), &consent(), &stamp(1));
+    let claim = ConsentClaim::read(&value, at(NOW)).unwrap();
+    assert_eq!(claim.verify(&key(), &stamp(1)), Ok(consent()));
 }
 
 #[test]
 fn a_consent_field_signed_by_another_key_is_refused() {
-    let value = consent_value(&TokenKey::new([6; 32]), &consent());
+    let value = consent_value(&TokenKey::new([6; 32]), &consent(), &stamp(1));
+    let claim = ConsentClaim::read(&value, at(NOW)).unwrap();
     assert_eq!(
-        read_consent(&key(), &value, at(NOW)),
+        claim.verify(&key(), &stamp(1)),
+        Err(SessionError::Signature)
+    );
+}
+
+#[test]
+fn a_consent_field_signed_under_an_older_stamp_is_refused() {
+    let value = consent_value(&key(), &consent(), &stamp(1));
+    let claim = ConsentClaim::read(&value, at(NOW)).unwrap();
+    assert_eq!(
+        claim.verify(&key(), &stamp(2)),
         Err(SessionError::Signature)
     );
 }
 
 #[test]
 fn an_expired_consent_field_is_refused() {
-    let value = consent_value(&key(), &consent());
+    let value = consent_value(&key(), &consent(), &stamp(1));
     assert_eq!(
-        read_consent(&key(), &value, at("2026-03-04T12:06:00Z")),
+        ConsentClaim::read(&value, at("2026-03-04T12:06:00Z")).map(|_| ()),
         Err(SessionError::Expired)
     );
 }

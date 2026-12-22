@@ -138,7 +138,11 @@ struct ConsentFields {
     expires: i64,
 }
 
-pub fn consent_value(key: &TokenKey, consent: &Consent) -> String {
+fn consent_mac(key: &TokenKey, json: &[u8], stamp: &CredentialStamp) -> [u8; 32] {
+    token::mac(key, &[CONSENT_LABEL, json, stamp.bytes()])
+}
+
+pub fn consent_value(key: &TokenKey, consent: &Consent, stamp: &CredentialStamp) -> String {
     let fields = ConsentFields {
         client: consent.client.as_str().to_owned(),
         account: consent.account.as_str().to_owned(),
@@ -151,41 +155,63 @@ pub fn consent_value(key: &TokenKey, consent: &Consent) -> String {
     format!(
         "{}.{}",
         URL_SAFE_NO_PAD.encode(&json),
-        URL_SAFE_NO_PAD.encode(token::mac(key, &[CONSENT_LABEL, &json]))
+        URL_SAFE_NO_PAD.encode(consent_mac(key, &json, stamp))
     )
 }
 
-pub fn read_consent(key: &TokenKey, value: &str, now: Timestamp) -> Result<Consent, SessionError> {
-    let (json, mac) = value.split_once('.').ok_or(SessionError::Malformed)?;
-    let json = URL_SAFE_NO_PAD
-        .decode(json)
-        .map_err(|_| SessionError::Malformed)?;
-    let mac = URL_SAFE_NO_PAD
-        .decode(mac)
-        .map_err(|_| SessionError::Malformed)?;
-    if !token::same(&token::mac(key, &[CONSENT_LABEL, &json]), &mac) {
-        return Err(SessionError::Signature);
+#[derive(DebugCustom)]
+pub struct ConsentClaim {
+    consent: Consent,
+    json: Vec<u8>,
+    #[debug(skip)]
+    mac: Vec<u8>,
+}
+
+impl ConsentClaim {
+    pub fn read(value: &str, now: Timestamp) -> Result<Self, SessionError> {
+        let (json, mac) = value.split_once('.').ok_or(SessionError::Malformed)?;
+        let json = URL_SAFE_NO_PAD
+            .decode(json)
+            .map_err(|_| SessionError::Malformed)?;
+        let mac = URL_SAFE_NO_PAD
+            .decode(mac)
+            .map_err(|_| SessionError::Malformed)?;
+        let fields: ConsentFields =
+            serde_json::from_slice(&json).map_err(|_| SessionError::Malformed)?;
+        let expires_at =
+            Timestamp::from_second(fields.expires).map_err(|_| SessionError::Malformed)?;
+        if expires_at <= now {
+            return Err(SessionError::Expired);
+        }
+        let consent = Consent {
+            client: fields.client.parse().map_err(|_| SessionError::Malformed)?,
+            account: fields
+                .account
+                .parse()
+                .map_err(|_| SessionError::Malformed)?,
+            redirect_uri: fields
+                .redirect_uri
+                .parse()
+                .map_err(|_| SessionError::Malformed)?,
+            state: fields.state,
+            scopes: fields.scopes.parse().map_err(|_| SessionError::Malformed)?,
+            expires_at,
+        };
+        Ok(Self { consent, json, mac })
     }
-    let fields: ConsentFields =
-        serde_json::from_slice(&json).map_err(|_| SessionError::Malformed)?;
-    let expires_at = Timestamp::from_second(fields.expires).map_err(|_| SessionError::Malformed)?;
-    if expires_at <= now {
-        return Err(SessionError::Expired);
+
+    #[must_use]
+    pub const fn account(&self) -> &AccountId {
+        &self.consent.account
     }
-    Ok(Consent {
-        client: fields.client.parse().map_err(|_| SessionError::Malformed)?,
-        account: fields
-            .account
-            .parse()
-            .map_err(|_| SessionError::Malformed)?,
-        redirect_uri: fields
-            .redirect_uri
-            .parse()
-            .map_err(|_| SessionError::Malformed)?,
-        state: fields.state,
-        scopes: fields.scopes.parse().map_err(|_| SessionError::Malformed)?,
-        expires_at,
-    })
+
+    pub fn verify(self, key: &TokenKey, stamp: &CredentialStamp) -> Result<Consent, SessionError> {
+        if token::same(&consent_mac(key, &self.json, stamp), &self.mac) {
+            Ok(self.consent)
+        } else {
+            Err(SessionError::Signature)
+        }
+    }
 }
 
 #[cfg(test)]
