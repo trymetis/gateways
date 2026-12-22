@@ -124,6 +124,7 @@ pub struct ChangeStatements {
 pub struct MailStatements {
     pub list: &'static str,
     pub ids: &'static str,
+    pub lookup: &'static str,
     pub unread: &'static str,
     pub get: &'static str,
     pub thread_page: &'static str,

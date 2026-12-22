@@ -136,6 +136,7 @@ fn mail_routes() -> Router<MailState> {
     Router::new()
         .route("/v2/mail/messages", get(mail::list_messages))
         .route("/v2/mail/messages/ids", get(mail::list_ids))
+        .route("/v2/mail/messages/lookup", post(mail::lookup))
         .route("/v2/mail/unread", get(mail::unread))
         .route("/v2/mail/messages/batch", post(mail::batch_update))
         .route("/v2/mail/messages/delete", post(mail::delete_many))

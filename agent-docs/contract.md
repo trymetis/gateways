@@ -81,6 +81,7 @@ Workspace rules are in [AGENTS.md](../AGENTS.md), the crates in [architecture.md
 - **`POST /v2/mail/messages/{id}/restore` moves a message in Trash back to the folder it left, and any other message to the inbox**, and answers the folder, because only the gateway knows where the message was.
   - Metis uses it as "move to inbox" for an archived or spam message too.
 - **`GET /v2/mail/messages/ids?folder` lists a folder's ids with no summaries**, in large pages, so emptying a folder takes few calls.
+- **`POST /v2/mail/messages/lookup { ids }` answers the messages with those ids as the folder list shows them**, newest first and from any folder, for up to as many ids as the other calls for many messages; an id no message has is left out.
 - **`GET /v2/mail/unread?folder` answers `{ "unread": 12 }`, the unread messages in one folder**, counted by message and not by conversation.
 - **A draft carries its reply headers as text: `inReplyTo`, a Message-ID, and `references`, a list of them.** The gateway writes them into the message as they are.
   - Metis's composer holds the headers of the message it replies to, and not always the gateway's id for it.

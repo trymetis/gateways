@@ -484,3 +484,39 @@ async fn unread_messages_are_counted_in_one_folder_of_one_account() {
     }
     assert_eq!(counts, [2, 1, 0]);
 }
+
+#[tokio::test]
+async fn messages_are_looked_up_by_id_newest_first_in_one_account() {
+    let studio = Studio::open().await;
+    let mail = mail(&studio, studio.blobs.clone());
+    let mut stored = Vec::new();
+    for (owner, number, folder) in [
+        (account(), 1, Folder::Archive),
+        (account(), 3, Folder::Trash),
+        (account(), 2, Folder::Inbox),
+        (id("account-bo.tanaka"), 4, Folder::Inbox),
+    ] {
+        let arrived = placed(folder, Some("2026-03-04T12:00:00Z"));
+        let id = mail
+            .store(&owner, reply(number, "Noon works."), arrived, None)
+            .await
+            .unwrap();
+        stored.push(id);
+    }
+    let wanted = vec![
+        stored[0].clone(),
+        id("message-404"),
+        stored[3].clone(),
+        stored[1].clone(),
+        stored[0].clone(),
+    ];
+    let found = mail
+        .lookup(&account(), &MessageIds::try_from(wanted).unwrap())
+        .await
+        .unwrap();
+    let mut read = Vec::new();
+    for index in [1, 0] {
+        read.push(mail.get(&account(), &stored[index]).await.unwrap().summary);
+    }
+    assert_eq!(found, read);
+}

@@ -471,6 +471,50 @@ async fn unread_counts(context: &Context) -> Result<(), Failure> {
     Ok(())
 }
 
+async fn looked_up(context: &Context) -> Result<(), Failure> {
+    let bo = &context.world.accounts[1];
+    let filed = context
+        .message(&bo.api, "archive", &subject(context, "Clay delivery"))
+        .await?;
+    let received = context
+        .message(&bo.api, "inbox", &subject(context, "Studio rota"))
+        .await?;
+    let absent = format!("absent-{}", context.world.run);
+    let found: Value = bo
+        .api
+        .post(
+            "/v2/mail/messages/lookup",
+            &json!({ "ids": [received["id"], absent, filed["id"]] }),
+        )
+        .await?
+        .expect(StatusCode::OK)?
+        .json()?;
+    let found = view::items(&found)?;
+    equal("the messages looked up", &found.len(), &2)?;
+    for row in [received, filed] {
+        equal(
+            "the row looked up beside the one its folder lists",
+            &view::find(&found, "id", &view::string(&row, "/id")?),
+            &Some(&row),
+        )?;
+    }
+    let ana = &context.world.accounts[0];
+    let foreign: Value = ana
+        .api
+        .post(
+            "/v2/mail/messages/lookup",
+            &json!({ "ids": [found[0]["id"]] }),
+        )
+        .await?
+        .expect(StatusCode::OK)?
+        .json()?;
+    equal(
+        "another account's message looked up",
+        &view::items(&foreign)?,
+        &Vec::new(),
+    )
+}
+
 async fn thrown_away(context: &Context) -> Result<(), Failure> {
     let bo = &context.world.accounts[1];
     let topic = subject(context, "Abandoned order");
@@ -903,6 +947,10 @@ pub async fn run(context: &Context, report: &mut Report) {
     report.record(
         "mail: the unread count follows arrivals, reading and moves",
         unread_counts(context).await,
+    );
+    report.record(
+        "mail: messages are looked up by id across folders",
+        looked_up(context).await,
     );
     report.record(
         "mail: search, threads and changes",

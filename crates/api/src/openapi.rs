@@ -68,6 +68,7 @@ impl Modify for Security {
         subscription::end,
         mail::list_messages,
         mail::list_ids,
+        mail::lookup,
         mail::unread,
         mail::get_message,
         mail::patch_message,

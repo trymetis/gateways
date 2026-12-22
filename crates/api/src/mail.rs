@@ -349,6 +349,32 @@ pub async fn list_ids(
     }))
 }
 
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct LookupMessages {
+    ids: Vec<String>,
+}
+
+#[utoipa::path(
+    post,
+    path = "/v2/mail/messages/lookup",
+    request_body = LookupMessages,
+    responses((status = 200, description = "The messages with those ids, newest first, leaving out the ids no message has", body = MessageList)),
+    security(("account" = [])),
+    tag = "mail"
+)]
+pub async fn lookup(
+    State(store): State<Arc<dyn Mail>>,
+    Account(account): Account,
+    JsonBody(body): JsonBody<LookupMessages>,
+) -> Result<Json<MessageList>, ApiError> {
+    let ids = ids_of("ids", body.ids)?;
+    let found = store.lookup(&account, &ids).await?;
+    Ok(Json(MessageList {
+        items: found.iter().map(MessageSummaryView::from).collect(),
+        next: None,
+    }))
+}
+
 #[derive(Debug, Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct UnreadParams {

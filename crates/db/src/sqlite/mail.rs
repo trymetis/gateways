@@ -9,6 +9,11 @@ pub const STATEMENTS: MailStatements = MailStatements {
     ids: "SELECT seq, id, date FROM messages
         WHERE account = ?1 AND folder = ?2 AND (date < ?3 OR (date = ?3 AND seq < ?4))
         ORDER BY date DESC, seq DESC LIMIT ?5",
+    lookup: "SELECT seq, id, thread, folder, sender, recipients, subject, snippet, date, read,
+            starred, has_attachments
+        FROM messages
+        WHERE account = ?1 AND id IN (SELECT value FROM json_each(?2))
+        ORDER BY date DESC, seq DESC",
     unread: "SELECT count(*) FROM messages
         WHERE account = ?1 AND folder = ?2 AND read = 0",
     get: "SELECT seq, id, thread, folder, sender, recipients, subject, snippet, date, read,

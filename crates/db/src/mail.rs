@@ -310,6 +310,23 @@ impl SqlMail<'_> {
         )?)
     }
 
+    pub async fn lookup(
+        &self,
+        account: &AccountId,
+        ids: &MessageIds,
+    ) -> Result<Vec<MessageSummary>, MailError> {
+        Ok(self
+            .sql
+            .query(
+                self.sql.statements().mail.lookup,
+                vec![Value::from(account.as_str()), ids_param(ids)],
+            )
+            .await?
+            .iter()
+            .map(summary)
+            .collect::<Result<_, DatabaseError>>()?)
+    }
+
     pub async fn unread(&self, account: &AccountId, folder: Folder) -> Result<u64, MailError> {
         let rows = self
             .sql

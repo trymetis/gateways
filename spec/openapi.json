@@ -2899,6 +2899,41 @@
         ]
       }
     },
+    "/v2/mail/messages/lookup": {
+      "post": {
+        "tags": [
+          "mail"
+        ],
+        "operationId": "lookup",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LookupMessages"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The messages with those ids, newest first, leaving out the ids no message has",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageList"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "account": []
+          }
+        ]
+      }
+    },
     "/v2/mail/messages/{id}": {
       "get": {
         "tags": [
@@ -5127,6 +5162,20 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/Jwk"
+            }
+          }
+        }
+      },
+      "LookupMessages": {
+        "type": "object",
+        "required": [
+          "ids"
+        ],
+        "properties": {
+          "ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
             }
           }
         }

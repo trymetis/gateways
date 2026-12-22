@@ -516,3 +516,44 @@ fn an_unread_count_needs_a_folder() {
         (400, 400)
     );
 }
+
+#[test]
+fn a_lookup_answers_the_rows_the_folder_lists_show() {
+    let (gateway, fakes, account) = setup();
+    let kept = fakes.mail.put(&account, ARRIVED, Folder::Inbox);
+    let filed = fakes.mail.put(&account, ARRIVED, Folder::Archive);
+    fakes.mail.put(&account, ARRIVED, Folder::Inbox);
+    let found = answer(
+        &gateway,
+        "POST",
+        "/v2/mail/messages/lookup",
+        Some(&json!({"ids": [kept.as_str(), "message-404", filed.as_str()]})),
+    )
+    .json();
+    let listed = |folder| {
+        answer(
+            &gateway,
+            "GET",
+            &format!("/v2/mail/messages?folder={folder}"),
+            None,
+        )
+        .json()["items"][0]
+            .clone()
+    };
+    assert_eq!(
+        found,
+        json!({"items": [listed("inbox"), listed("archive")], "next": null})
+    );
+}
+
+#[test]
+fn a_lookup_of_no_ids_or_too_many_is_refused() {
+    let (gateway, _, _) = setup();
+    let many: Vec<String> = (0..=1000).map(|n| format!("message-{n}")).collect();
+    let statuses = [json!({"ids": []}), json!({"ids": many})].map(|body| {
+        answer(&gateway, "POST", "/v2/mail/messages/lookup", Some(&body))
+            .status
+            .as_u16()
+    });
+    assert_eq!(statuses, [400, 400]);
+}

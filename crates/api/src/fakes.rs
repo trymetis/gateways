@@ -1151,6 +1151,18 @@ impl Mail for FakeMail {
         ))
     }
 
+    async fn lookup(
+        &self,
+        account: &AccountId,
+        ids: &MessageIds,
+    ) -> Result<Vec<MessageSummary>, MailError> {
+        self.mine(account, None)
+            .iter()
+            .filter(|stored| ids.as_slice().contains(&stored.id))
+            .map(|stored| message_of(stored).map(|message| message.summary))
+            .collect()
+    }
+
     async fn unread(&self, account: &AccountId, folder: Folder) -> Result<u64, MailError> {
         let unread = self
             .mine(account, Some(folder))

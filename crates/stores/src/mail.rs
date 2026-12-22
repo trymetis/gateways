@@ -288,6 +288,14 @@ impl Mail for StoredMail {
         self.sql.mail().ids(account, folder, cursor).await
     }
 
+    async fn lookup(
+        &self,
+        account: &AccountId,
+        ids: &MessageIds,
+    ) -> Result<Vec<MessageSummary>, MailError> {
+        self.sql.mail().lookup(account, ids).await
+    }
+
     async fn unread(&self, account: &AccountId, folder: Folder) -> Result<u64, MailError> {
         self.sql.mail().unread(account, folder).await
     }
