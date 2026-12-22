@@ -72,6 +72,11 @@ async fn events(context: &Context) -> Result<(), Failure> {
         .await?
         .expect(StatusCode::OK)?
         .json()?;
+    equal(
+        "the stored location",
+        &view::string(&answered, "/location")?,
+        &"Studio C".to_owned(),
+    )?;
     holds(
         "the attendee's answer is stored",
         answered["attendees"].as_array().is_some_and(|list| {
@@ -106,7 +111,8 @@ async fn events(context: &Context) -> Result<(), Failure> {
 async fn recurring(context: &Context) -> Result<(), Failure> {
     let ana = &context.world.accounts[0];
     let title = format!("Glaze mixing {}", context.world.run);
-    ana.api
+    let created: Value = ana
+        .api
         .post(
             "/v2/calendar/events",
             &json!({
@@ -117,7 +123,9 @@ async fn recurring(context: &Context) -> Result<(), Failure> {
             }),
         )
         .await?
-        .expect(StatusCode::CREATED)?;
+        .expect(StatusCode::CREATED)?
+        .json()?;
+    let id = view::string(&created, "/id")?;
     let listed: Value = ana
         .api
         .get(&format!(
@@ -133,9 +141,7 @@ async fn recurring(context: &Context) -> Result<(), Failure> {
     equal("the listed occurrences", &occurrences.len(), &3)?;
     holds(
         "every occurrence names its series",
-        occurrences
-            .iter()
-            .all(|event| event["series"]["id"].is_string()),
+        occurrences.iter().all(|event| event["series"]["id"] == id),
     )?;
     let changes: Value = ana
         .api
@@ -144,8 +150,10 @@ async fn recurring(context: &Context) -> Result<(), Failure> {
         .expect(StatusCode::OK)?
         .json()?;
     holds(
-        "the change log records the events",
-        !view::items(&changes)?.is_empty(),
+        "the change log records the new event",
+        view::items(&changes)?
+            .iter()
+            .any(|item| item["id"] == id && item["kind"] == "created"),
     )
 }
 

@@ -1,7 +1,8 @@
+use jiff::Timestamp;
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 
-use super::check::{Failure, Report, equal, eventually};
+use super::check::{Failure, Report, equal, eventually, holds};
 use super::context::Context;
 use super::receiver::{Notification, Receiver};
 use super::view;
@@ -131,7 +132,99 @@ async fn contacts(context: &Context, receiver: &Receiver) -> Result<(), Failure>
     check(context, receiver, &id, "contacts").await
 }
 
+async fn listed(context: &Context, id: &str) -> Result<Option<Value>, Failure> {
+    let listed: Value = context
+        .world
+        .client_api
+        .get("/v2/subscriptions?limit=100")
+        .await?
+        .expect(StatusCode::OK)?
+        .json()?;
+    Ok(view::find(&view::items(&listed)?, "id", id).cloned())
+}
+
+fn expiry(answer: &Value) -> Result<Timestamp, Failure> {
+    view::string(answer, "/expiresAt")?
+        .parse()
+        .map_err(|_| Failure::new(format!("the expiry is not a time: {answer}")))
+}
+
+async fn lifecycle(context: &Context, resource: &str) -> Result<(), Failure> {
+    let world = &context.world;
+    let scope = if resource == "mail" {
+        json!("archive")
+    } else {
+        Value::Null
+    };
+    let created: Value = world
+        .client_api
+        .post(
+            "/v2/subscriptions",
+            &json!({
+                "account": world.accounts[1].id,
+                "resource": resource,
+                "scope": scope,
+                "url": world.client.redirect_uri,
+            }),
+        )
+        .await?
+        .expect(StatusCode::CREATED)?
+        .json()?;
+    let id = view::string(&created, "/id")?;
+    let found = listed(context, &id)
+        .await?
+        .ok_or_else(|| Failure::new("the new subscription is not listed"))?;
+    equal(
+        "the listed subscription",
+        &json!([
+            found["account"],
+            found["resource"],
+            found["scope"],
+            found["url"]
+        ]),
+        &json!([
+            world.accounts[1].id,
+            resource,
+            scope,
+            world.client.redirect_uri
+        ]),
+    )?;
+    let path = format!("/v2/subscriptions/{id}");
+    let renewed: Value = world
+        .client_api
+        .patch(&path, &json!({}))
+        .await?
+        .expect(StatusCode::OK)?
+        .json()?;
+    holds(
+        "the renewal moves the expiry later",
+        expiry(&renewed)? > expiry(&created)?,
+    )?;
+    equal(
+        "the listed expiry after the renewal",
+        &listed(context, &id)
+            .await?
+            .map(|found| found["expiresAt"].clone()),
+        &Some(renewed["expiresAt"].clone()),
+    )?;
+    world
+        .client_api
+        .delete(&path)
+        .await?
+        .expect(StatusCode::NO_CONTENT)?;
+    holds(
+        "the ended subscription is gone",
+        listed(context, &id).await?.is_none(),
+    )
+}
+
 pub async fn run(context: &Context, report: &mut Report) {
+    if let Some(resource) = context.world.resources.first() {
+        report.record(
+            "subscriptions: a subscription is listed, renewed and ended",
+            lifecycle(context, resource).await,
+        );
+    }
     let Some(receiver) = &context.receiver else {
         report.skip("subscriptions", "no notification receiver was given");
         return;

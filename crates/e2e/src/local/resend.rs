@@ -427,6 +427,7 @@ async fn send(
         subject: request.subject,
         html: request.html,
         text: request.text,
+        attachments: files,
         tags: request
             .tags
             .into_iter()
@@ -525,6 +526,7 @@ async fn sent_list(Shared(fake): Shared<Fake>) -> Json<Vec<control::Sent>> {
                 cc: email.cc.clone(),
                 bcc: email.bcc.clone(),
                 subject: email.subject.clone(),
+                attachments: email.attachments.iter().map(Attachment::captured).collect(),
             })
             .collect(),
     )

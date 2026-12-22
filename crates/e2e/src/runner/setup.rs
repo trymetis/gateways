@@ -5,6 +5,7 @@ use serde_json::{Value, json};
 
 use super::check::{Failure, equal, holds};
 use super::http::Api;
+use super::view;
 
 const CONSENT_FIELD: &str = "name=\"consent\" value=\"";
 const PASSWORD: &str = "tidepool-lantern-kiln-0417";
@@ -71,26 +72,10 @@ impl World {
 }
 
 pub async fn token(api: &Api, form: &[(&str, &str)]) -> Result<Token, Failure> {
-    let response = api
-        .client()
-        .post(api.url("/oauth/token"))
-        .form(form)
-        .send()
-        .await
-        .map_err(|error| Failure::new(format!("the token request could not be sent: {error}")))?;
-    let status = response.status();
-    let body = response
-        .text()
-        .await
-        .map_err(|error| Failure::new(format!("the token answer cannot be read: {error}")))?;
-    if status != StatusCode::OK {
-        return Err(Failure::new(format!(
-            "the token endpoint answered {}: {body}",
-            status.as_u16()
-        )));
-    }
-    serde_json::from_str(&body)
-        .map_err(|error| Failure::new(format!("the token answer does not read: {error}")))
+    api.form("/oauth/token", form)
+        .await?
+        .expect(StatusCode::OK)?
+        .json()
 }
 
 fn consent_value(page: &str) -> Option<String> {
@@ -121,10 +106,11 @@ fn code_from(location: &str, state: &str) -> Result<String, Failure> {
     find("code").ok_or_else(|| Failure::new(format!("the redirect {location} carries no code")))
 }
 
-async fn authorize(
+pub async fn authorize(
     api: &Api,
     client: &OAuthClient,
     name: &str,
+    password: &str,
     scope: &str,
 ) -> Result<Token, Failure> {
     let browser = Client::builder()
@@ -151,7 +137,7 @@ async fn authorize(
     form.extend([
         ("action", "sign_in"),
         ("name", name),
-        ("password", PASSWORD),
+        ("password", password),
     ]);
     let signed = browser
         .post(api.url("/oauth/authorize"))
@@ -204,7 +190,7 @@ pub async fn account(world: &World, name: &str, display: &str) -> Result<Account
         .await?
         .expect(StatusCode::CREATED)?;
     let scope = world.resources.join(" ");
-    let token = authorize(&world.api, &world.client, name, &scope).await?;
+    let token = authorize(&world.api, &world.client, name, PASSWORD, &scope).await?;
     let api = world.api.with_token(&token.access_token);
     let profile: Profile = api
         .get("/v2/account")
@@ -223,6 +209,47 @@ pub async fn account(world: &World, name: &str, display: &str) -> Result<Account
         token,
         api,
     })
+}
+
+async fn listed(world: &World, name: &str) -> Result<Option<Value>, Failure> {
+    let accounts: Value = world
+        .admin
+        .get("/v2/admin/accounts")
+        .await?
+        .expect(StatusCode::OK)?
+        .json()?;
+    Ok(view::find(&view::items(&accounts)?, "name", name).cloned())
+}
+
+pub async fn remove(world: &World, account: &Account) -> Result<(), Failure> {
+    let name = &account.name;
+    world
+        .admin
+        .delete(&format!("/v2/admin/accounts/{name}"))
+        .await?
+        .expect(StatusCode::NO_CONTENT)?;
+    equal(
+        "the deleted account in the list",
+        &listed(world, name)
+            .await?
+            .map(|found| found["deleted"].clone()),
+        &Some(json!(true)),
+    )?;
+    account
+        .api
+        .get("/v2/account")
+        .await?
+        .expect(StatusCode::UNAUTHORIZED)?;
+    world
+        .admin
+        .post(&format!("/v2/admin/accounts/{name}/purge"), &json!({}))
+        .await?
+        .expect(StatusCode::NO_CONTENT)?;
+    equal(
+        "the purged account in the list",
+        &listed(world, name).await?,
+        &None,
+    )
 }
 
 pub async fn world(api: Api, admin_key: &str, receiver_host: &str) -> Result<World, Failure> {

@@ -1,5 +1,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::ffi::OsStr;
 use std::net::SocketAddr;
+use std::path::{Path as FilePath, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -17,10 +19,11 @@ use tokio::net::TcpListener;
 use tokio::sync::Mutex;
 
 use super::mime::{self, MimeError, Outgoing};
-use crate::control::{self, Accepted, Features, Inbound, Verdict};
+use crate::control::{self, Accepted, Attachment, Features, Inbound, Verdict};
 
 const SENDING: &str = "/cdn-cgi/local/explorer/api/local/email/sending";
 const ROUTING: &str = "/cdn-cgi/local/email";
+const SAVE_ATTEMPTS: u32 = 20;
 const PAGE_SIZE: &str = "100";
 const POLL: Duration = Duration::from_millis(500);
 const ROUTING_VERIFIER: &str = "mx.cloudflare.net";
@@ -46,6 +49,10 @@ enum ControlError {
     NotFound(String),
     #[error("the Worker gets no delivery events")]
     NoEvents,
+    #[error("wrangler's saved attachments cannot be read")]
+    Saved(#[source] std::io::Error),
+    #[error("wrangler saved no file {0} of {1} bytes")]
+    NotSaved(String, u64),
     #[error(transparent)]
     Mime(#[from] MimeError),
 }
@@ -56,7 +63,11 @@ impl IntoResponse for ControlError {
             Self::NotFound(_) => StatusCode::NOT_FOUND,
             Self::Raw => StatusCode::UNPROCESSABLE_ENTITY,
             Self::NoEvents => StatusCode::NOT_IMPLEMENTED,
-            Self::Explorer(_) | Self::Routing(_) | Self::Mime(_) => StatusCode::BAD_GATEWAY,
+            Self::Explorer(_)
+            | Self::Routing(_)
+            | Self::Saved(_)
+            | Self::NotSaved(..)
+            | Self::Mime(_) => StatusCode::BAD_GATEWAY,
         };
         (status, Chain(&self).to_string()).into_response()
     }
@@ -66,7 +77,16 @@ impl IntoResponse for ControlError {
 pub struct Settings {
     pub worker_url: String,
     pub domain: String,
+    pub saved: PathBuf,
     pub control_listen: SocketAddr,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SentFile {
+    filename: String,
+    content_type: String,
+    size: u64,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -86,6 +106,8 @@ struct SentItem {
     headers: BTreeMap<String, String>,
     text: Option<String>,
     html: Option<String>,
+    #[serde(default)]
+    attachments: Vec<SentFile>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -120,6 +142,7 @@ struct Local {
     http: Client,
     worker_url: Arc<str>,
     domain: Arc<str>,
+    saved: Arc<FilePath>,
     inbound: Arc<Mutex<HashMap<String, Delivery>>>,
 }
 
@@ -150,8 +173,24 @@ fn on_domain(address: &str, domain: &str) -> bool {
         .is_some_and(|(_, host)| host.eq_ignore_ascii_case(domain))
 }
 
+async fn saved(root: &FilePath, stem: &str) -> Result<Option<Vec<u8>>, std::io::Error> {
+    let mut folders = vec![root.to_owned()];
+    while let Some(folder) = folders.pop() {
+        let mut entries = tokio::fs::read_dir(&folder).await?;
+        while let Some(entry) = entries.next_entry().await? {
+            let path = entry.path();
+            if entry.file_type().await?.is_dir() {
+                folders.push(path);
+            } else if path.file_stem() == Some(OsStr::new(stem)) {
+                return tokio::fs::read(path).await.map(Some);
+            }
+        }
+    }
+    Ok(None)
+}
+
 impl SentItem {
-    fn sent(&self) -> control::Sent {
+    fn sent(&self, attachments: Vec<Attachment>) -> control::Sent {
         control::Sent {
             id: self.message_id.clone(),
             message_id: Some(bracketed(&self.message_id)),
@@ -160,6 +199,7 @@ impl SentItem {
             cc: self.cc.clone(),
             bcc: self.bcc.clone(),
             subject: self.subject.clone(),
+            attachments,
         }
     }
 
@@ -231,6 +271,34 @@ impl Local {
             .await
             .map_err(ControlError::Explorer)?;
         Ok(response.result)
+    }
+
+    async fn file(&self, stem: &str, size: u64) -> Result<Vec<u8>, ControlError> {
+        for _ in 0..SAVE_ATTEMPTS {
+            let found = saved(&self.saved, stem)
+                .await
+                .map_err(ControlError::Saved)?
+                .filter(|bytes| u64::try_from(bytes.len()) == Ok(size));
+            if let Some(bytes) = found {
+                return Ok(bytes);
+            }
+            tokio::time::sleep(POLL).await;
+        }
+        Err(ControlError::NotSaved(stem.to_owned(), size))
+    }
+
+    async fn attachments(&self, item: &SentItem) -> Result<Vec<Attachment>, ControlError> {
+        let id = item.message_id.trim_matches(['<', '>']);
+        let mut attachments = Vec::with_capacity(item.attachments.len());
+        for (index, file) in item.attachments.iter().enumerate() {
+            let content = self.file(&format!("{id}-{}", index + 1), file.size).await?;
+            attachments.push(Attachment {
+                filename: file.filename.clone(),
+                media_type: file.content_type.clone(),
+                content: STANDARD.encode(content),
+            });
+        }
+        Ok(attachments)
     }
 
     async fn post(&self, delivery: &Delivery) -> Result<(), ControlError> {
@@ -312,7 +380,11 @@ async fn features() -> Json<Features> {
 async fn sent(Shared(local): Shared<Local>) -> Result<Json<Vec<control::Sent>>, ControlError> {
     let mut items = local.sent().await?;
     items.sort_by(|left, right| left.sent_at.cmp(&right.sent_at));
-    Ok(Json(items.iter().map(SentItem::sent).collect()))
+    let mut sent = Vec::with_capacity(items.len());
+    for item in &items {
+        sent.push(item.sent(local.attachments(item).await?));
+    }
+    Ok(Json(sent))
 }
 
 async fn inbound(
@@ -351,6 +423,7 @@ pub async fn run(settings: Settings) -> Result<(), LocalError> {
         http: Client::new(),
         worker_url: Arc::from(settings.worker_url.trim_end_matches('/')),
         domain: Arc::from(settings.domain),
+        saved: Arc::from(settings.saved),
         inbound: Arc::new(Mutex::new(HashMap::new())),
     };
     tokio::spawn(local.clone().watch());

@@ -37,6 +37,13 @@ pub struct Features {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Attachment {
+    pub filename: String,
+    pub media_type: String,
+    pub content: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Sent {
     pub id: String,
     pub message_id: Option<String>,
@@ -45,6 +52,7 @@ pub struct Sent {
     pub cc: Vec<String>,
     pub bcc: Vec<String>,
     pub subject: String,
+    pub attachments: Vec<Attachment>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

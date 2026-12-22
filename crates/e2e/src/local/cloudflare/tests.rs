@@ -1,6 +1,6 @@
 use crate::control::Verdict;
 
-use super::{bracketed, verified};
+use super::{bracketed, saved, verified};
 
 #[test]
 fn a_spam_delivery_carries_a_failed_dmarc_result_from_email_routing_first() {
@@ -26,4 +26,17 @@ fn a_bracketed_message_id_is_kept() {
         bracketed("<kiln-7@kilnworks.test>"),
         "<kiln-7@kilnworks.test>"
     );
+}
+
+#[tokio::test]
+async fn a_saved_attachment_is_found_by_its_message_and_number_in_any_folder() {
+    let root = std::env::temp_dir().join(format!("metis-e2e-{}", uuid::Uuid::new_v4()));
+    let folder = root.join("tmp/email/session-4/email-attachment");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("kiln-7@kilnworks.test-1.txt"), b"glaze").unwrap();
+    std::fs::write(folder.join("kiln-7@kilnworks.test-2.bin"), b"slip").unwrap();
+    let found = saved(&root, "kiln-7@kilnworks.test-2").await.unwrap();
+    let absent = saved(&root, "kiln-7@kilnworks.test-3").await.unwrap();
+    std::fs::remove_dir_all(&root).unwrap();
+    assert_eq!((found, absent), (Some(b"slip".to_vec()), None));
 }

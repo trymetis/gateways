@@ -4,7 +4,7 @@ use async_trait::async_trait;
 use jiff::Timestamp;
 use metis_gateway_contract::backend::BackendError;
 use metis_gateway_contract::platform::{
-    OutboundRequest, OutboundResponse, Platform, PlatformError, Task,
+    OutboundRequest, OutboundResponse, Platform, PlatformError, Task, storable,
 };
 use reqwest::Client;
 
@@ -22,7 +22,7 @@ impl TokioPlatform {
 #[async_trait]
 impl Platform for TokioPlatform {
     fn now(&self) -> Timestamp {
-        Timestamp::now()
+        storable(Timestamp::now())
     }
 
     fn fill_random(&self, buffer: &mut [u8]) -> Result<(), PlatformError> {

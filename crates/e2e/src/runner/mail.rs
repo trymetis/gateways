@@ -7,9 +7,14 @@ use super::check::{Failure, Report, equal, eventually, holds};
 use super::context::Context;
 use super::setup::Account;
 use super::view;
-use crate::control::{EventKind, Inbound, Verdict};
+use crate::control::{Attachment, EventKind, Inbound, Verdict};
 
 const NOTE: &[u8] = b"Firing starts at noon; bring the celadon test tiles.\n";
+const NOTE_NAME: &str = "firing-notes.txt";
+const RECIPE: &[u8] = &[0, 255, 13, 10, 46, 13, 10, 128, 61, 9, 200, 0, 7];
+const RECIPE_NAME: &str = "celadon.bin";
+const RECIPE_TYPE: &str = "application/octet-stream";
+const OUTSIDE: &str = "odile@lanternworks.test";
 const TIME_ZONE: &str = "UTC";
 
 fn subject(context: &Context, topic: &str) -> String {
@@ -28,6 +33,31 @@ async fn send(from: &Account, body: &Value) -> Result<Value, Failure> {
         .json()
 }
 
+async fn attached(account: &Account, message: &str, filename: &str) -> Result<Vec<u8>, Failure> {
+    let path = format!("/v2/mail/messages/{message}");
+    let detail: Value = account
+        .api
+        .get(&path)
+        .await?
+        .expect(StatusCode::OK)?
+        .json()?;
+    let attachments = detail
+        .get("attachments")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let attachment = view::find(&attachments, "filename", filename)
+        .ok_or_else(|| Failure::new(format!("the message holds no attachment {filename}")))?;
+    let id = view::string(attachment, "/id")?;
+    Ok(account
+        .api
+        .get(&format!("{path}/attachments/{id}"))
+        .await?
+        .expect(StatusCode::OK)?
+        .body
+        .to_vec())
+}
+
 async fn sent_and_received(context: &Context) -> Result<(), Failure> {
     let (ana, bo) = (&context.world.accounts[0], &context.world.accounts[1]);
     let topic = subject(context, "Kiln schedule");
@@ -39,7 +69,7 @@ async fn sent_and_received(context: &Context) -> Result<(), Failure> {
             "text": "Firing starts at noon.",
             "html": "<p>Firing starts at <b>noon</b>.</p>",
             "attachments": [{
-                "filename": "firing-notes.txt",
+                "filename": NOTE_NAME,
                 "mediaType": "text/plain",
                 "contentBase64": STANDARD.encode(NOTE),
             }],
@@ -59,6 +89,11 @@ async fn sent_and_received(context: &Context) -> Result<(), Failure> {
         "the Sent copy's Message-ID",
         &view::string(&detail, "/messageIdHeader")?,
         &header,
+    )?;
+    equal(
+        "the Sent copy's attachment",
+        &attached(ana, &copy_id, NOTE_NAME).await?,
+        &NOTE.to_vec(),
     )?;
     if let Some(control) = &context.control {
         let delivered = control.sent().await?;
@@ -90,23 +125,6 @@ async fn sent_and_received(context: &Context) -> Result<(), Failure> {
         "the received text carries the body",
         view::string(&message, "/text")?.contains("Firing starts at noon."),
     )?;
-    let attachments = message
-        .get("attachments")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
-    let attachment = view::find(&attachments, "filename", "firing-notes.txt")
-        .ok_or_else(|| Failure::new("the attachment did not arrive"))?;
-    let attachment_id = view::string(attachment, "/id")?;
-    let bytes = bo
-        .api
-        .get(&format!(
-            "/v2/mail/messages/{received_id}/attachments/{attachment_id}"
-        ))
-        .await?
-        .expect(StatusCode::OK)?
-        .body;
-    equal("the attachment's bytes", &bytes.to_vec(), &NOTE.to_vec())?;
     let raw = bo
         .api
         .get(&format!("/v2/mail/messages/{received_id}/raw"))
@@ -227,6 +245,35 @@ async fn drafts(context: &Context) -> Result<(), Failure> {
     )
 }
 
+async fn thrown_away(context: &Context) -> Result<(), Failure> {
+    let bo = &context.world.accounts[1];
+    let topic = subject(context, "Abandoned order");
+    let saved: Value = bo
+        .api
+        .post(
+            "/v2/mail/drafts",
+            &json!({ "to": [{ "address": OUTSIDE }], "subject": topic, "text": "Never mind." }),
+        )
+        .await?
+        .expect(StatusCode::CREATED)?
+        .json()?;
+    let id = view::string(&saved, "/id")?;
+    bo.api
+        .delete(&format!("/v2/mail/drafts/{id}"))
+        .await?
+        .expect(StatusCode::NO_CONTENT)?;
+    context.message(&bo.api, "trash", &topic).await?;
+    bo.api
+        .post("/v2/mail/messages/delete", &json!({ "ids": [id] }))
+        .await?
+        .expect(StatusCode::NO_CONTENT)?;
+    bo.api
+        .get(&format!("/v2/mail/messages/{id}"))
+        .await?
+        .expect(StatusCode::NOT_FOUND)
+        .map(|_| ())
+}
+
 async fn folders_and_flags(context: &Context) -> Result<(), Failure> {
     let bo = &context.world.accounts[1];
     let topic = subject(context, "Kiln schedule");
@@ -308,9 +355,16 @@ async fn search_and_changes(context: &Context) -> Result<(), Failure> {
         .await?
         .expect(StatusCode::OK)?
         .json()?;
-    holds(
-        "the thread listing holds the conversation",
-        !view::items(&threads)?.is_empty(),
+    let reply = context
+        .message(&ana.api, "inbox", &format!("Re: {topic}"))
+        .await?;
+    let threads = view::items(&threads)?;
+    let thread = view::find(&threads, "id", &view::string(&reply, "/thread")?)
+        .ok_or_else(|| Failure::new("the thread listing lacks the conversation"))?;
+    equal(
+        "the conversation's messages",
+        &thread["messages"],
+        &json!(2),
     )?;
     let changes: Value = ana
         .api
@@ -322,7 +376,7 @@ async fn search_and_changes(context: &Context) -> Result<(), Failure> {
         "the change log records the new mail",
         view::items(&changes)?
             .iter()
-            .any(|item| item.get("kind").and_then(Value::as_str) == Some("created")),
+            .any(|item| item["id"] == reply["id"] && item["kind"] == "created"),
     )
 }
 
@@ -369,6 +423,101 @@ async fn delivery(context: &Context, kind: EventKind, status: &str) -> Result<()
     .await
 }
 
+async fn sent_outside(context: &Context) -> Result<(), Failure> {
+    let ana = &context.world.accounts[0];
+    let control = context
+        .control
+        .as_ref()
+        .ok_or_else(|| Failure::new("no control API"))?;
+    let topic = subject(context, "Glaze recipe");
+    send(
+        ana,
+        &json!({
+            "to": [{ "address": OUTSIDE, "name": "Odile Marchetti" }],
+            "subject": topic,
+            "text": "The recipe is attached.",
+            "attachments": [{
+                "filename": RECIPE_NAME,
+                "mediaType": RECIPE_TYPE,
+                "contentBase64": STANDARD.encode(RECIPE),
+            }],
+        }),
+    )
+    .await?;
+    let sent = eventually("the provider's copy", context.wait, || async {
+        Ok(control
+            .sent()
+            .await?
+            .into_iter()
+            .find(|sent| sent.subject == topic))
+    })
+    .await?;
+    equal(
+        "the recipients the provider was given",
+        &sent.to.iter().filter(|to| to.contains(OUTSIDE)).count(),
+        &1,
+    )?;
+    equal(
+        "the attachments the provider was given",
+        &sent.attachments,
+        &vec![Attachment {
+            filename: RECIPE_NAME.to_owned(),
+            media_type: RECIPE_TYPE.to_owned(),
+            content: STANDARD.encode(RECIPE),
+        }],
+    )
+}
+
+fn inbound_with_recipe(to: &Account, topic: &str, message_id: &str) -> String {
+    STANDARD.encode(format!(
+        "From: Odile Marchetti <{OUTSIDE}>\r\n\
+         To: {}\r\n\
+         Subject: {topic}\r\n\
+         Date: {}\r\n\
+         Message-ID: <{message_id}@lanternworks.test>\r\n\
+         MIME-Version: 1.0\r\n\
+         Content-Type: multipart/mixed; boundary=\"kiln-shelf\"\r\n\
+         \r\n\
+         --kiln-shelf\r\n\
+         Content-Type: text/plain; charset=utf-8\r\n\
+         \r\n\
+         The recipe came back with notes.\r\n\
+         --kiln-shelf\r\n\
+         Content-Type: {RECIPE_TYPE}; name=\"{RECIPE_NAME}\"\r\n\
+         Content-Disposition: attachment; filename=\"{RECIPE_NAME}\"\r\n\
+         Content-Transfer-Encoding: base64\r\n\
+         \r\n\
+         {}\r\n\
+         --kiln-shelf--\r\n",
+        to.email,
+        jiff::Timestamp::now().strftime("%a, %d %b %Y %H:%M:%S +0000"),
+        STANDARD.encode(RECIPE),
+    ))
+}
+
+async fn received_from_outside(context: &Context) -> Result<(), Failure> {
+    let bo = &context.world.accounts[1];
+    let control = context
+        .control
+        .as_ref()
+        .ok_or_else(|| Failure::new("no control API"))?;
+    let topic = subject(context, "Annotated recipe");
+    control
+        .inbound(&Inbound {
+            raw: inbound_with_recipe(bo, &topic, &format!("recipe-{}", context.world.run)),
+            from: OUTSIDE.to_owned(),
+            recipients: vec![bo.email.clone()],
+            verdict: Verdict::Clean,
+        })
+        .await?;
+    let received = context.message(&bo.api, "inbox", &topic).await?;
+    equal(
+        "the received attachment",
+        &attached(bo, &view::string(&received, "/id")?, RECIPE_NAME).await?,
+        &RECIPE.to_vec(),
+    )
+}
+
 fn inbound_raw(to: &Account, topic: &str, message_id: &str) -> String {
     let raw = format!(
         "From: Odile Marchetti <odile@lanternworks.test>\r\n\
@@ -394,7 +543,7 @@ async fn verdict(context: &Context) -> Result<(), Failure> {
     control
         .inbound(&Inbound {
             raw: inbound_raw(bo, &topic, &format!("shelf-{}", context.world.run)),
-            from: "odile@lanternworks.test".to_owned(),
+            from: OUTSIDE.to_owned(),
             recipients: vec![bo.email.clone()],
             verdict: Verdict::Spam,
         })
@@ -412,7 +561,7 @@ async fn redelivery(context: &Context) -> Result<(), Failure> {
     let accepted = control
         .inbound(&Inbound {
             raw: inbound_raw(bo, &topic, &format!("tile-{}", context.world.run)),
-            from: "odile@lanternworks.test".to_owned(),
+            from: OUTSIDE.to_owned(),
             recipients: vec![bo.email.clone()],
             verdict: Verdict::Clean,
         })
@@ -441,6 +590,10 @@ pub async fn run(context: &Context, report: &mut Report) {
         drafts(context).await,
     );
     report.record(
+        "mail: a draft and a message are thrown away",
+        thrown_away(context).await,
+    );
+    report.record(
         "mail: flags, folders and restore",
         folders_and_flags(context).await,
     );
@@ -449,11 +602,24 @@ pub async fn run(context: &Context, report: &mut Report) {
         search_and_changes(context).await,
     );
     let Some(control) = &context.control else {
-        for name in ["delivery events", "spam verdict", "redelivery"] {
+        for name in [
+            "attachments to and from outside",
+            "delivery events",
+            "spam verdict",
+            "redelivery",
+        ] {
             report.skip(&format!("mail: {name}"), "no control API was given");
         }
         return;
     };
+    report.record(
+        "mail: an attachment is sent outside whole",
+        sent_outside(context).await,
+    );
+    report.record(
+        "mail: an attachment from outside arrives whole",
+        received_from_outside(context).await,
+    );
     let features = control.features.clone();
     for (kind, status) in [
         (EventKind::Delivered, "delivered"),

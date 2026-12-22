@@ -36,6 +36,22 @@ async fn cards(context: &Context) -> Result<(), Failure> {
         &"Glaze lab".to_owned(),
     )?;
     let path = format!("/v2/contacts/cards/{id}");
+    let fetched = ana.api.get(&path).await?.expect(StatusCode::OK)?;
+    equal(
+        "the fetched ETag",
+        &fetched.header("etag"),
+        &Some(etag.clone()),
+    )?;
+    let listed: Value = ana
+        .api
+        .get("/v2/contacts/cards?limit=100")
+        .await?
+        .expect(StatusCode::OK)?
+        .json()?;
+    holds(
+        "the listing holds the card",
+        view::find(&view::items(&listed)?, "id", &id).is_some(),
+    )?;
     let updated: Value = ana
         .api
         .send(
@@ -61,6 +77,12 @@ async fn cards(context: &Context) -> Result<(), Failure> {
         )
         .await?
         .expect(StatusCode::PRECONDITION_FAILED)?;
+    let stored: Value = ana.api.get(&path).await?.expect(StatusCode::OK)?.json()?;
+    equal(
+        "the stored organization",
+        &view::string(&stored, "/organization")?,
+        &"Lantern Works Ltd".to_owned(),
+    )?;
     let looked_up: Value = ana
         .api
         .post(
@@ -87,10 +109,17 @@ async fn cards(context: &Context) -> Result<(), Failure> {
         "the search finds the card",
         view::find(&view::items(&found)?, "id", &id).is_some(),
     )?;
-    ana.api
+    let groups: Value = ana
+        .api
         .get("/v2/contacts/groups")
         .await?
-        .expect(StatusCode::OK)?;
+        .expect(StatusCode::OK)?
+        .json()?;
+    equal(
+        "the groups of a new account",
+        &view::items(&groups)?,
+        &Vec::new(),
+    )?;
     let current = view::string(&updated, "/etag")?;
     ana.api
         .send(
@@ -101,6 +130,7 @@ async fn cards(context: &Context) -> Result<(), Failure> {
         )
         .await?
         .expect(StatusCode::NO_CONTENT)?;
+    ana.api.get(&path).await?.expect(StatusCode::NOT_FOUND)?;
     let changes: Value = ana
         .api
         .get(&format!("/v2/contacts/changes?since={}", context.started))

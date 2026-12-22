@@ -30,6 +30,7 @@ thiserror.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "time", "sync", "process", "fs", "signal"] }
 tracing.workspace = true
 tracing-subscriber = { workspace = true, features = ["env-filter"] }
+url.workspace = true
 uuid = { workspace = true, features = ["v4"] }
 
 [lints]

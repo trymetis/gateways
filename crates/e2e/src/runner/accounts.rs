@@ -1,10 +1,17 @@
-use reqwest::StatusCode;
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
+use reqwest::{Method, StatusCode, Url};
 use serde_json::{Value, json};
 
 use super::check::{Failure, Report, equal, holds};
 use super::context::Context;
-use super::setup;
+use super::http::Body;
+use super::setup::{self, Account};
 use super::view;
+
+const NEW_PASSWORD: &str = "harbour-saffron-loom-2291";
+const AVATAR: &[u8] =
+    b"RIFF\x16\x00\x00\x00WEBPVP8 \x0a\x00\x00\x00\x10\x02\x00\x9d\x01\x2a\x80\x00\x80\x00";
 
 async fn profile(context: &Context) -> Result<(), Failure> {
     let ana = &context.world.accounts[0];
@@ -23,11 +30,168 @@ async fn profile(context: &Context) -> Result<(), Failure> {
         "the avatar is a data URL",
         view::string(&patched, "/image")?.starts_with("data:"),
     )?;
+    equal(
+        "the stored display name",
+        &own(ana, "/displayName").await?,
+        &"Ana Rivas-Okafor".to_owned(),
+    )?;
+    ana.api
+        .send(
+            Method::PUT,
+            "/v2/account/avatar",
+            Body::Bytes(AVATAR.to_vec(), "image/webp".to_owned()),
+            &[],
+        )
+        .await?
+        .expect(StatusCode::NO_CONTENT)?;
+    equal(
+        "the uploaded avatar",
+        &own(ana, "/image").await?,
+        &format!("data:image/webp;base64,{}", STANDARD.encode(AVATAR)),
+    )?;
     ana.api
         .delete("/v2/account/avatar")
         .await?
-        .expect(StatusCode::NO_CONTENT)
+        .expect(StatusCode::NO_CONTENT)?;
+    holds(
+        "the generated avatar is back",
+        !own(ana, "/image").await?.starts_with("data:image/webp"),
+    )
+}
+
+async fn own(account: &Account, field: &str) -> Result<String, Failure> {
+    let profile: Value = account
+        .api
+        .get("/v2/account")
+        .await?
+        .expect(StatusCode::OK)?
+        .json()?;
+    view::string(&profile, field)
+}
+
+async fn discovery(context: &Context) -> Result<(), Failure> {
+    let api = &context.world.api;
+    let metadata: Value = api
+        .get("/.well-known/oauth-authorization-server")
+        .await?
+        .expect(StatusCode::OK)?
+        .json()?;
+    for (field, path) in [
+        ("/authorization_endpoint", "/oauth/authorize"),
+        ("/token_endpoint", "/oauth/token"),
+        ("/revocation_endpoint", "/oauth/revoke"),
+        ("/jwks_uri", "/.well-known/jwks.json"),
+    ] {
+        equal(field, &view::string(&metadata, field)?, &api.url(path))?;
+    }
+    let jwks: Value = api
+        .get("/.well-known/jwks.json")
+        .await?
+        .expect(StatusCode::OK)?
+        .json()?;
+    equal(
+        "the first key's curve",
+        &jwks["keys"][0]["crv"],
+        &json!("Ed25519"),
+    )
+}
+
+fn between<'a>(page: &'a str, start: &str, end: char) -> Option<&'a str> {
+    let from = page.find(start)?;
+    page.get(from..)?.split(end).next()
+}
+
+async fn password(context: &Context, name: &str) -> Result<(), Failure> {
+    let world = &context.world;
+    let link: Value = world
+        .admin
+        .post(&format!("/v2/admin/accounts/{name}/link"), &json!({}))
+        .await?
+        .expect(StatusCode::OK)?
+        .json()?;
+    let link = view::string(&link, "/url")?;
+    let token = link
+        .split_once("token=")
+        .map(|(_, token)| token.to_owned())
+        .ok_or_else(|| Failure::new("the password link carries no token"))?;
+    let page = world
+        .api
+        .get(&format!("/account/password?token={token}"))
+        .await?
+        .expect(StatusCode::OK)?;
+    let page = String::from_utf8_lossy(&page.body).into_owned();
+    holds(
+        "the password page holds the link's token",
+        page.contains(&token),
+    )?;
+    let font = between(&page, "/fonts/", '"')
+        .ok_or_else(|| Failure::new("the password page names no font"))?;
+    let font = world.api.get(font).await?.expect(StatusCode::OK)?;
+    equal(
+        "the font's type",
+        &font.header("content-type"),
+        &Some("font/woff2".to_owned()),
+    )?;
+    holds("the font is a WOFF2 file", font.body.starts_with(b"wOF2"))?;
+    let form = [
+        ("name", name),
+        ("token", token.as_str()),
+        ("password", NEW_PASSWORD),
+    ];
+    world
+        .api
+        .form("/account/password", &form)
+        .await?
+        .expect(StatusCode::OK)?;
+    setup::authorize(
+        &world.api,
+        &world.client,
+        name,
+        NEW_PASSWORD,
+        &world.resources.join(" "),
+    )
+    .await?;
+    world
+        .api
+        .form("/account/password", &form)
+        .await?
+        .expect(StatusCode::BAD_REQUEST)
         .map(|_| ())
+}
+
+async fn revocation(context: &Context, account: &Account) -> Result<(), Failure> {
+    let world = &context.world;
+    world
+        .api
+        .form(
+            "/oauth/revoke",
+            &[
+                ("token", account.token.access_token.as_str()),
+                ("client_id", world.client.id.as_str()),
+                ("client_secret", world.client.secret.as_str()),
+            ],
+        )
+        .await?
+        .expect(StatusCode::OK)?;
+    account
+        .api
+        .get("/v2/account")
+        .await?
+        .expect(StatusCode::UNAUTHORIZED)
+        .map(|_| ())
+}
+
+async fn credentials(context: &Context) -> Result<(), Failure> {
+    let world = &context.world;
+    let name = format!("cleo.{}", world.run);
+    let account = setup::account(world, &name, "Cleo Marsh").await?;
+    let checked = async {
+        revocation(context, &account).await?;
+        password(context, &name).await
+    }
+    .await;
+    let removed = setup::remove(world, &account).await;
+    checked.and(removed)
 }
 
 async fn tokens(context: &Context) -> Result<(), Failure> {
@@ -102,9 +266,16 @@ async fn admin(context: &Context) -> Result<(), Failure> {
         .await?
         .expect(StatusCode::OK)?
         .json()?;
-    holds(
-        "the client list holds the e2e client",
-        view::find(&view::items(&clients)?, "id", &world.client.id).is_some(),
+    let clients = view::items(&clients)?;
+    let client = view::find(&clients, "id", &world.client.id)
+        .ok_or_else(|| Failure::new("the client list lacks the e2e client"))?;
+    let host = Url::parse(&world.client.redirect_uri)
+        .ok()
+        .and_then(|url| url.host_str().map(str::to_owned));
+    equal(
+        "the changed client",
+        &json!([client["domain"], client["redirectUri"], client["push"]]),
+        &json!([host, world.client.redirect_uri, true]),
     )
 }
 
@@ -118,38 +289,63 @@ pub async fn run(context: &Context, report: &mut Report) {
         "accounts: the admin lists accounts and clients",
         admin(context).await,
     );
+    report.record(
+        "accounts: the discovery documents name the gateway",
+        discovery(context).await,
+    );
+    report.record(
+        "accounts: a token is revoked and a password link is spent once",
+        credentials(context).await,
+    );
+}
+
+async fn client_removed(context: &Context) -> Result<(), Failure> {
+    let world = &context.world;
+    world
+        .admin
+        .delete(&format!("/v2/admin/clients/{}", world.client.id))
+        .await?
+        .expect(StatusCode::NO_CONTENT)?;
+    let clients: Value = world
+        .admin
+        .get("/v2/admin/clients")
+        .await?
+        .expect(StatusCode::OK)?
+        .json()?;
+    holds(
+        "the deleted client is off the list",
+        view::find(&view::items(&clients)?, "id", &world.client.id).is_none(),
+    )?;
+    world
+        .client_api
+        .get("/v2/subscriptions")
+        .await?
+        .expect(StatusCode::UNAUTHORIZED)?;
+    world
+        .api
+        .form(
+            "/oauth/token",
+            &[
+                ("grant_type", "client_credentials"),
+                ("client_id", world.client.id.as_str()),
+                ("client_secret", world.client.secret.as_str()),
+            ],
+        )
+        .await?
+        .expect(StatusCode::UNAUTHORIZED)
+        .map(|_| ())
 }
 
 pub async fn clean_up(context: &Context, report: &mut Report) {
     let world = &context.world;
     let mut result = Ok(());
     for account in &world.accounts {
-        let step = async {
-            world
-                .admin
-                .delete(&format!("/v2/admin/accounts/{}", account.name))
-                .await?
-                .expect(StatusCode::NO_CONTENT)?;
-            world
-                .admin
-                .post(
-                    &format!("/v2/admin/accounts/{}/purge", account.name),
-                    &json!({}),
-                )
-                .await?
-                .expect(StatusCode::NO_CONTENT)
-                .map(|_| ())
-        }
-        .await;
+        let step = setup::remove(world, account).await;
         if result.is_ok() {
             result = step;
         }
     }
-    let deleted = world
-        .admin
-        .delete(&format!("/v2/admin/clients/{}", world.client.id))
-        .await
-        .and_then(|answer| answer.expect(StatusCode::NO_CONTENT).map(|_| ()));
+    let deleted = client_removed(context).await;
     if result.is_ok() {
         result = deleted;
     }

@@ -153,6 +153,20 @@ impl Api {
             .await
     }
 
+    pub async fn form(&self, path: &str, fields: &[(&str, &str)]) -> Result<Answer, Failure> {
+        let body = url::form_urlencoded::Serializer::new(String::new())
+            .extend_pairs(fields)
+            .finish();
+        let media_type = "application/x-www-form-urlencoded".to_owned();
+        self.send(
+            Method::POST,
+            path,
+            Body::Bytes(body.into_bytes(), media_type),
+            &[],
+        )
+        .await
+    }
+
     pub async fn put(&self, path: &str, body: &Value) -> Result<Answer, Failure> {
         self.send(Method::PUT, path, Body::Json(body.clone()), &[])
             .await

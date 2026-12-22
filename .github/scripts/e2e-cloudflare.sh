@@ -19,7 +19,7 @@ cargo install -q worker-build --version 0.9.0 --locked
     --var "GATEWAY_SIGNING_KEYS:$GATEWAY_SIGNING_KEYS" > "$e2e_logs/gateway.log" 2>&1 &
 )
 target/debug/local-cloudflare --worker-url "$gateway_url" --domain "$DOMAIN" \
-  --control-listen 127.0.0.1:4031 > "$e2e_logs/local.log" 2>&1 &
+  --saved "$root/crates/gateway-cloudflare/.wrangler" --control-listen 127.0.0.1:4031 > "$e2e_logs/local.log" 2>&1 &
 
 emit GATEWAY_URL "$gateway_url"
 emit CONTROL_URL http://127.0.0.1:4031

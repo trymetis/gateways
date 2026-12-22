@@ -33,6 +33,11 @@ pub enum PlatformError {
     Random(#[source] BackendError),
 }
 
+#[must_use]
+pub fn storable(at: Timestamp) -> Timestamp {
+    Timestamp::from_microsecond(at.as_microsecond()).unwrap_or(at)
+}
+
 #[async_trait]
 pub trait Platform: Send + Sync {
     fn now(&self) -> Timestamp;
@@ -40,3 +45,6 @@ pub trait Platform: Send + Sync {
     async fn post(&self, request: OutboundRequest) -> Result<OutboundResponse, PlatformError>;
     fn defer(&self, task: Task);
 }
+
+#[cfg(test)]
+mod tests;

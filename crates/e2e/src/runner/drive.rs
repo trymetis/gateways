@@ -38,6 +38,16 @@ async fn upload(
         .ok_or_else(|| Failure::new("the upload has no target"))?;
     let parts = match view::string(&target, "/kind")?.as_str() {
         "single" => {
+            account
+                .api
+                .send(
+                    Method::PUT,
+                    &format!("/v2/drive/uploads/{id}/parts/1"),
+                    Body::Bytes(CONTENT.to_vec(), "application/octet-stream".to_owned()),
+                    &[],
+                )
+                .await?
+                .expect(StatusCode::CONFLICT)?;
             let mut request = context
                 .world
                 .api
@@ -129,6 +139,13 @@ async fn download(context: &Context, account: &Account, id: &str) -> Result<Vec<
         .await?
         .expect(StatusCode::OK)?
         .json()?;
+    let relayed = account
+        .api
+        .get(&format!("/v2/drive/entries/{id}/content"))
+        .await?
+        .expect(StatusCode::OK)?
+        .body
+        .to_vec();
     if view::string(&target, "/kind")? == "link" {
         let response = context
             .world
@@ -139,19 +156,25 @@ async fn download(context: &Context, account: &Account, id: &str) -> Result<Vec<
             .await
             .map_err(|error| Failure::new(format!("the download link failed: {error}")))?;
         holds("the download link answers", response.status().is_success())?;
-        return response
+        let linked = response
             .bytes()
             .await
-            .map(|bytes| bytes.to_vec())
-            .map_err(|error| Failure::new(format!("the download cannot be read: {error}")));
+            .map_err(|error| Failure::new(format!("the download cannot be read: {error}")))?;
+        equal("the link's bytes", &linked.to_vec(), &relayed)?;
     }
-    Ok(account
+    Ok(relayed)
+}
+
+async fn used(account: &Account) -> Result<u64, Failure> {
+    let quota: Value = account
         .api
-        .get(&format!("/v2/drive/entries/{id}/content"))
+        .get("/v2/drive/quota")
         .await?
         .expect(StatusCode::OK)?
-        .body
-        .to_vec())
+        .json()?;
+    quota["used"]
+        .as_u64()
+        .ok_or_else(|| Failure::new(format!("the quota names no used bytes: {quota}")))
 }
 
 async fn files(context: &Context) -> Result<(), Failure> {
@@ -167,9 +190,12 @@ async fn files(context: &Context) -> Result<(), Failure> {
         .expect(StatusCode::CREATED)?
         .json()?;
     let folder_id = view::string(&folder, "/id")?;
+    let before = used(ana).await?;
     let file = upload(context, ana, &format!("cone6-{run}.txt"), &folder_id).await?;
     let file_id = view::string(&file, "/id")?;
     equal("the stored size", &file["size"], &json!(CONTENT.len()))?;
+    let after = before + u64::try_from(CONTENT.len()).unwrap_or(u64::MAX);
+    equal("the bytes used after the upload", &used(ana).await?, &after)?;
     equal(
         "the downloaded bytes",
         &download(context, ana, &file_id).await?,
@@ -195,6 +221,13 @@ async fn files(context: &Context) -> Result<(), Failure> {
         .expect(StatusCode::OK)?
         .json()?;
     equal("the moved parent", &renamed["parent"], &Value::Null)?;
+    let fetched: Value = ana
+        .api
+        .get(&format!("/v2/drive/entries/{file_id}"))
+        .await?
+        .expect(StatusCode::OK)?
+        .json()?;
+    equal("the fetched name", &fetched["name"], &renamed["name"])?;
     let copy: Value = ana
         .api
         .post(
@@ -222,15 +255,10 @@ async fn files(context: &Context) -> Result<(), Failure> {
         "the search finds the renamed file",
         view::find(&view::items(&found)?, "id", &file_id).is_some(),
     )?;
-    let quota: Value = ana
-        .api
-        .get("/v2/drive/quota")
-        .await?
-        .expect(StatusCode::OK)?
-        .json()?;
-    holds(
-        "the quota counts the files",
-        quota["used"].as_u64().is_some_and(|used| used > 0),
+    equal(
+        "the bytes used after a copy, which stores none",
+        &used(ana).await?,
+        &after,
     )?;
     ana.api
         .delete(&format!("/v2/drive/entries/{file_id}"))

@@ -2,6 +2,8 @@ use std::collections::{BTreeMap, HashMap};
 
 use bytes::Bytes;
 
+use crate::local::mime::Attachment;
+
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum PageError {
     #[error("no received email has the id {0}")]
@@ -20,6 +22,7 @@ pub struct SentEmail {
     pub subject: String,
     pub html: Option<String>,
     pub text: Option<String>,
+    pub attachments: Vec<Attachment>,
     pub tags: BTreeMap<String, String>,
     pub headers: Vec<(String, String)>,
     pub created_at: String,

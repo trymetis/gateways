@@ -25,6 +25,7 @@ The gateways are described in [resend.md](resend.md), [ses.md](ses.md) and [clou
   - It creates its own OAuth client, sets its domain, redirect URI and push flag, takes a client token, reads `/v2/capabilities`, and runs only the suites for the resources the gateway serves.
   - It creates two accounts with a run id in their names, signs each in through the sign-in and consent pages over HTTP, and removes the accounts and the client at the end.
 - **Mail is tested by sending between the run's own accounts**, so the provider's delivery brings it back; against a real deployment the real provider does it, and against a local the local loops it back.
+- **An attachment is checked at each side of the provider, not through the loop**: the bytes the provider was given for a send to an outside address, the bytes in the sender's Sent copy, and the bytes received in a mail from outside.
 - **Checks only a provider can start run through the control API**, given with `--control`: `GET /features`, `GET /sent`, `POST /inbound`, `POST /inbound/{id}/redeliver` and `POST /sent/{id}/events`.
   - Each local answers `/features` with what its provider can do, and the runner skips the rest, so a delivery event is never expected from the Worker.
   - Without `--control` the runner runs the provider-free suites only.
@@ -38,6 +39,8 @@ The gateways are described in [resend.md](resend.md), [ses.md](ses.md) and [clou
   - Floci has no inbound mail, so a delivery is the raw message in S3 plus an asynchronous invocation with the SES receipt event.
   - Floci emits only `Send` for ordinary recipients, so the local publishes the `Delivery` event for looped mail itself, with the tags message insights return.
 - **The Cloudflare local reads the Worker's sends from wrangler's Local Explorer API** and delivers mail through `/cdn-cgi/local/email`, prepending Email Routing's `Authentication-Results` header.
+  - The API lists an attachment's name, type and size only; its bytes come from the file wrangler saves, found by message id and number under `--saved`, because the folder is wrangler's own choice.
+  - Mail looped back between two accounts carries no attachments.
 - **Every step longer than one command lives in `.github/scripts`, so a developer starts the same stack on their own machine as CI does.**
   - A script writes the variables the next step needs to `$GITHUB_ENV` in CI and to its output elsewhere, so `set -a; source <(.github/scripts/e2e-keys.sh)` loads them in a shell.
   - Logs go to the workspace root and state to `$RUNNER_TEMP/metis-e2e`, or the system temporary directory outside CI.

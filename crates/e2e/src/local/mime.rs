@@ -1,6 +1,10 @@
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
 use mail_builder::MessageBuilder;
 use mail_builder::headers::address::Address;
 use mail_builder::headers::raw::Raw;
+
+use crate::control;
 
 const MESSAGE_ID: &str = "Message-ID";
 
@@ -16,6 +20,16 @@ pub struct Attachment {
     pub filename: Option<String>,
     pub content_type: String,
     pub content_id: Option<String>,
+}
+
+impl Attachment {
+    pub fn captured(&self) -> control::Attachment {
+        control::Attachment {
+            filename: self.filename.clone().unwrap_or_default(),
+            media_type: self.content_type.clone(),
+            content: STANDARD.encode(&self.content),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy)]

@@ -1,4 +1,5 @@
 use std::net::SocketAddr;
+use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::Parser;
@@ -20,6 +21,9 @@ struct Arguments {
     #[doc = "The gateway's mail domain; sends to it come back as received mail."]
     #[arg(long, env = "LOCAL_CLOUDFLARE_DOMAIN")]
     domain: String,
+    #[doc = "Folder wrangler dev saves the files of sent mail under."]
+    #[arg(long, env = "LOCAL_CLOUDFLARE_SAVED")]
+    saved: PathBuf,
     #[doc = "Address the e2e control API listens on."]
     #[arg(
         long,
@@ -40,6 +44,7 @@ async fn main() -> ExitCode {
     let settings = Settings {
         worker_url: arguments.worker_url,
         domain: arguments.domain,
+        saved: arguments.saved,
         control_listen: arguments.control_listen,
     };
     match cloudflare::run(settings).await {

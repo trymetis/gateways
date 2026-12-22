@@ -3,10 +3,11 @@ use std::collections::BTreeMap;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use jiff::Timestamp;
+use metis_gateway_contract::mail::parse_mail;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::control::{EventKind, Sent, Verdict};
+use crate::control::{Attachment, EventKind, Sent, Verdict};
 use crate::local::mime;
 
 const MESSAGE_ID_HOST: &str = "email.amazonses.com";
@@ -48,6 +49,25 @@ fn listed(raw: Option<&[u8]>, name: &str, given: &[String]) -> Vec<String> {
         .map_or_else(Vec::new, |list| mime::addresses(&list))
 }
 
+fn attachments(raw: &[u8]) -> Vec<Attachment> {
+    parse_mail(raw).map_or_else(
+        |_| Vec::new(),
+        |mail| {
+            mail.attachments
+                .iter()
+                .map(|attachment| Attachment {
+                    filename: attachment
+                        .filename
+                        .as_ref()
+                        .map_or_default(|name| name.as_str().to_owned()),
+                    media_type: attachment.media_type.as_str().to_owned(),
+                    content: STANDARD.encode(&attachment.bytes),
+                })
+                .collect()
+        },
+    )
+}
+
 impl Captured {
     pub fn raw(&self) -> Option<Vec<u8>> {
         let data = self.raw_data.as_ref()?;
@@ -75,6 +95,7 @@ impl Captured {
             to: listed(raw.as_deref(), "to", &self.destination.to),
             cc: listed(raw.as_deref(), "cc", &self.destination.cc),
             bcc: self.destination.bcc.clone(),
+            attachments: raw.as_deref().map_or_default(attachments),
             subject: self
                 .subject
                 .clone()
