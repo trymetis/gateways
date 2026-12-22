@@ -391,25 +391,23 @@ impl Events {
             };
             let account = AccountId::try_from(tag.clone())?;
             let mail = self.gateway.mail.as_ref().ok_or(EventError::NoMail)?;
-            let Some(message) = mail
-                .find_by_provider_id(&account, &sending.mail.message_id)
-                .await?
-            else {
-                tracing::debug!(email = %sending.mail.message_id, "a sending event names no stored message");
-                continue;
-            };
             let at = sending.at().unwrap_or_else(|| self.gateway.platform.now());
-            mail.set_delivery(
-                &account,
-                &message,
-                Delivery {
-                    status,
-                    detail: sending.detail(),
-                    at,
-                },
-            )
-            .await?;
-            tracing::info!(account = %account, mail = %message, ?status, "a delivery status was recorded");
+            let delivery = Delivery {
+                status,
+                detail: sending.detail(),
+                at,
+            };
+            match mail
+                .record_delivery(&account, &sending.mail.message_id, delivery)
+                .await?
+            {
+                Some(message) => {
+                    tracing::info!(account = %account, mail = %message, ?status, "a delivery status was recorded");
+                }
+                None => {
+                    tracing::debug!(email = %sending.mail.message_id, ?status, "a sending event waits for its message to be stored");
+                }
+            }
         }
         Ok(())
     }

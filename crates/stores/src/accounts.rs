@@ -264,3 +264,6 @@ impl Accounts for LocalAccounts {
         self.sql.accounts().clear_avatar(account).await
     }
 }
+
+#[cfg(test)]
+mod tests;

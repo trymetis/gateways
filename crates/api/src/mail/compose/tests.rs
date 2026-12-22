@@ -73,7 +73,7 @@ fn a_composed_message_reads_back_with_every_field() {
                 id("<kiln-7@lanternworks.net>")
             ],
             Some(id("<019cb-draft@quillfeather.org>")),
-            at("2026-03-04T12:00:00Z"),
+            Some(at("2026-03-04T12:00:00Z")),
             (
                 Some("firing-log.csv".to_owned()),
                 "text/csv".to_owned(),

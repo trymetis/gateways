@@ -595,6 +595,7 @@ impl SqlDrive<'_> {
         if !complete(&upload, parts, &recorded) {
             return Err(DriveError::UploadIncomplete);
         }
+        self.folder(account, upload.parent.as_ref()).await?;
         let created = Entry {
             id: entry_id.clone(),
             name: upload.name.clone(),

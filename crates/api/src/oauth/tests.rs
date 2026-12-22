@@ -689,3 +689,22 @@ fn a_client_without_a_redirect_cannot_start_sign_in() {
         (400, true)
     );
 }
+
+#[test]
+fn using_another_account_ends_the_sign_in_with_a_cookie_browsers_accept() {
+    let (gateway, _) = setup();
+    let cookie = cookie_of(&sign_in(&gateway, "mail"));
+    let mut form = params("mail", "kiln-81");
+    form.push(("action", "switch"));
+    let ended = call(
+        &gateway,
+        form_request("/oauth/authorize", &form, Some(&cookie)),
+    )
+    .header("set-cookie")
+    .unwrap();
+    assert_eq!(
+        ["=;", "Secure", "Path=/", "Max-Age=0"].map(|part| ended.contains(part)),
+        [true; 4],
+        "{ended}"
+    );
+}

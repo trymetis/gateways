@@ -22,8 +22,8 @@ use metis_gateway_contract::calendar::TimeZoneName;
 use metis_gateway_contract::change::{Change, ItemChange, LocatedKind};
 use metis_gateway_contract::id::{AccountId, AttachmentId, MessageId, ThreadId};
 use metis_gateway_contract::mail::{
-    Flags, Folder, HeaderName, Mail, MailTerm, Message, MessageIdHeader, MessageIds,
-    MessageSummary, Placement, ThreadSummary,
+    Flags, Folder, HeaderName, Mail, MailError, MailTerm, Message, MessageFolder, MessageIdHeader,
+    MessageIds, MessageSummary, Placement, ThreadSummary,
 };
 use metis_gateway_contract::search::parse_search;
 use serde::{Deserialize, Serialize};
@@ -358,14 +358,52 @@ pub struct MessagePatch {
     folder: Option<FolderName>,
 }
 
+#[derive(Debug, Serialize, ToSchema)]
+pub struct MissingIds {
+    pub missing: Vec<String>,
+}
+
+impl From<Vec<MessageId>> for MissingIds {
+    fn from(missing: Vec<MessageId>) -> Self {
+        Self {
+            missing: missing.into_iter().map(String::from).collect(),
+        }
+    }
+}
+
+struct Found {
+    placed: Vec<MessageFolder>,
+    missing: Vec<MessageId>,
+}
+
+async fn find(store: &dyn Mail, account: &AccountId, ids: &MessageIds) -> Result<Found, ApiError> {
+    let placed = store.folders(account, ids).await?;
+    let missing = ids
+        .as_slice()
+        .iter()
+        .filter(|id| !placed.iter().any(|placed| &placed.id == *id))
+        .cloned()
+        .collect();
+    Ok(Found { placed, missing })
+}
+
+fn present(missing: &[MessageId]) -> Result<(), ApiError> {
+    if missing.is_empty() {
+        Ok(())
+    } else {
+        Err(MailError::NotFound.into())
+    }
+}
+
 async fn apply(
     gateway: &Arc<Gateway>,
     store: &dyn Mail,
     account: &AccountId,
     ids: &MessageIds,
     patch: &MessagePatch,
-) -> Result<(), ApiError> {
+) -> Result<Vec<MessageId>, ApiError> {
     let now = gateway.platform.now();
+    let Found { placed, missing } = find(store, account, ids).await?;
     let mut changes = Vec::new();
     if patch.read.is_some() || patch.starred.is_some() {
         store
@@ -379,7 +417,7 @@ async fn apply(
             )
             .await?;
         if patch.folder.is_none() {
-            for placed in store.folders(account, ids).await? {
+            for placed in placed {
                 changes.push(moved(placed.id, placed.folder, placed.folder, now));
             }
         }
@@ -390,7 +428,8 @@ async fn apply(
             changes.push(moved(placed.id, folder, placed.folder, now));
         }
     }
-    notify::record(gateway, account, changes).await
+    notify::record(gateway, account, changes).await?;
+    Ok(missing)
 }
 
 #[utoipa::path(
@@ -413,7 +452,7 @@ pub async fn patch_message(
     JsonBody(patch): JsonBody<MessagePatch>,
 ) -> Result<StatusCode, ApiError> {
     let ids = one(parsed("id", &id)?)?;
-    apply(&gateway, store.as_ref(), &account, &ids, &patch).await?;
+    present(&apply(&gateway, store.as_ref(), &account, &ids, &patch).await?)?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -427,7 +466,7 @@ pub struct BatchUpdate {
     post,
     path = "/v2/mail/messages/batch",
     request_body = BatchUpdate,
-    responses((status = 204, description = "The messages are changed")),
+    responses((status = 200, description = "The messages are changed; the answer lists the ids no message has", body = MissingIds)),
     security(("account" = [])),
     tag = "mail"
 )]
@@ -436,10 +475,10 @@ pub async fn batch_update(
     State(store): State<Arc<dyn Mail>>,
     Account(account): Account,
     JsonBody(batch): JsonBody<BatchUpdate>,
-) -> Result<StatusCode, ApiError> {
+) -> Result<Json<MissingIds>, ApiError> {
     let ids = ids_of("ids", batch.ids)?;
-    apply(&gateway, store.as_ref(), &account, &ids, &batch.update).await?;
-    Ok(StatusCode::NO_CONTENT)
+    let missing = apply(&gateway, store.as_ref(), &account, &ids, &batch.update).await?;
+    Ok(Json(missing.into()))
 }
 
 async fn remove(
@@ -447,11 +486,10 @@ async fn remove(
     store: &dyn Mail,
     account: &AccountId,
     ids: MessageIds,
-) -> Result<(), ApiError> {
+) -> Result<Vec<MessageId>, ApiError> {
     let now = gateway.platform.now();
-    let (trashed, kept): (Vec<_>, Vec<_>) = store
-        .folders(account, &ids)
-        .await?
+    let Found { placed, missing } = find(store, account, &ids).await?;
+    let (trashed, kept): (Vec<_>, Vec<_>) = placed
         .into_iter()
         .partition(|placed| placed.folder == Folder::Trash);
     let mut changes = Vec::new();
@@ -476,7 +514,8 @@ async fn remove(
             changes.push(moved(placed.id, Folder::Trash, placed.folder, now));
         }
     }
-    notify::record(gateway, account, changes).await
+    notify::record(gateway, account, changes).await?;
+    Ok(missing)
 }
 
 #[utoipa::path(
@@ -496,7 +535,7 @@ pub async fn delete_message(
     Account(account): Account,
     Segments(id): Segments<String>,
 ) -> Result<StatusCode, ApiError> {
-    remove(&gateway, store.as_ref(), &account, one(parsed("id", &id)?)?).await?;
+    present(&remove(&gateway, store.as_ref(), &account, one(parsed("id", &id)?)?).await?)?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -509,7 +548,7 @@ pub struct DeleteMany {
     post,
     path = "/v2/mail/messages/delete",
     request_body = DeleteMany,
-    responses((status = 204, description = "Each message moved to Trash, or deleted for good from Trash")),
+    responses((status = 200, description = "Each message moved to Trash, or deleted for good from Trash; the answer lists the ids no message has", body = MissingIds)),
     security(("account" = [])),
     tag = "mail"
 )]
@@ -518,9 +557,9 @@ pub async fn delete_many(
     State(store): State<Arc<dyn Mail>>,
     Account(account): Account,
     JsonBody(body): JsonBody<DeleteMany>,
-) -> Result<StatusCode, ApiError> {
-    remove(&gateway, store.as_ref(), &account, ids_of("ids", body.ids)?).await?;
-    Ok(StatusCode::NO_CONTENT)
+) -> Result<Json<MissingIds>, ApiError> {
+    let missing = remove(&gateway, store.as_ref(), &account, ids_of("ids", body.ids)?).await?;
+    Ok(Json(missing.into()))
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -546,18 +585,19 @@ pub async fn restore(
     Segments(id): Segments<String>,
 ) -> Result<Json<Restored>, ApiError> {
     let id: MessageId = parsed("id", &id)?;
-    let target = match gateway.changes.latest_message(&account, &id).await? {
-        Some(ItemChange {
-            kind:
-                LocatedKind::Updated {
-                    location: Folder::Trash,
-                    previous,
-                },
-            ..
-        }) if previous != Folder::Trash => previous,
-        _ => Folder::Inbox,
+    let ids = one(id.clone())?;
+    let placed = store
+        .folders(&account, &ids)
+        .await?
+        .into_iter()
+        .next()
+        .ok_or(MailError::NotFound)?;
+    let left = if placed.folder == Folder::Trash {
+        gateway.changes.folder_before_trash(&account, &id).await?
+    } else {
+        None
     };
-    let ids = one(id)?;
+    let target = left.unwrap_or(Folder::Inbox);
     let now = gateway.platform.now();
     let changes = store
         .move_to(&account, &ids, target)
@@ -903,6 +943,13 @@ async fn outgoing(
     })
 }
 
+fn sendable(outgoing: &Outgoing) -> Result<Bytes, ApiError> {
+    if outgoing.to.is_empty() && outgoing.cc.is_empty() && outgoing.bcc.is_empty() {
+        return Err(ApiError::bad_request("a message needs a recipient"));
+    }
+    raw_of(outgoing)
+}
+
 fn raw_of(outgoing: &Outgoing) -> Result<Bytes, ApiError> {
     compose(outgoing).map_err(|error| ApiError::unavailable(&error))
 }
@@ -1088,7 +1135,7 @@ pub async fn send_draft(
     Segments(id): Segments<String>,
 ) -> Result<Json<SendResult>, ApiError> {
     let id = draft_id(store.as_ref(), &account, &id).await?;
-    let raw = raw_of(&stored_draft(&gateway, store.as_ref(), &account, &id).await?)?;
+    let raw = sendable(&stored_draft(&gateway, store.as_ref(), &account, &id).await?)?;
     let sent = store
         .send(&account, raw, sent_placement(), Some(&id))
         .await?;
@@ -1125,7 +1172,7 @@ pub async fn send(
     Account(account): Account,
     JsonBody(draft): JsonBody<Draft>,
 ) -> Result<Json<SendResult>, ApiError> {
-    let raw = raw_of(&outgoing(&gateway, store.as_ref(), &account, draft).await?)?;
+    let raw = sendable(&outgoing(&gateway, store.as_ref(), &account, draft).await?)?;
     let sent = store.send(&account, raw, sent_placement(), None).await?;
     if let Some(copy) = &sent.id {
         let now = gateway.platform.now();

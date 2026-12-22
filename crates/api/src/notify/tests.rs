@@ -161,3 +161,42 @@ fn every_change_is_written_to_the_change_log() {
     block_on(record(&gateway, &account, vec![arrival()])).unwrap();
     assert_eq!(fakes.changes.all(), vec![arrival()]);
 }
+
+#[test]
+fn a_failed_delivery_is_missed_since_its_first_change() {
+    let (gateway, fakes) = gateway();
+    let (account, client) = signed_in_account(&fakes);
+    watcher(&fakes, &account, &client);
+    block_on(record(&gateway, &account, vec![arrival()])).unwrap();
+    fakes.platform.run_deferred();
+    fakes.platform.answer(Ok(500));
+    let earlier = Change::Mail(ItemChange {
+        id: id("message-8"),
+        kind: LocatedKind::Created(Folder::Inbox),
+        at: at("2026-03-04T11:59:59Z"),
+    });
+    block_on(record(&gateway, &account, vec![arrival(), earlier])).unwrap();
+    fakes.platform.run_deferred();
+    assert_eq!(
+        fakes.subscriptions.all().first().unwrap().failing_since,
+        Some(at("2026-03-04T11:59:59Z"))
+    );
+}
+
+#[test]
+fn a_delivery_beside_a_failed_one_leaves_it_to_be_told() {
+    let (gateway, fakes) = gateway();
+    let (account, client) = signed_in_account(&fakes);
+    watcher(&fakes, &account, &client);
+    block_on(record(&gateway, &account, vec![arrival()])).unwrap();
+    fakes.platform.run_deferred();
+    fakes.platform.answer(Ok(500));
+    fakes.platform.answer(Ok(200));
+    block_on(record(&gateway, &account, vec![arrival()])).unwrap();
+    block_on(record(&gateway, &account, vec![arrival()])).unwrap();
+    fakes.platform.run_deferred();
+    assert_eq!(
+        fakes.subscriptions.all().first().unwrap().failing_since,
+        Some(at("2026-03-04T12:00:00Z"))
+    );
+}

@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 
+use jiff::Timestamp;
 use metis_gateway_contract::address::{HeaderText, Mailbox};
 use metis_gateway_contract::body::MediaType;
 use metis_gateway_contract::id::{AccountId, AttachmentId, MessageId, ThreadId};
@@ -167,7 +168,12 @@ fn message_params(
         Value::from(encode::mailboxes(&head.to)),
         Value::from(head.subject.as_str()),
         Value::from(parsed.snippet.as_str()),
-        Value::from(parsed.date),
+        Value::from(
+            parsed
+                .date
+                .or(mail.placement.received_at)
+                .unwrap_or(Timestamp::UNIX_EPOCH),
+        ),
         Value::from(mail.placement.read),
         Value::from(mail.placement.starred),
         Value::from(!parsed.attachments.is_empty()),
@@ -381,6 +387,7 @@ impl SqlMail<'_> {
                 vec![
                     Value::from(account.as_str()),
                     Value::from(json_list(&page.items)),
+                    Value::from(name(folder)),
                 ],
             )
             .await?;
@@ -482,13 +489,13 @@ impl SqlMail<'_> {
             .transpose()?)
     }
 
-    pub async fn find_by_message_id(
+    pub async fn find_received(
         &self,
         account: &AccountId,
         header: &MessageIdHeader,
     ) -> Result<Option<MessageId>, MailError> {
         self.find(
-            self.sql.statements().mail.find_by_message_id,
+            self.sql.statements().mail.find_received,
             account,
             header.as_str(),
         )
@@ -560,6 +567,7 @@ impl SqlMail<'_> {
             id,
             mail.parsed,
         )?);
+        batch.extend(self.early_delivery(account, mail.provider_id));
         self.sql.batch(batch).await?;
         Ok(thread)
     }
@@ -612,6 +620,7 @@ impl SqlMail<'_> {
             id,
             mail.parsed,
         )?);
+        batch.extend(self.early_delivery(account, mail.provider_id));
         self.sql.batch(batch).await?;
         Ok(previous)
     }
@@ -752,27 +761,39 @@ impl SqlMail<'_> {
         Ok((found, row.text(7)?))
     }
 
-    pub async fn set_delivery(
+    fn early_delivery(self, account: &AccountId, provider_id: Option<&str>) -> Vec<Statement> {
+        let statements = &self.sql.statements().mail;
+        provider_id.map_or_else(Vec::new, |provider_id| {
+            [statements.apply_delivery, statements.drop_delivery]
+                .into_iter()
+                .map(|sql| {
+                    Statement::new(
+                        sql,
+                        vec![Value::from(account.as_str()), Value::from(provider_id)],
+                    )
+                })
+                .collect()
+        })
+    }
+
+    pub async fn record_delivery(
         &self,
         account: &AccountId,
-        id: &MessageId,
+        provider_id: &str,
         delivery: &Delivery,
-    ) -> Result<(), MailError> {
-        let changed = self
-            .sql
-            .execute(
-                self.sql.statements().mail.set_delivery,
-                vec![
-                    Value::from(account.as_str()),
-                    Value::from(id.as_str()),
-                    Value::from(encode::delivery(delivery)),
-                ],
-            )
-            .await?;
-        if changed == 0 {
-            return Err(MailError::NotFound);
-        }
-        Ok(())
+    ) -> Result<Option<MessageId>, MailError> {
+        let mut batch = vec![Statement::new(
+            self.sql.statements().mail.keep_delivery,
+            vec![
+                Value::from(account.as_str()),
+                Value::from(provider_id),
+                Value::from(delivery.at),
+                Value::from(encode::delivery(delivery)),
+            ],
+        )];
+        batch.extend(self.early_delivery(account, Some(provider_id)));
+        self.sql.batch(batch).await?;
+        self.find_by_provider_id(account, provider_id).await
     }
 
     pub async fn purge(&self, account: &AccountId) -> Result<Vec<String>, MailError> {
@@ -788,6 +809,10 @@ impl SqlMail<'_> {
             .batch(vec![
                 Statement::new(
                     statements.purge_attachments,
+                    vec![Value::from(account.as_str())],
+                ),
+                Statement::new(
+                    statements.purge_deliveries,
                     vec![Value::from(account.as_str())],
                 ),
                 Statement::new(statements.purge, vec![Value::from(account.as_str())]),

@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use axum::Json;
 use axum::body::Body as HttpBody;
@@ -492,6 +493,7 @@ pub struct PartView {
     request_body(content = Vec<u8>, content_type = "application/octet-stream"),
     responses(
         (status = 200, description = "The stored part", body = PartView),
+        (status = 400, description = "The part is not the declared size", body = ErrorBody),
         (status = 404, description = "No upload has that id", body = ErrorBody),
         (status = 413, description = "The part is too large", body = ErrorBody),
     ),
@@ -518,12 +520,15 @@ pub async fn put_part(
         ));
     }
     let mut seen = 0_u64;
+    let exceeded = Arc::new(AtomicBool::new(false));
+    let over = Arc::clone(&exceeded);
     let stream: Body = Box::pin(
         body.into_data_stream()
             .map(move |chunk| {
                 let chunk = chunk.map_err(BodyError::new)?;
                 seen = seen.saturating_add(u64::try_from(chunk.len()).unwrap_or(u64::MAX));
                 if seen > limit {
+                    over.store(true, Ordering::Relaxed);
                     Err(BodyError::new(
                         "the part is larger than the gateway accepts",
                     ))
@@ -533,7 +538,13 @@ pub async fn put_part(
             })
             .boxed(),
     );
-    let part = store.write_part(&account, &id, number, stream).await?;
+    let written = store.write_part(&account, &id, number, stream).await;
+    if exceeded.load(Ordering::Relaxed) {
+        return Err(ApiError::too_large(
+            "the part is larger than the gateway accepts",
+        ));
+    }
+    let part = written?;
     Ok(Json(PartView {
         number: part.number,
         etag: part.etag,

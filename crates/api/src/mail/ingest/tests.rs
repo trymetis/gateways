@@ -194,3 +194,20 @@ fn mail_for_no_known_account_is_not_unstored() {
         .unwrap()
     );
 }
+
+#[test]
+fn mail_to_oneself_arrives_beside_its_sent_copy() {
+    let (gateway, fakes) = gateway();
+    let ana = fakes.accounts.add("ana.rivas", None, None);
+    let mail = incoming(&["ana.rivas@quillfeather.org"], Verdict::Clean);
+    let sent = fakes.mail.put(&ana, &mail.raw, Folder::Sent);
+    let report = block_on(ingest(&gateway, mail)).unwrap();
+    assert_eq!(
+        (
+            fakes.mail.folder_of(&sent),
+            fakes.mail.folder_of(&report.stored.first().unwrap().1),
+            fakes.mail.count(&ana)
+        ),
+        (Some(Folder::Sent), Some(Folder::Inbox), 2)
+    );
+}

@@ -32,7 +32,7 @@ The crates it assembles are in [architecture.md](architecture.md), the stores it
   - The raw message is downloaded only when `api`'s `unstored` finds a recipient account that does not yet hold that email id, so mail for unknown addresses and redeliveries cost one metadata read.
   - The recipients are the email's `received_for` addresses, or `to` when that list is empty.
   - A message whose `Authentication-Results` header holds `dmarc=fail` goes to Spam, because the SDK's received email carries no separate authentication field.
-- **Delivery events (`email.sent`, `email.delivered`, `email.delivery_delayed`, `email.bounced`, `email.failed`, `email.suppressed`) update the Sent message's delivery**, found by the `account` tag and Resend's email id; an event without the tag, or for a message no longer stored, is ignored.
+- **Delivery events (`email.sent`, `email.delivered`, `email.delivery_delayed`, `email.bounced`, `email.failed`, `email.suppressed`) update the Sent message's delivery**, found by the `account` tag and Resend's email id; an event without the tag is ignored, and one for a message not stored yet waits for it.
 - **A catch-up poll lists received emails at startup and every `RESEND_POLL_SECONDS`, so a missed webhook still reaches the mailbox.**
   - Resend lists newest first and `after` pages towards older mail; a pass stops at the first page holding nothing `unstored` reports, or after ten pages, and fetches only what is unstored, judged from the listing's recipients.
 - **The image compiles nothing: `crates/gateway-resend/Dockerfile` copies a prebuilt static musl binary from `dist/<amd64|arm64>/metis-gateway-resend`** onto `distroless/static` as the nonroot user, with `/data` for the SQLite or Turso file and the local blob directory.

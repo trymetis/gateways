@@ -1,7 +1,10 @@
 use metis_gateway_macros::DebugCustom;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::task::Poll;
 
 use async_trait::async_trait;
+use futures_util::{StreamExt, TryStreamExt, stream};
 use jiff::Timestamp;
 use metis_gateway_blob::{BlobError, BlobKey, BlobStore, Limits, PartsId};
 use metis_gateway_contract::backend::{BackendError, Chain};
@@ -70,6 +73,37 @@ async fn arrived(blobs: &dyn BlobStore, key: &BlobKey, size: u64) -> Result<(), 
         Ok(_) | Err(BlobError::NotFound) => Err(DriveError::UploadIncomplete),
         Err(error) => Err(blob(error)),
     }
+}
+
+#[derive(Debug, Default)]
+struct Counted {
+    bytes: AtomicU64,
+    ended: AtomicBool,
+}
+
+impl Counted {
+    fn check(&self, expected: u64) -> Result<(), DriveError> {
+        let written = self.bytes.load(Ordering::Relaxed);
+        if written > expected || (written < expected && self.ended.load(Ordering::Relaxed)) {
+            return Err(DriveError::PartSize { expected, written });
+        }
+        Ok(())
+    }
+}
+
+fn counted(body: Body) -> (Body, Arc<Counted>) {
+    let count = Arc::new(Counted::default());
+    let (seen, end) = (Arc::clone(&count), Arc::clone(&count));
+    let body = body
+        .inspect_ok(move |chunk| {
+            let bytes = u64::try_from(chunk.len()).unwrap_or(u64::MAX);
+            seen.bytes.fetch_add(bytes, Ordering::Relaxed);
+        })
+        .chain(stream::poll_fn(move |_| {
+            end.ended.store(true, Ordering::Relaxed);
+            Poll::Ready(None)
+        }));
+    (Box::pin(body), count)
 }
 
 #[derive(Clone, DebugCustom)]
@@ -357,11 +391,13 @@ impl Drive for StoredDrive {
         } else {
             stored.part_size
         };
-        let etag = self
+        let (body, count) = counted(body);
+        let stored = self
             .blobs
             .put_part(&key(stored.blob_key)?, &parts, number, body, size)
-            .await
-            .map_err(blob)?;
+            .await;
+        count.check(size)?;
+        let etag = stored.map_err(blob)?;
         tracing::debug!(account = %account, upload = %upload, part = number, bytes = size, "an upload part was written");
         let part = CompletedPart { number, etag };
         self.sql.drive().record_part(account, upload, &part).await?;
@@ -376,13 +412,15 @@ impl Drive for StoredDrive {
     ) -> Result<Entry, DriveError> {
         let stored = self.sql.drive().upload(account, upload).await?;
         let blob_key = key(stored.blob_key)?;
-        match stored.parts_id {
-            Some(parts_id) => self
-                .blobs
-                .complete_parts(&blob_key, &PartsId::new(parts_id), &parts)
-                .await
-                .map_err(blob)?,
-            None => arrived(self.blobs.as_ref(), &blob_key, stored.size).await?,
+        match arrived(self.blobs.as_ref(), &blob_key, stored.size).await {
+            Err(DriveError::UploadIncomplete) if let Some(parts_id) = stored.parts_id => {
+                self.blobs
+                    .complete_parts(&blob_key, &PartsId::new(parts_id), &parts)
+                    .await
+                    .map_err(blob)?;
+                arrived(self.blobs.as_ref(), &blob_key, stored.size).await?;
+            }
+            outcome => outcome?,
         }
         let entry = EntryId::try_from(self.uuid()?).map_err(backend)?;
         let file = self.uuid()?;

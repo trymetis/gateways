@@ -28,8 +28,8 @@ pub const STATEMENTS: AccountStatements = AccountStatements {
         SELECT $1::text, column1 FROM (VALUES ($2::bytea), ($3::bytea), ($4::bytea), ($5::bytea), ($6::bytea), ($7::bytea),
             ($8::bytea), ($9::bytea), ($10::bytea), ($11::bytea)) AS codes (column1)
         WHERE (SELECT stamp FROM accounts WHERE id = $1) = $12",
-    consume_link_after: "DELETE FROM account_links
-        WHERE account = $1 AND hash = $2 AND (SELECT stamp FROM accounts WHERE id = $1) = $3",
+    clear_links_after: "DELETE FROM account_links
+        WHERE account = $1 AND (SELECT stamp FROM accounts WHERE id = $1) = $2",
     add_link: "INSERT INTO account_links (account, hash, expires_at)
         SELECT id, $2::bytea, $3::bigint FROM accounts WHERE name = $1 AND deleted = 0",
     delete: "UPDATE accounts SET deleted = 1, stamp = $2

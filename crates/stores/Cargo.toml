@@ -24,4 +24,7 @@ uuid.workspace = true
 
 [dev-dependencies]
 futures-executor.workspace = true
+metis-gateway-blob-local.workspace = true
+metis-gateway-db-sqlite.workspace = true
 proptest.workspace = true
+tokio = { workspace = true, features = ["rt", "macros"] }

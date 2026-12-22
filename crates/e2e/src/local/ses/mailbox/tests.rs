@@ -41,3 +41,20 @@ fn a_captured_send_carries_the_message_id_floci_stamps() {
         Some("<0100018e-kiln-7@email.amazonses.com>".to_owned())
     );
 }
+
+#[test]
+fn a_delivered_message_carries_only_the_message_id_ses_gives_it() {
+    let raw = b"From: Ana Rivas <ana.rivas@kilnworks.test>\r\n\
+Subject: Kiln schedule\r\n\
+Message-ID:\r\n <kiln-7@kilnworks.test>\r\n\
+\r\n\
+Message-ID: a line of the body\r\n";
+    assert_eq!(
+        String::from_utf8(captured(STANDARD.encode(raw)).delivered().unwrap()).unwrap(),
+        "Message-ID: <0100018e-kiln-7@email.amazonses.com>\r\n\
+From: Ana Rivas <ana.rivas@kilnworks.test>\r\n\
+Subject: Kiln schedule\r\n\
+\r\n\
+Message-ID: a line of the body\r\n"
+    );
+}

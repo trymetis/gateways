@@ -3,7 +3,7 @@ use serde_json::{Value, json};
 
 use super::check::{Failure, Report, equal, holds};
 use super::context::Context;
-use super::http::Body;
+use super::http::{Answer, Body};
 use super::setup::Account;
 use super::view;
 
@@ -11,13 +11,8 @@ const CONTENT: &[u8] = b"cone 6 firing log: 1222C reached at 14:05, held 15 minu
 const MEDIA_TYPE: &str = "text/plain";
 const TIME_ZONE: &str = "UTC";
 
-async fn upload(
-    context: &Context,
-    account: &Account,
-    name: &str,
-    parent: &str,
-) -> Result<Value, Failure> {
-    let started: Value = account
+async fn begin(account: &Account, name: &str, parent: &str) -> Result<Value, Failure> {
+    account
         .api
         .post(
             "/v2/drive/uploads",
@@ -30,13 +25,16 @@ async fn upload(
         )
         .await?
         .expect(StatusCode::CREATED)?
-        .json()?;
-    let id = view::string(&started, "/id")?;
+        .json()
+}
+
+async fn fill(context: &Context, account: &Account, started: &Value) -> Result<Value, Failure> {
+    let id = view::string(started, "/id")?;
     let target = started
         .get("target")
         .cloned()
         .ok_or_else(|| Failure::new("the upload has no target"))?;
-    let parts = match view::string(&target, "/kind")?.as_str() {
+    Ok(match view::string(&target, "/kind")?.as_str() {
         "single" => {
             account
                 .api
@@ -120,13 +118,29 @@ async fn upload(
                 "the upload target {other} is unknown"
             )));
         }
-    };
+    })
+}
+
+async fn finish(account: &Account, started: &Value, parts: &Value) -> Result<Answer, Failure> {
+    let id = view::string(started, "/id")?;
     account
         .api
         .post(
             &format!("/v2/drive/uploads/{id}/complete"),
             &json!({ "parts": parts }),
         )
+        .await
+}
+
+async fn upload(
+    context: &Context,
+    account: &Account,
+    name: &str,
+    parent: &str,
+) -> Result<Value, Failure> {
+    let started = begin(account, name, parent).await?;
+    let parts = fill(context, account, &started).await?;
+    finish(account, &started, &parts)
         .await?
         .expect(StatusCode::CREATED)?
         .json()
@@ -177,19 +191,65 @@ async fn used(account: &Account) -> Result<u64, Failure> {
         .ok_or_else(|| Failure::new(format!("the quota names no used bytes: {quota}")))
 }
 
-async fn files(context: &Context) -> Result<(), Failure> {
-    let ana = &context.world.accounts[0];
-    let run = &context.world.run;
-    let folder: Value = ana
+async fn folder(account: &Account, name: &str) -> Result<String, Failure> {
+    let folder: Value = account
         .api
         .post(
             "/v2/drive/folders",
-            &json!({ "name": format!("Firing logs {run}"), "parent": null }),
+            &json!({ "name": name, "parent": null }),
         )
         .await?
         .expect(StatusCode::CREATED)?
         .json()?;
-    let folder_id = view::string(&folder, "/id")?;
+    view::string(&folder, "/id")
+}
+
+async fn interrupted(context: &Context) -> Result<(), Failure> {
+    let ana = &context.world.accounts[0];
+    let run = &context.world.run;
+    let shelf = folder(ana, &format!("Shelf plans {run}")).await?;
+    let started = begin(ana, "shelf.txt", &shelf).await?;
+    let parts = fill(context, ana, &started).await?;
+    let rival = upload(context, ana, "shelf.txt", &shelf).await?;
+    finish(ana, &started, &parts)
+        .await?
+        .expect(StatusCode::CONFLICT)?;
+    ana.api
+        .delete(&format!(
+            "/v2/drive/entries/{}",
+            view::string(&rival, "/id")?
+        ))
+        .await?
+        .expect(StatusCode::NO_CONTENT)?;
+    let file: Value = finish(ana, &started, &parts)
+        .await?
+        .expect(StatusCode::CREATED)?
+        .json()?;
+    equal(
+        "the bytes of the upload finished at the second try",
+        &download(context, ana, &view::string(&file, "/id")?).await?,
+        &CONTENT.to_vec(),
+    )?;
+    let before = used(ana).await?;
+    let orphan = begin(ana, "plan.txt", &shelf).await?;
+    let parts = fill(context, ana, &orphan).await?;
+    ana.api
+        .delete(&format!("/v2/drive/entries/{shelf}"))
+        .await?
+        .expect(StatusCode::NO_CONTENT)?;
+    finish(ana, &orphan, &parts)
+        .await?
+        .expect(StatusCode::NOT_FOUND)?;
+    holds(
+        "an upload into a deleted folder stores nothing",
+        used(ana).await? <= before,
+    )
+}
+
+async fn files(context: &Context) -> Result<(), Failure> {
+    let ana = &context.world.accounts[0];
+    let run = &context.world.run;
+    let folder_id = folder(ana, &format!("Firing logs {run}")).await?;
     let before = used(ana).await?;
     let file = upload(context, ana, &format!("cone6-{run}.txt"), &folder_id).await?;
     let file_id = view::string(&file, "/id")?;
@@ -288,5 +348,9 @@ pub async fn run(context: &Context, report: &mut Report) {
     report.record(
         "drive: upload, download, move, copy, search and delete",
         files(context).await,
+    );
+    report.record(
+        "drive: an upload outlives a taken name but not its folder",
+        interrupted(context).await,
     );
 }

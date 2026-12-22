@@ -157,6 +157,122 @@ async fn recurring(context: &Context) -> Result<(), Failure> {
     )
 }
 
+async fn listed(context: &Context, series: &str) -> Result<Vec<Value>, Failure> {
+    let listed: Value = context.world.accounts[0]
+        .api
+        .get(&format!(
+            "/v2/calendar/events?from={FROM}&to={TO}&limit=100"
+        ))
+        .await?
+        .expect(StatusCode::OK)?
+        .json()?;
+    Ok(view::items(&listed)?
+        .into_iter()
+        .filter(|event| event["series"]["id"] == series)
+        .collect())
+}
+
+fn starts(events: &[Value]) -> Vec<String> {
+    events
+        .iter()
+        .filter_map(|event| event["start"]["dateTime"].as_str())
+        .filter_map(|start| start.get(..16))
+        .map(str::to_owned)
+        .collect()
+}
+
+async fn changed_occurrence(context: &Context) -> Result<(), Failure> {
+    let ana = &context.world.accounts[0];
+    let title = format!("Shelf washing {}", context.world.run);
+    let created: Value = ana
+        .api
+        .post(
+            "/v2/calendar/events",
+            &json!({
+                "title": title,
+                "start": at("2031-03-17T14:00:00"),
+                "end": at("2031-03-17T15:00:00"),
+                "recurrence": ["RRULE:FREQ=DAILY;COUNT=3"],
+                "attendees": [{ "email": ana.email, "name": "Ana Rivas" }],
+            }),
+        )
+        .await?
+        .expect(StatusCode::CREATED)?
+        .json()?;
+    let series = view::string(&created, "/id")?;
+    ana.api
+        .post(
+            &format!("/v2/calendar/events/{series}/respond"),
+            &json!({ "response": "accepted" }),
+        )
+        .await?
+        .expect(StatusCode::NO_CONTENT)?;
+    let occurrences = listed(context, &series).await?;
+    let second = occurrences
+        .get(1)
+        .ok_or_else(|| Failure::new("the series lists no second occurrence"))?;
+    let path = format!("/v2/calendar/events/{}", view::string(second, "/id")?);
+    ana.api
+        .patch(&path, &json!({ "end": at("2031-03-18T09:00:00") }))
+        .await?
+        .expect(StatusCode::BAD_REQUEST)?;
+    let changed: Value = ana
+        .api
+        .patch(
+            &path,
+            &json!({
+                "title": format!("Tile sorting {}", context.world.run),
+                "start": at("2031-03-18T16:00:00"),
+                "end": at("2031-03-18T17:00:00"),
+            }),
+        )
+        .await?
+        .expect(StatusCode::OK)?
+        .json()?;
+    equal(
+        "the answer kept by the changed occurrence",
+        &changed["attendees"][0]["response"],
+        &json!("accepted"),
+    )?;
+    equal(
+        "the occurrences after one moved",
+        &starts(&listed(context, &series).await?),
+        &["2031-03-17T14:00", "2031-03-18T16:00", "2031-03-19T14:00"]
+            .map(str::to_owned)
+            .to_vec(),
+    )?;
+    let found: Value = ana
+        .api
+        .post(
+            "/v2/calendar/search",
+            &json!({ "query": format!("\"{title}\""), "timeZone": TIME_ZONE, "from": FROM, "to": TO }),
+        )
+        .await?
+        .expect(StatusCode::OK)?
+        .json()?;
+    equal(
+        "the occurrences found by the series' title",
+        &starts(&view::items(&found)?),
+        &["2031-03-17T14:00", "2031-03-19T14:00"]
+            .map(str::to_owned)
+            .to_vec(),
+    )?;
+    ana.api
+        .delete(&format!(
+            "/v2/calendar/events/{}",
+            view::string(&changed, "/id")?
+        ))
+        .await?
+        .expect(StatusCode::NO_CONTENT)?;
+    equal(
+        "the occurrences after the changed one is deleted",
+        &starts(&listed(context, &series).await?),
+        &["2031-03-17T14:00", "2031-03-19T14:00"]
+            .map(str::to_owned)
+            .to_vec(),
+    )
+}
+
 pub async fn run(context: &Context, report: &mut Report) {
     report.record(
         "calendar: an event is created, answered, found and deleted",
@@ -165,5 +281,9 @@ pub async fn run(context: &Context, report: &mut Report) {
     report.record(
         "calendar: a repeating event lists each occurrence",
         recurring(context).await,
+    );
+    report.record(
+        "calendar: one occurrence is moved, found and deleted alone",
+        changed_occurrence(context).await,
     );
 }

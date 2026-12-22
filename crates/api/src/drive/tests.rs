@@ -98,3 +98,19 @@ fn a_part_declared_over_the_limit_answers_413() {
         .unwrap();
     assert_eq!(call(&gateway, request).status.as_u16(), 413);
 }
+
+#[test]
+fn a_part_that_grows_over_the_limit_answers_413() {
+    let (gateway, fakes) = gateway();
+    signed_in_account(&fakes);
+    let chunks = (0..9).map(|_| Ok::<_, std::io::Error>(vec![0_u8; 100_000]));
+    let request = axum::http::Request::builder()
+        .method("PUT")
+        .uri("/v2/drive/uploads/upload-1/parts/1")
+        .header("authorization", format!("Bearer {ACCOUNT_TOKEN}"))
+        .body(axum::body::Body::from_stream(futures_util::stream::iter(
+            chunks,
+        )))
+        .unwrap();
+    assert_eq!(call(&gateway, request).status.as_u16(), 413);
+}

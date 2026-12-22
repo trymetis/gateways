@@ -191,17 +191,6 @@ fn attendee_statements(
         .collect()
 }
 
-fn invited(invitees: Vec<Invitee>) -> Vec<Attendee> {
-    invitees
-        .into_iter()
-        .map(|invitee| Attendee {
-            invitee,
-            response: AttendeeResponse::NeedsAction,
-            organizer: false,
-        })
-        .collect()
-}
-
 fn after(cursor: Option<&Cursor>) -> Option<After> {
     match cursor::start(cursor, 2) {
         Start::First => Some(After {
@@ -350,11 +339,38 @@ impl SqlCalendar<'_> {
                 vec![
                     Value::from(account.as_str()),
                     Value::from(series.as_str()),
-                    Value::from(encode::event_time(original_start)),
+                    Value::from(instant(original_start)?),
                 ],
             )
             .await?;
         Ok(self.events(account, &rows).await?.into_iter().next())
+    }
+
+    pub async fn overrides(
+        &self,
+        account: &AccountId,
+        series: &[EventId],
+    ) -> Result<Vec<SeriesRef>, CalendarError> {
+        if series.is_empty() {
+            return Ok(Vec::new());
+        }
+        let ids: Vec<&str> = series.iter().map(EventId::as_str).collect();
+        let rows = self
+            .sql
+            .query(
+                self.sql.statements().calendar.overrides,
+                vec![Value::from(account.as_str()), Value::from(json_list(&ids))],
+            )
+            .await?;
+        Ok(rows
+            .iter()
+            .map(|row| {
+                Ok(SeriesRef {
+                    series: stored(row.text(0)?, "an event id")?,
+                    original_start: encode::event_time_from(&row.text(1)?)?,
+                })
+            })
+            .collect::<Result<_, DatabaseError>>()?)
     }
 
     async fn write(
@@ -395,7 +411,7 @@ impl SqlCalendar<'_> {
             id: id.clone(),
             details: draft.details,
             organizer: None,
-            attendees: invited(draft.invitees),
+            attendees: draft.attendees,
             created_at: now,
             updated_at: now,
         };
@@ -437,20 +453,20 @@ impl SqlCalendar<'_> {
             details.recurrence = recurrence;
         }
         if let Some(invitees) = patch.attendees {
-            let mut kept: Vec<Attendee> = Vec::new();
-            for invitee in invitees {
-                let response = event
-                    .attendees
-                    .iter()
-                    .find(|known| known.invitee.email == invitee.email)
-                    .map_or(AttendeeResponse::NeedsAction, |known| known.response);
-                kept.push(Attendee {
-                    invitee,
-                    response,
-                    organizer: false,
-                });
-            }
-            event.attendees = kept;
+            event.attendees = invitees
+                .into_iter()
+                .map(|invitee| {
+                    let known = event
+                        .attendees
+                        .iter()
+                        .find(|known| known.invitee.email.is_same_mailbox(&invitee.email));
+                    Attendee {
+                        response: known
+                            .map_or(AttendeeResponse::NeedsAction, |known| known.response),
+                        ..Attendee::from(invitee)
+                    }
+                })
+                .collect();
         }
         event.updated_at = now;
         self.write(account, &event, self.sql.statements().calendar.update, true)

@@ -36,7 +36,7 @@ The crates it assembles are in [architecture.md](architecture.md), the stores it
   - The inbound client uses path-style requests in the function's region, or `SES_INBOUND_REGION` when the bucket sits in another receiving region.
   - The SES message id is the provider id: the object is read only when `api`'s `unstored` finds a recipient account that does not yet hold it, and deleted once stored, or at once when no recipient is claimed or all hold it.
   - A message whose spam, virus or DMARC verdict is `FAIL` goes to Spam.
-- **Sending events `Send`, `Delivery`, `DeliveryDelay`, `Bounce`, `Reject` and `Rendering Failure` update the Sent message's delivery**; `Complaint` and the rest are ignored, as is an event without the tag or for a message no longer stored.
+- **Sending events `Send`, `Delivery`, `DeliveryDelay`, `Bounce`, `Reject` and `Rendering Failure` update the Sent message's delivery**; `Complaint` and the rest are ignored, as is an event without the tag; an event for a message not stored yet waits for it.
 - **Work deferred during an event runs before the function returns**, because Lambda freezes the environment once it answers.
 
 ## How it works

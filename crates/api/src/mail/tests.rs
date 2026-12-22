@@ -350,3 +350,97 @@ fn a_token_without_the_mail_scope_is_refused() {
     );
     assert_eq!(answer.status.as_u16(), 403);
 }
+
+fn answer(
+    gateway: &std::sync::Arc<crate::gateway::Gateway>,
+    method: &str,
+    uri: &str,
+    body: Option<&serde_json::Value>,
+) -> crate::fakes::Answer {
+    call(
+        gateway,
+        json_request(method, uri, Some(ACCOUNT_TOKEN), body),
+    )
+}
+
+#[test]
+fn restoring_ignores_changes_made_in_trash() {
+    let (gateway, fakes, account) = setup();
+    let message = fakes.mail.put(&account, ARRIVED, Folder::Archive);
+    let path = format!("/v2/mail/messages/{message}");
+    answer(&gateway, "DELETE", &path, None);
+    answer(&gateway, "PATCH", &path, Some(&json!({"read": true})));
+    let restored = answer(&gateway, "POST", &format!("{path}/restore"), None);
+    assert_eq!(restored.json(), json!({"folder": "archive"}));
+}
+
+#[test]
+fn a_message_that_does_not_exist_answers_404() {
+    let (gateway, _, _) = setup();
+    let path = "/v2/mail/messages/message-404";
+    let flags = json!({"read": true});
+    assert_eq!(
+        [
+            answer(&gateway, "PATCH", path, Some(&flags))
+                .status
+                .as_u16(),
+            answer(&gateway, "DELETE", path, None).status.as_u16(),
+            answer(&gateway, "POST", &format!("{path}/restore"), None)
+                .status
+                .as_u16(),
+        ],
+        [404, 404, 404]
+    );
+}
+
+#[test]
+fn a_change_to_many_messages_names_the_ones_that_do_not_exist() {
+    let (gateway, fakes, account) = setup();
+    let message = fakes.mail.put(&account, ARRIVED, Folder::Inbox);
+    let ids = json!([message.as_str(), "message-404"]);
+    let archived = answer(
+        &gateway,
+        "POST",
+        "/v2/mail/messages/batch",
+        Some(&json!({"ids": ids, "update": {"folder": "archive"}})),
+    );
+    let folder = fakes.mail.folder_of(&message);
+    let deleted = answer(
+        &gateway,
+        "POST",
+        "/v2/mail/messages/delete",
+        Some(&json!({"ids": ids})),
+    );
+    assert_eq!(
+        (
+            archived.json(),
+            folder,
+            deleted.json(),
+            fakes.mail.folder_of(&message)
+        ),
+        (
+            json!({"missing": ["message-404"]}),
+            Some(Folder::Archive),
+            json!({"missing": ["message-404"]}),
+            Some(Folder::Trash)
+        )
+    );
+}
+
+#[test]
+fn a_message_to_nobody_is_not_sent() {
+    let (gateway, fakes, _) = setup();
+    let nobody = json!({"subject": "Kiln schedule", "text": "Noon."});
+    let sent = answer(&gateway, "POST", "/v2/mail/send", Some(&nobody));
+    let draft = answer(&gateway, "POST", "/v2/mail/drafts", Some(&nobody)).json();
+    let path = format!("/v2/mail/drafts/{}/send", draft["id"].as_str().unwrap());
+    let drafted = answer(&gateway, "POST", &path, None);
+    assert_eq!(
+        (
+            sent.status.as_u16(),
+            drafted.status.as_u16(),
+            fakes.mail.sent().len()
+        ),
+        (400, 400, 0)
+    );
+}

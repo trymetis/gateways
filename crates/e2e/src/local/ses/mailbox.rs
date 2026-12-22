@@ -78,6 +78,15 @@ impl Captured {
         )
     }
 
+    fn message_id(&self) -> String {
+        format!("<{}@{MESSAGE_ID_HOST}>", self.id)
+    }
+
+    pub fn delivered(&self) -> Option<Vec<u8>> {
+        let raw = self.raw()?;
+        Some(mime::with_message_id(&raw, &self.message_id()))
+    }
+
     pub fn recipients(&self) -> Vec<String> {
         let raw = self.raw();
         let mut all = listed(raw.as_deref(), "to", &self.destination.to);
@@ -90,7 +99,7 @@ impl Captured {
         let raw = self.raw();
         Sent {
             id: self.id.clone(),
-            message_id: Some(format!("<{}@{MESSAGE_ID_HOST}>", self.id)),
+            message_id: Some(self.message_id()),
             from: self.source.clone(),
             to: listed(raw.as_deref(), "to", &self.destination.to),
             cc: listed(raw.as_deref(), "cc", &self.destination.cc),

@@ -158,10 +158,10 @@ async fn run(vars: HashMap<String, String>) -> Result<(), StartError> {
             drive,
         )?)),
         calendar: Some(Arc::new(StoredCalendar::new(sql.clone(), platform.clone()))),
-        contacts: Some(Arc::new(StoredContacts::new(sql.clone(), platform))),
+        contacts: Some(Arc::new(StoredContacts::new(sql, platform))),
     });
 
-    let inbound = Inbound::new(gateway.clone(), sql, resend, http, own.webhook_secret);
+    let inbound = Inbound::new(gateway.clone(), resend, http, own.webhook_secret);
     let every = Duration::try_from(own.poll_every.0).unwrap_or(Duration::from_secs(300));
     tracing::info!(seconds = every.as_secs(), "the catch-up poll is running");
     tokio::spawn(inbound.clone().poll(every));

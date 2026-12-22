@@ -5,10 +5,15 @@ use jiff::Timestamp;
 use metis_gateway_blob::{BlobError, BlobKey, BlobStore, Limits, PartsId, Presigned, Stored};
 use metis_gateway_contract::backend::BackendError;
 use metis_gateway_contract::body::Body;
-use metis_gateway_contract::drive::{CompletedPart, DriveError, Transfer};
+use metis_gateway_contract::drive::{
+    CompletedPart, Drive, DriveError, EntryUpdate, NewUpload, Transfer, Upload,
+};
+use metis_gateway_contract::edit::Edit;
 use metis_gateway_contract::id::AccountId;
 
-use super::{DriveStoreError, arrived, transfer};
+use super::{DriveStoreError, StoredDrive, arrived, transfer};
+use crate::settings::DriveSettings;
+use crate::studio::{Studio, account, body, id};
 
 #[derive(Clone, Copy)]
 enum Held {
@@ -160,4 +165,100 @@ fn links_are_refused_on_a_store_that_cannot_presign() {
         transfer(Some(Transfer::Links), false),
         Err(DriveStoreError::NoLinks)
     ));
+}
+
+fn drive(studio: &Studio) -> StoredDrive {
+    StoredDrive::new(
+        studio.sql.clone(),
+        studio.blobs.clone(),
+        studio.platform.clone(),
+        DriveSettings::from_vars(&std::collections::HashMap::new()).unwrap(),
+    )
+    .unwrap()
+}
+
+async fn started(drive: &StoredDrive, parent: Option<&str>) -> (Upload, CompletedPart) {
+    let upload = drive
+        .start_upload(
+            &account(),
+            NewUpload {
+                parent: parent.map(id),
+                name: id("firing-log.txt"),
+                size: 5,
+                media_type: id("text/plain"),
+            },
+        )
+        .await
+        .unwrap();
+    let part = drive
+        .write_part(&account(), &upload.id, 1, body(b"glaze"))
+        .await
+        .unwrap();
+    (upload, part)
+}
+
+#[tokio::test]
+async fn an_upload_into_a_folder_deleted_meanwhile_is_refused() {
+    let studio = Studio::open().await;
+    let drive = drive(&studio);
+    let folder = drive
+        .create_folder(&account(), None, id("Kiln"))
+        .await
+        .unwrap();
+    let (upload, part) = started(&drive, Some(folder.id.as_str())).await;
+    drive.delete(&account(), &folder.id).await.unwrap();
+    assert!(matches!(
+        drive
+            .complete_upload(&account(), &upload.id, vec![part])
+            .await,
+        Err(DriveError::NotFound)
+    ));
+}
+
+#[tokio::test]
+async fn an_upload_refused_for_its_name_completes_once_the_name_is_free() {
+    let studio = Studio::open().await;
+    let drive = drive(&studio);
+    let (first, part) = started(&drive, None).await;
+    let taken = drive
+        .complete_upload(&account(), &first.id, vec![part])
+        .await
+        .unwrap();
+    let (second, part) = started(&drive, None).await;
+    let refused = drive
+        .complete_upload(&account(), &second.id, vec![part.clone()])
+        .await;
+    drive
+        .update(
+            &account(),
+            &taken.id,
+            EntryUpdate {
+                name: Some(id("firing-log-1.txt")),
+                parent: Edit::Keep,
+            },
+        )
+        .await
+        .unwrap();
+    let completed = drive
+        .complete_upload(&account(), &second.id, vec![part])
+        .await;
+    assert!(matches!(refused, Err(DriveError::NameTaken)));
+    assert_eq!(completed.unwrap().name, id("firing-log.txt"));
+}
+
+#[tokio::test]
+async fn a_part_of_another_size_than_declared_names_both_sizes() {
+    let studio = Studio::open().await;
+    let drive = drive(&studio);
+    let (upload, _) = started(&drive, None).await;
+    let mut found = Vec::new();
+    for bytes in [&b"slip"[..], b"glazes"] {
+        if let Err(DriveError::PartSize { expected, written }) = drive
+            .write_part(&account(), &upload.id, 1, body(bytes))
+            .await
+        {
+            found.push((expected, written));
+        }
+    }
+    assert_eq!(found, [(5, 4), (5, 6)]);
 }

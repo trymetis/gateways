@@ -43,6 +43,13 @@ fn check_media_type(value: String) -> Result<String, MediaTypeError> {
 
 checked_string!(MediaType, MediaTypeError, check_media_type);
 
+impl MediaType {
+    #[must_use]
+    pub fn unknown() -> Self {
+        Self("application/octet-stream".to_owned())
+    }
+}
+
 #[derive(DebugCustom)]
 pub struct Blob {
     pub media_type: MediaType,

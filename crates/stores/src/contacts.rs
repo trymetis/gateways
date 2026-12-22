@@ -111,3 +111,6 @@ impl Contacts for StoredContacts {
         self.sql.contacts().purge(account).await
     }
 }
+
+#[cfg(test)]
+mod tests;

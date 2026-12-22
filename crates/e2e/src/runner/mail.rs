@@ -197,6 +197,96 @@ async fn replies_thread(context: &Context) -> Result<(), Failure> {
     )
 }
 
+async fn to_oneself(context: &Context) -> Result<(), Failure> {
+    let ana = &context.world.accounts[0];
+    let topic = subject(context, "Note to self");
+    send(
+        ana,
+        &json!({ "to": [mailbox(ana, "Ana Rivas")], "subject": topic, "text": "Order more wax." }),
+    )
+    .await?;
+    let received = context.message(&ana.api, "inbox", &topic).await?;
+    let sent = context.message(&ana.api, "sent", &topic).await?;
+    holds(
+        "the received copy is not the Sent copy",
+        received["id"] != sent["id"],
+    )?;
+    equal(
+        "the thread of the received copy",
+        &received["thread"],
+        &sent["thread"],
+    )
+}
+
+async fn to_nobody(context: &Context) -> Result<(), Failure> {
+    let ana = &context.world.accounts[0];
+    let topic = subject(context, "Unaddressed");
+    ana.api
+        .post(
+            "/v2/mail/send",
+            &json!({ "subject": topic, "text": "For whom?" }),
+        )
+        .await?
+        .expect(StatusCode::BAD_REQUEST)?;
+    equal(
+        "Sent copies of the refused message",
+        &context.count(&ana.api, "sent", &topic).await?,
+        &0,
+    )
+}
+
+async fn listed_thread(account: &Account, folder: &str, id: &str) -> Result<Value, Failure> {
+    let threads: Value = account
+        .api
+        .get(&format!("/v2/mail/threads?folder={folder}"))
+        .await?
+        .expect(StatusCode::OK)?
+        .json()?;
+    view::find(&view::items(&threads)?, "id", id)
+        .cloned()
+        .ok_or_else(|| Failure::new(format!("the conversations in {folder} lack {id}")))
+}
+
+async fn trashed_in_a_thread(context: &Context) -> Result<(), Failure> {
+    let ana = &context.world.accounts[0];
+    let topic = format!("Re: {}", subject(context, "Glaze order"));
+    let reply = context.message(&ana.api, "inbox", &topic).await?;
+    let id = view::string(&reply, "/id")?;
+    let thread = view::string(&reply, "/thread")?;
+    ana.api
+        .delete(&format!("/v2/mail/messages/{id}"))
+        .await?
+        .expect(StatusCode::NO_CONTENT)?;
+    equal(
+        "the messages counted without the one in Trash",
+        &listed_thread(ana, "sent", &thread).await?["messages"],
+        &json!(1),
+    )?;
+    equal(
+        "the messages Trash counts",
+        &listed_thread(ana, "trash", &thread).await?["messages"],
+        &json!(1),
+    )?;
+    let opened: Value = ana
+        .api
+        .get(&format!("/v2/mail/threads/{thread}"))
+        .await?
+        .expect(StatusCode::OK)?
+        .json()?;
+    let mut folders: Vec<&str> = opened["messages"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|message| message["folder"].as_str())
+        .collect();
+    folders.sort_unstable();
+    equal(
+        "the folders of the opened conversation",
+        &folders,
+        &vec!["sent", "trash"],
+    )
+}
+
 async fn drafts(context: &Context) -> Result<(), Failure> {
     let (ana, bo) = (&context.world.accounts[0], &context.world.accounts[1]);
     let topic = subject(context, "Studio rota");
@@ -263,10 +353,18 @@ async fn thrown_away(context: &Context) -> Result<(), Failure> {
         .await?
         .expect(StatusCode::NO_CONTENT)?;
     context.message(&bo.api, "trash", &topic).await?;
-    bo.api
-        .post("/v2/mail/messages/delete", &json!({ "ids": [id] }))
+    let absent = format!("absent-{}", context.world.run);
+    let deleted: Value = bo
+        .api
+        .post("/v2/mail/messages/delete", &json!({ "ids": [id, absent] }))
         .await?
-        .expect(StatusCode::NO_CONTENT)?;
+        .expect(StatusCode::OK)?
+        .json()?;
+    equal(
+        "the ids the deletion did not find",
+        &deleted["missing"],
+        &json!([absent]),
+    )?;
     bo.api
         .get(&format!("/v2/mail/messages/{id}"))
         .await?
@@ -297,19 +395,41 @@ async fn folders_and_flags(context: &Context) -> Result<(), Failure> {
         &(flagged["read"].clone(), flagged["starred"].clone()),
         &(json!(true), json!(true)),
     )?;
-    bo.api
+    let absent = format!("absent-{}", context.world.run);
+    let moved: Value = bo
+        .api
         .post(
             "/v2/mail/messages/batch",
-            &json!({ "ids": [id], "update": { "folder": "archive" } }),
+            &json!({ "ids": [id, absent], "update": { "folder": "archive" } }),
         )
         .await?
-        .expect(StatusCode::NO_CONTENT)?;
+        .expect(StatusCode::OK)?
+        .json()?;
+    equal(
+        "the ids the move did not find",
+        &moved["missing"],
+        &json!([absent]),
+    )?;
+    bo.api
+        .patch(
+            &format!("/v2/mail/messages/{absent}"),
+            &json!({ "read": true }),
+        )
+        .await?
+        .expect(StatusCode::NOT_FOUND)?;
     context.message(&bo.api, "archive", &topic).await?;
     bo.api
         .delete(&format!("/v2/mail/messages/{id}"))
         .await?
         .expect(StatusCode::NO_CONTENT)?;
     context.message(&bo.api, "trash", &topic).await?;
+    bo.api
+        .patch(
+            &format!("/v2/mail/messages/{id}"),
+            &json!({ "read": false }),
+        )
+        .await?
+        .expect(StatusCode::NO_CONTENT)?;
     let restored: Value = bo
         .api
         .post(&format!("/v2/mail/messages/{id}/restore"), &json!({}))
@@ -518,6 +638,53 @@ async fn received_from_outside(context: &Context) -> Result<(), Failure> {
     )
 }
 
+async fn received_with_broken_headers(context: &Context) -> Result<(), Failure> {
+    let bo = &context.world.accounts[1];
+    let control = context
+        .control
+        .as_ref()
+        .ok_or_else(|| Failure::new("no control API"))?;
+    let topic = subject(context, "Clay order");
+    let raw = format!(
+        "From: Odile Marchetti <{OUTSIDE}>\r\n\
+         To: {}\r\n\
+         Cc: Undisclosed <not-an-address>\r\n\
+         Subject: {topic}\r\n\
+         Date: sometime on Thursday\r\n\
+         Message-ID: <clay-{}@lanternworks.test>\r\n\
+         \r\n\
+         Ten bags of stoneware.\r\n",
+        bo.email, context.world.run,
+    );
+    control
+        .inbound(&Inbound {
+            raw: STANDARD.encode(raw),
+            from: OUTSIDE.to_owned(),
+            recipients: vec![bo.email.clone()],
+            verdict: Verdict::Clean,
+        })
+        .await?;
+    let received = context.message(&bo.api, "inbox", &topic).await?;
+    let message: Value = bo
+        .api
+        .get(&format!(
+            "/v2/mail/messages/{}",
+            view::string(&received, "/id")?
+        ))
+        .await?
+        .expect(StatusCode::OK)?
+        .json()?;
+    equal(
+        "the sender of a message with broken headers",
+        &view::string(&message, "/from/address")?,
+        &OUTSIDE.to_owned(),
+    )?;
+    holds(
+        "the message with broken headers keeps its text",
+        view::string(&message, "/text")?.contains("Ten bags of stoneware."),
+    )
+}
+
 fn inbound_raw(to: &Account, topic: &str, message_id: &str) -> String {
     let raw = format!(
         "From: Odile Marchetti <odile@lanternworks.test>\r\n\
@@ -601,9 +768,22 @@ pub async fn run(context: &Context, report: &mut Report) {
         "mail: search, threads and changes",
         search_and_changes(context).await,
     );
+    report.record(
+        "mail: a conversation counts no message in Trash",
+        trashed_in_a_thread(context).await,
+    );
+    report.record(
+        "mail: a message to oneself is sent and received",
+        to_oneself(context).await,
+    );
+    report.record(
+        "mail: a message to nobody is refused",
+        to_nobody(context).await,
+    );
     let Some(control) = &context.control else {
         for name in [
             "attachments to and from outside",
+            "broken headers",
             "delivery events",
             "spam verdict",
             "redelivery",
@@ -619,6 +799,10 @@ pub async fn run(context: &Context, report: &mut Report) {
     report.record(
         "mail: an attachment from outside arrives whole",
         received_from_outside(context).await,
+    );
+    report.record(
+        "mail: a message with broken headers arrives",
+        received_with_broken_headers(context).await,
     );
     let features = control.features.clone();
     for (kind, status) in [

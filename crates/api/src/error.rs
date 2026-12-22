@@ -198,6 +198,7 @@ impl From<DriveError> for ApiError {
             | DriveError::Cycle
             | DriveError::UploadIncomplete => Self::conflict(error),
             DriveError::QuotaExceeded => Self::too_large(error),
+            DriveError::PartSize { .. } => Self::bad_request(error),
             DriveError::Backend(_) => Self::unavailable(&error),
         }
     }

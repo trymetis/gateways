@@ -15,10 +15,10 @@ pub const STATEMENTS: SubscriptionStatements = SubscriptionStatements {
         WHERE account = ?1 AND expires_at > ?2
             AND resource || ':' || location IN (SELECT value FROM json_each(?3))
         ORDER BY id",
-    mark_failing: "UPDATE subscriptions SET failing_since = coalesce(failing_since, ?2)
-        WHERE id = ?1",
-    failing_since: "SELECT failing_since FROM subscriptions WHERE id = ?1",
-    clear_failing: "UPDATE subscriptions SET failing_since = NULL WHERE id = ?1",
+    mark_failing: "UPDATE subscriptions
+        SET failing_since = min(coalesce(failing_since, ?2), ?2) WHERE id = ?1",
+    clear_failing: "UPDATE subscriptions SET failing_since = NULL
+        WHERE id = ?1 AND failing_since = ?2",
     end_for_grant: "DELETE FROM subscriptions WHERE client = ?1 AND account = ?2",
     end_for_client: "DELETE FROM subscriptions WHERE client = ?1",
     end_for_account: "DELETE FROM subscriptions WHERE account = ?1",

@@ -1,7 +1,8 @@
 use async_trait::async_trait;
 use jiff::Timestamp;
-use metis_gateway_contract::change::{Change, ChangeLog, ChangeLogError, MessageChange};
+use metis_gateway_contract::change::{Change, ChangeLog, ChangeLogError};
 use metis_gateway_contract::id::{AccountId, MessageId};
+use metis_gateway_contract::mail::Folder;
 use metis_gateway_contract::meta::Resource;
 use metis_gateway_contract::page::{Cursor, Limit, Page};
 use metis_gateway_db::Sql;
@@ -38,15 +39,18 @@ impl ChangeLog for StoredChanges {
             .await
     }
 
-    async fn latest_message(
+    async fn folder_before_trash(
         &self,
         account: &AccountId,
         id: &MessageId,
-    ) -> Result<Option<MessageChange>, ChangeLogError> {
-        self.sql.changes().latest_message(account, id).await
+    ) -> Result<Option<Folder>, ChangeLogError> {
+        self.sql.changes().folder_before_trash(account, id).await
     }
 
     async fn purge(&self, account: &AccountId) -> Result<(), ChangeLogError> {
         self.sql.changes().purge(account).await
     }
 }
+
+#[cfg(test)]
+mod tests;

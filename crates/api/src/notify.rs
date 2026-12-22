@@ -141,6 +141,7 @@ async fn try_deliver(
         tracing::info!(subscription = %subscription.id, "a subscription ended, its grant being gone");
         return Ok(());
     }
+    let first_missed = changes.iter().map(ChangeItem::at).min();
     let body = serde_json::to_vec(&Notification {
         subscription: subscription.id.to_string(),
         account: subscription.account.to_string(),
@@ -172,10 +173,12 @@ async fn try_deliver(
         Ok(response) if (200..300).contains(&response.status) => {
             tracing::debug!(subscription = %subscription.id, "a notification was delivered");
             metrics::notification("delivered");
-            gateway
-                .subscriptions
-                .clear_failing(&subscription.id)
-                .await?;
+            if let Some(told) = subscription.failing_since {
+                gateway
+                    .subscriptions
+                    .clear_failing(&subscription.id, told)
+                    .await?;
+            }
         }
         Ok(response) if response.status == 410 => {
             tracing::info!(subscription = %subscription.id, "the subscriber ended a subscription");
@@ -197,7 +200,7 @@ async fn try_deliver(
             metrics::notification("failed");
             gateway
                 .subscriptions
-                .mark_failing(&subscription.id, now)
+                .mark_failing(&subscription.id, first_missed.unwrap_or(now))
                 .await?;
         }
     }

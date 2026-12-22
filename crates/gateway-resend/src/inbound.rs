@@ -17,7 +17,6 @@ use metis_gateway_contract::address::EmailAddress;
 use metis_gateway_contract::backend::Chain;
 use metis_gateway_contract::id::{AccountId, IdError};
 use metis_gateway_contract::mail::{Delivery, DeliveryStatus, MailError};
-use metis_gateway_db::Sql;
 use reqwest::Client;
 use resend_rs::Resend;
 use resend_rs::events::{EmailBody, EmailEvent, EmailEventType, Event};
@@ -68,7 +67,6 @@ pub enum VerifyError {
 #[debug(name_only)]
 pub struct Inbound {
     gateway: Arc<Gateway>,
-    sql: Sql,
     resend: Arc<Resend>,
     http: Client,
     secret: WebhookSecret,
@@ -177,14 +175,12 @@ fn spam(email: &InboundEmail) -> bool {
 impl Inbound {
     pub const fn new(
         gateway: Arc<Gateway>,
-        sql: Sql,
         resend: Arc<Resend>,
         http: Client,
         secret: WebhookSecret,
     ) -> Self {
         Self {
             gateway,
-            sql,
             resend,
             http,
             secret,
@@ -278,28 +274,24 @@ impl Inbound {
             return Ok(());
         };
         let account = AccountId::try_from(tag.clone())?;
-        let Some(message) = self
-            .sql
-            .mail()
-            .find_by_provider_id(&account, &data.email_id)
-            .await?
-        else {
-            tracing::debug!(email = %data.email_id, "a delivery event names no stored message");
-            return Ok(());
-        };
         let mail = self.gateway.mail.as_ref().ok_or(InboundError::NoMail)?;
         let at = timestamp(&event.created_at).unwrap_or_else(|| self.now());
-        mail.set_delivery(
-            &account,
-            &message,
-            Delivery {
-                status,
-                detail: detail(data),
-                at,
-            },
-        )
-        .await?;
-        tracing::info!(account = %account, mail = %message, ?status, "a delivery status was recorded");
+        let delivery = Delivery {
+            status,
+            detail: detail(data),
+            at,
+        };
+        match mail
+            .record_delivery(&account, &data.email_id, delivery)
+            .await?
+        {
+            Some(message) => {
+                tracing::info!(account = %account, mail = %message, ?status, "a delivery status was recorded");
+            }
+            None => {
+                tracing::debug!(email = %data.email_id, ?status, "a delivery event waits for its message to be stored");
+            }
+        }
         Ok(())
     }
 

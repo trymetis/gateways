@@ -446,7 +446,14 @@ pub async fn authorize_form(
         "sign_in" => sign_in(&gateway, jar, &form).await,
         "switch" => match validate(&gateway, &form.params()).await {
             Ok(request) => (
-                jar.remove(Cookie::build(SIGN_IN_COOKIE).path("/").build()),
+                jar.remove(
+                    Cookie::build(SIGN_IN_COOKIE)
+                        .path("/")
+                        .secure(true)
+                        .http_only(true)
+                        .same_site(SameSite::Lax)
+                        .build(),
+                ),
                 sign_in_page(&gateway, &request, None, None, ""),
             )
                 .into_response(),

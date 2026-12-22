@@ -10,6 +10,7 @@ mod m0008_mail_search;
 mod m0009_drive_search;
 mod m0010_calendar_search;
 mod m0011_contacts_search;
+pub(crate) mod m0012_pending_deliveries;
 
 use crate::migrate::check;
 use crate::statements::Migration;
@@ -27,6 +28,7 @@ pub const MIGRATIONS: &[Migration] = &[
     m0009_drive_search::MIGRATION,
     m0010_calendar_search::MIGRATION,
     m0011_contacts_search::MIGRATION,
+    m0012_pending_deliveries::MIGRATION,
 ];
 
 const _: () = check(MIGRATIONS);

@@ -87,7 +87,8 @@ pub trait SubscriptionStore: Send + Sync {
     async fn clear_failing(
         &self,
         id: &SubscriptionId,
-    ) -> Result<Option<Timestamp>, SubscriptionError>;
+        since: Timestamp,
+    ) -> Result<(), SubscriptionError>;
     async fn end_for_grant(
         &self,
         client: &ClientId,

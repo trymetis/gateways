@@ -2417,6 +2417,16 @@
               }
             }
           },
+          "400": {
+            "description": "The part is not the declared size",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
           "404": {
             "description": "No upload has that id",
             "content": {
@@ -2783,8 +2793,15 @@
           "required": true
         },
         "responses": {
-          "204": {
-            "description": "The messages are changed"
+          "200": {
+            "description": "The messages are changed; the answer lists the ids no message has",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MissingIds"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -2811,8 +2828,15 @@
           "required": true
         },
         "responses": {
-          "204": {
-            "description": "Each message moved to Trash, or deleted for good from Trash"
+          "200": {
+            "description": "Each message moved to Trash, or deleted for good from Trash; the answer lists the ids no message has",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MissingIds"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -5388,6 +5412,20 @@
             "type": "string"
           },
           "token_endpoint_auth_methods_supported": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "MissingIds": {
+        "type": "object",
+        "required": [
+          "missing"
+        ],
+        "properties": {
+          "missing": {
             "type": "array",
             "items": {
               "type": "string"

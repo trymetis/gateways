@@ -44,8 +44,27 @@ pub struct EmailAddress {
 
 impl EmailAddress {
     #[must_use]
+    pub fn unknown_sender() -> Self {
+        let local = "unknown";
+        Self {
+            value: format!("{local}@sender.invalid"),
+            at: local.len(),
+        }
+    }
+
+    #[must_use]
     pub const fn as_str(&self) -> &str {
         self.value.as_str()
+    }
+
+    #[must_use]
+    pub fn folded(&self) -> String {
+        self.value.to_ascii_lowercase()
+    }
+
+    #[must_use]
+    pub fn is_same_mailbox(&self, other: &Self) -> bool {
+        self.value.eq_ignore_ascii_case(&other.value)
     }
 
     #[must_use]
@@ -113,6 +132,21 @@ fn check_header_text(value: String) -> Result<String, HeaderTextError> {
 }
 
 checked_string!(HeaderText, HeaderTextError, check_header_text);
+
+impl HeaderText {
+    #[must_use]
+    pub fn cleaned(value: &str) -> Self {
+        let mut kept = String::with_capacity(value.len().min(MAX_HEADER_TEXT_BYTES));
+        for c in value.chars() {
+            let c = if c.is_control() && c != '\t' { ' ' } else { c };
+            if kept.len() + c.len_utf8() > MAX_HEADER_TEXT_BYTES {
+                break;
+            }
+            kept.push(c);
+        }
+        Self(kept)
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Mailbox {

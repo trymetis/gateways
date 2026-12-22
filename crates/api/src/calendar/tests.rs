@@ -1,6 +1,7 @@
 use futures_executor::block_on;
 use metis_gateway_contract::calendar::{
-    Calendar, DateTimeAt, DateTimeValue, EventDetails, EventDraft, EventStatus, EventTime, Invitee,
+    Attendee, Calendar, DateTimeAt, DateTimeValue, EventDetails, EventDraft, EventStatus,
+    EventTime, Invitee,
 };
 use serde_json::json;
 
@@ -31,11 +32,11 @@ fn weekly(fakes: &Fakes, account: &metis_gateway_contract::id::AccountId) -> Str
                 recurrence: vec![id("RRULE:FREQ=WEEKLY")],
                 conference: None,
             },
-            invitees: vec![Invitee {
+            attendees: vec![Attendee::from(Invitee {
                 email: id("ana.rivas@quillfeather.org"),
                 name: Some("Ana Rivas".to_owned()),
                 optional: false,
-            }],
+            })],
         },
     ))
     .unwrap();
@@ -311,4 +312,153 @@ fn a_search_needs_a_range() {
         ),
     );
     assert_eq!(answer.status.as_u16(), 400);
+}
+
+fn answer(
+    gateway: &std::sync::Arc<crate::gateway::Gateway>,
+    method: &str,
+    uri: &str,
+    body: Option<&serde_json::Value>,
+) -> crate::fakes::Answer {
+    call(
+        gateway,
+        json_request(method, uri, Some(ACCOUNT_TOKEN), body),
+    )
+}
+
+fn listed(gateway: &std::sync::Arc<crate::gateway::Gateway>) -> Vec<String> {
+    ids(&answer(gateway, "GET", RANGE, None))
+}
+
+#[test]
+fn deleting_a_changed_occurrence_by_its_own_id_leaves_neither_it_nor_the_original() {
+    let (gateway, _, series) = setup();
+    let changed = answer(
+        &gateway,
+        "PATCH",
+        &format!("/v2/calendar/events/{series}~20260311T093000Z"),
+        Some(&json!({"title": "Glaze firing"})),
+    )
+    .json();
+    let path = format!("/v2/calendar/events/{}", changed["id"].as_str().unwrap());
+    answer(&gateway, "DELETE", &path, None);
+    assert_eq!(
+        listed(&gateway),
+        [
+            format!("{series}~20260304T093000Z"),
+            format!("{series}~20260318T093000Z"),
+        ]
+    );
+}
+
+#[test]
+fn a_changed_occurrence_keeps_the_answers_to_its_series() {
+    let (gateway, _, series) = setup();
+    answer(
+        &gateway,
+        "POST",
+        &format!("/v2/calendar/events/{series}/respond"),
+        Some(&json!({"response": "accepted"})),
+    );
+    let changed = answer(
+        &gateway,
+        "PATCH",
+        &format!("/v2/calendar/events/{series}~20260311T093000Z"),
+        Some(&json!({"title": "Glaze firing"})),
+    );
+    assert_eq!(
+        changed.json()["attendees"][0]["response"],
+        json!("accepted")
+    );
+}
+
+#[test]
+fn a_refused_change_to_an_occurrence_stores_nothing() {
+    let (gateway, fakes, series) = setup();
+    let occurrence = format!("/v2/calendar/events/{series}~20260311T093000Z");
+    let refused = [
+        json!({"recurrence": ["RRULE:FREQ=NONSENSE"]}),
+        json!({"end": {"dateTime": "2026-03-11T08:00:00Z"}}),
+    ]
+    .map(|patch| {
+        answer(&gateway, "PATCH", &occurrence, Some(&patch))
+            .status
+            .as_u16()
+    });
+    let nobody = json!({"attendees": [{"email": "odile@lanternworks.net"}]});
+    answer(
+        &gateway,
+        "PATCH",
+        &format!("/v2/calendar/events/{series}"),
+        Some(&nobody),
+    );
+    let uninvited = answer(
+        &gateway,
+        "POST",
+        &format!("{occurrence}/respond"),
+        Some(&json!({"response": "accepted"})),
+    );
+    assert_eq!(
+        (
+            refused,
+            uninvited.status.as_u16(),
+            fakes.calendar.all().len()
+        ),
+        ([400, 400], 409, 1)
+    );
+}
+
+#[test]
+fn a_search_hides_an_occurrence_changed_so_that_it_no_longer_matches() {
+    let (gateway, fakes, series) = setup();
+    let changed = answer(
+        &gateway,
+        "PATCH",
+        &format!("/v2/calendar/events/{series}~20260311T093000Z"),
+        Some(&json!({"title": "Glaze firing"})),
+    )
+    .json();
+    fakes.calendar.unmatch(&id(changed["id"].as_str().unwrap()));
+    let found = answer(
+        &gateway,
+        "POST",
+        "/v2/calendar/search",
+        Some(&json!({
+            "query": "title:kiln",
+            "timeZone": "Europe/Lisbon",
+            "from": "2026-03-01T00:00:00Z",
+            "to": "2026-03-20T00:00:00Z",
+        })),
+    );
+    assert_eq!(
+        ids(&found),
+        [
+            format!("{series}~20260304T093000Z"),
+            format!("{series}~20260318T093000Z"),
+        ]
+    );
+}
+
+#[test]
+fn an_event_that_ends_before_it_starts_or_mixes_days_and_times_is_refused() {
+    let (gateway, _, series) = setup();
+    let day = json!({"date": "2026-03-05"});
+    let ten = json!({"dateTime": "2026-03-05T10:00:00Z"});
+    let nine = json!({"dateTime": "2026-03-05T09:00:00Z"});
+    let created = [(&ten, &nine), (&day, &ten), (&ten, &day), (&ten, &ten)].map(|(start, end)| {
+        let event = json!({"title": "Kiln repair", "start": start, "end": end});
+        answer(&gateway, "POST", "/v2/calendar/events", Some(&event))
+            .status
+            .as_u16()
+    });
+    let patched = answer(
+        &gateway,
+        "PATCH",
+        &format!("/v2/calendar/events/{series}"),
+        Some(&json!({"start": day})),
+    );
+    assert_eq!(
+        (created, patched.status.as_u16()),
+        ([400, 400, 400, 201], 400)
+    );
 }

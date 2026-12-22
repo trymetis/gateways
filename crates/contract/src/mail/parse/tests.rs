@@ -40,7 +40,7 @@ fn the_sender_is_read_with_its_name() {
 fn the_date_is_read_as_an_instant() {
     assert_eq!(
         parse_mail(&plain(&[])).map(|mail| mail.date),
-        Ok("2026-09-15T07:30:00Z".parse().unwrap())
+        Ok(Some("2026-09-15T07:30:00Z".parse().unwrap()))
     );
 }
 
@@ -49,54 +49,132 @@ fn bytes_that_are_not_a_message_are_refused() {
     assert_eq!(parse_mail(b""), Err(ParseError::NotMessage));
 }
 
+fn sender(headers: &[&str]) -> String {
+    parse_mail(&raw(headers, "Hello.\r\n"))
+        .unwrap()
+        .head
+        .from
+        .address
+        .to_string()
+}
+
 #[test]
-fn a_message_without_a_sender_is_refused() {
+fn the_first_readable_from_names_the_sender() {
+    let two = "From: odile@lanternworks.net, ines@lanternworks.net";
+    let other = "From: Ines Lacroix <ines@lanternworks.net>";
     assert_eq!(
-        parse_mail(&raw(&[TO, SUBJECT, DATE, ID], "Hello.\r\n")),
-        Err(ParseError::From)
+        [
+            sender(&[two, TO, SUBJECT, DATE, ID]),
+            sender(&[FROM, TO, SUBJECT, DATE, ID, other]),
+            sender(&["From: <>", other, TO, DATE]),
+        ],
+        [
+            "odile@lanternworks.net",
+            "odile@lanternworks.net",
+            "ines@lanternworks.net",
+        ]
     );
 }
 
 #[test]
-fn a_message_with_two_from_headers_is_refused() {
+fn a_message_without_a_readable_from_falls_back_to_its_sender_header_and_then_to_a_placeholder() {
     assert_eq!(
-        parse_mail(&plain(&["From: Ines Lacroix <ines@lanternworks.net>"])),
-        Err(ParseError::From)
+        [
+            sender(&[TO, SUBJECT, DATE, "Sender: desk@lanternworks.net"]),
+            sender(&["From: <>", TO, SUBJECT, DATE]),
+        ],
+        ["desk@lanternworks.net", "unknown@sender.invalid"]
     );
 }
 
 #[test]
-fn a_from_naming_two_addresses_is_refused() {
-    let from = "From: odile@lanternworks.net, ines@lanternworks.net";
+fn a_date_that_cannot_be_read_is_left_out() {
+    let date = |headers: &[&str]| parse_mail(&raw(headers, "Hello.\r\n")).unwrap().date;
     assert_eq!(
-        parse_mail(&raw(&[from, TO, SUBJECT, DATE, ID], "Hello.\r\n")),
-        Err(ParseError::From)
+        [
+            date(&[FROM, TO, SUBJECT, ID]),
+            date(&[FROM, "Date: sometime next week"]),
+            date(&[FROM, "Date: Tue, 15 Sep 2026 25:30:00 +0200"]),
+            date(&[FROM, "Date: Tue, 15 Sep 9999 09:30:00 +0200"]),
+        ],
+        [None; 4]
     );
 }
 
 #[test]
-fn a_message_without_a_date_is_refused() {
+fn the_first_readable_date_is_kept() {
+    let mail = parse_mail(&raw(
+        &[FROM, "Date: sometime next week", DATE],
+        "Hello.\r\n",
+    ))
+    .unwrap();
+    assert_eq!(mail.date, Some("2026-09-15T07:30:00Z".parse().unwrap()));
+}
+
+#[test]
+fn control_characters_in_text_become_spaces() {
+    let mail = parse_mail(&raw(
+        &[
+            "From: =?utf-8?q?Odile=0AMarchetti?= <odile@lanternworks.net>",
+            TO,
+            "Subject: =?utf-8?q?Kiln=0A=07schedule?=",
+            DATE,
+            "MIME-Version: 1.0",
+            "Content-Type: multipart/mixed; boundary=shelf",
+        ],
+        "--shelf\r\nContent-Type: application/pdf\r\n\
+         Content-Disposition: attachment; filename=\"=?utf-8?q?rota=0A.pdf?=\"\r\n\r\nx\r\n--shelf--\r\n",
+    ))
+    .unwrap();
     assert_eq!(
-        parse_mail(&raw(&[FROM, TO, SUBJECT, ID], "Hello.\r\n")),
-        Err(ParseError::Date)
+        (
+            mail.head.from.name,
+            mail.head.subject,
+            mail.attachments[0].filename.clone()
+        ),
+        (
+            Some(header_text("Odile Marchetti")),
+            header_text("Kiln  schedule"),
+            Some(header_text("rota .pdf"))
+        )
     );
 }
 
 #[test]
-fn a_message_with_an_unreadable_date_is_refused() {
-    let date = "Date: sometime next week";
-    assert_eq!(
-        parse_mail(&raw(&[FROM, TO, SUBJECT, date, ID], "Hello.\r\n")),
-        Err(ParseError::Date)
-    );
+fn text_over_the_limit_is_cut_between_characters() {
+    let subject = format!("Subject: {}", "\u{e9}".repeat(600));
+    let mail = parse_mail(&raw(&[FROM, &subject, DATE], "Hello.\r\n")).unwrap();
+    assert_eq!(mail.head.subject, header_text(&"\u{e9}".repeat(499)));
 }
 
 #[test]
-fn a_subject_with_a_bell_character_is_refused() {
-    let subject = "Subject: =?utf-8?q?Kiln=07schedule?=";
+fn unreadable_entries_are_left_out_of_a_list() {
+    let mail = parse_mail(&raw(
+        &[
+            FROM,
+            "To: Bob, Tomas Brandvold <tomas@quillfeather.org>",
+            "Cc: not-an-address",
+            DATE,
+            "References: <glaze 1@lanternworks.net> <glaze-2@lanternworks.net>",
+        ],
+        "Hello.\r\n",
+    ))
+    .unwrap();
     assert_eq!(
-        parse_mail(&raw(&[FROM, TO, subject, DATE, ID], "Hello.\r\n")),
-        Err(ParseError::HeaderText(HeaderTextError::Control))
+        (
+            mail.head
+                .to
+                .iter()
+                .map(|to| to.address.to_string())
+                .collect::<Vec<_>>(),
+            mail.body.cc,
+            mail.body.references,
+        ),
+        (
+            vec!["tomas@quillfeather.org".to_owned()],
+            Vec::new(),
+            vec![id("<glaze-2@lanternworks.net>")],
+        )
     );
 }
 
@@ -262,23 +340,6 @@ fn one_click_unsubscribe_is_read() {
             mailto: Some("mailto:leave@lanternworks.net".to_owned()),
             one_click: true,
         })
-    );
-}
-
-#[test]
-fn a_message_with_two_dates_is_refused() {
-    assert_eq!(
-        parse_mail(&plain(&["Date: Wed, 16 Sep 2026 10:00:00 +0000"])),
-        Err(ParseError::Date)
-    );
-}
-
-#[test]
-fn a_date_with_an_hour_out_of_range_is_refused() {
-    let date = "Date: Tue, 15 Sep 2026 25:30:00 +0200";
-    assert_eq!(
-        parse_mail(&raw(&[FROM, TO, SUBJECT, date, ID], "Hello.\r\n")),
-        Err(ParseError::Date)
     );
 }
 

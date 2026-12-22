@@ -37,6 +37,7 @@ The gateways are described in [resend.md](resend.md), [ses.md](ses.md) and [clou
   - It verifies the domain by publishing its DKIM records in a Route 53 zone inside Floci, enables message insights to read a send's tags, and gives the function a streaming URL.
   - It never calls `GetEmailIdentity`: the reply leaves out the MAIL FROM domain when none is set, as SES does, and the Rust SDK refuses a reply without it.
   - Floci has no inbound mail, so a delivery is the raw message in S3 plus an asynchronous invocation with the SES receipt event.
+  - Floci keeps a send as the gateway wrote it, so the local gives looped mail the Message-ID SES puts on the delivered message.
   - Floci emits only `Send` for ordinary recipients, so the local publishes the `Delivery` event for looped mail itself, with the tags message insights return.
 - **The Cloudflare local reads the Worker's sends from wrangler's Local Explorer API** and delivers mail through `/cdn-cgi/local/email`, prepending Email Routing's `Authentication-Results` header.
   - The API lists an attachment's name, type and size only; its bytes come from the file wrangler saves, found by message id and number under `--saved`, because the folder is wrangler's own choice.

@@ -82,8 +82,9 @@ impl SubscriptionStore for StoredSubscriptions {
     async fn clear_failing(
         &self,
         id: &SubscriptionId,
-    ) -> Result<Option<Timestamp>, SubscriptionError> {
-        self.sql.subscriptions().clear_failing(id).await
+        since: Timestamp,
+    ) -> Result<(), SubscriptionError> {
+        self.sql.subscriptions().clear_failing(id, since).await
     }
 
     async fn end_for_grant(
@@ -105,3 +106,6 @@ impl SubscriptionStore for StoredSubscriptions {
         self.sql.subscriptions().end_for_account(account).await
     }
 }
+
+#[cfg(test)]
+mod tests;

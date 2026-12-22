@@ -12,9 +12,9 @@ use jiff::Timestamp;
 use jiff::civil::Date;
 use metis_gateway_contract::address::EmailAddress;
 use metis_gateway_contract::calendar::{
-    Attendee, AttendeeResponse, Calendar, CalendarTerm, Conference, ConferencePhone, DateTimeAt,
-    DateTimeValue, Event, EventDetails, EventDraft, EventPatch, EventStatus, EventTime, Invitee,
-    RecurrenceLine, Reply, SeriesRef, TimeZoneName,
+    Attendee, AttendeeResponse, Calendar, CalendarError, CalendarTerm, Conference, ConferencePhone,
+    DateTimeAt, DateTimeValue, Event, EventDetails, EventDraft, EventPatch, EventStatus, EventTime,
+    Invitee, RecurrenceLine, Reply, SeriesRef, TimeZoneName,
 };
 use metis_gateway_contract::change::{Change, ChangeKind, ItemChange};
 use metis_gateway_contract::edit::Edit;
@@ -308,8 +308,16 @@ fn store_limit() -> Limit {
     Limit::try_from(MAX_LIMIT).unwrap_or_default()
 }
 
+fn original_of(start: &EventTime) -> Result<Original, ExpandError> {
+    Ok(match start {
+        EventTime::Date(date) => Original::Date(*date),
+        EventTime::At(_) => Original::Instant(expand::instant(start)?),
+    })
+}
+
 fn expand_page(
     events: &[Event],
+    changed: &[SeriesRef],
     from: Timestamp,
     to: Timestamp,
     after: Option<&(Timestamp, String)>,
@@ -318,13 +326,10 @@ fn expand_page(
     let wanted = usize::from(limit.get());
     let overridden: HashSet<(String, String)> = events
         .iter()
-        .filter_map(|event| {
-            let series = event.details.series.as_ref()?;
-            let original = expand::instant(&series.original_start).ok()?;
-            let original = match series.original_start {
-                EventTime::Date(date) => Original::Date(date),
-                EventTime::At(_) => Original::Instant(original),
-            };
+        .filter_map(|event| event.details.series.as_ref())
+        .chain(changed)
+        .filter_map(|series| {
+            let original = original_of(&series.original_start).ok()?;
             Some((series.series.to_string(), expand::stamp(original)))
         })
         .collect();
@@ -442,6 +447,7 @@ pub async fn list_events(
     .await?;
     Ok(Json(expand_page(
         &events,
+        &[],
         range.from,
         range.to,
         range.after.as_ref(),
@@ -497,8 +503,15 @@ pub async fn search(
         }
     })
     .await?;
+    let repeating: Vec<EventId> = events
+        .iter()
+        .filter(|event| !event.details.recurrence.is_empty())
+        .map(|event| event.id.clone())
+        .collect();
+    let changed = store.overrides(&account, &repeating).await?;
     Ok(Json(expand_page(
         &events,
+        &changed,
         range.from,
         range.to,
         range.after.as_ref(),
@@ -532,6 +545,20 @@ fn recurrence_lines(lines: Vec<String>) -> Result<Vec<RecurrenceLine>, ApiError>
         .into_iter()
         .map(|line| checked::<RecurrenceLine, _>("recurrence", line))
         .collect()
+}
+
+fn checked_times(details: &EventDetails) -> Result<(), ApiError> {
+    if matches!(details.start, EventTime::Date(_)) != matches!(details.end, EventTime::Date(_)) {
+        return Err(ApiError::invalid(
+            "end",
+            "a whole-day event ends on a day and a timed one at a time",
+        ));
+    }
+    let length = expand::length(details).map_err(|error| ApiError::invalid("end", error))?;
+    if length.is_negative() {
+        return Err(ApiError::invalid("end", "the event ends before it starts"));
+    }
+    Ok(())
 }
 
 fn checked_rules(details: &EventDetails) -> Result<(), ApiError> {
@@ -603,13 +630,17 @@ pub async fn create_event(
         recurrence: recurrence_lines(body.recurrence)?,
         conference: body.conference.map(Into::into),
     };
+    checked_times(&details)?;
     checked_rules(&details)?;
     let event = store
         .create(
             &account,
             EventDraft {
                 details,
-                invitees: invitees(body.attendees)?,
+                attendees: invitees(body.attendees)?
+                    .into_iter()
+                    .map(Attendee::from)
+                    .collect(),
             },
         )
         .await?;
@@ -673,34 +704,66 @@ fn override_draft(series: &Event, original: Original) -> Result<EventDraft, ApiE
     details.recurrence = Vec::new();
     Ok(EventDraft {
         details,
-        invitees: series
-            .attendees
-            .iter()
-            .map(|attendee| attendee.invitee.clone())
-            .collect(),
+        attendees: series.attendees.clone(),
     })
 }
 
-async fn ensure_override(
-    gateway: &Arc<Gateway>,
-    store: &dyn Calendar,
-    account: &AccountId,
-    series: &Event,
-    original: Original,
-) -> Result<Event, ApiError> {
-    if let Some(found) = existing_override(store, account, series, original).await? {
-        return Ok(found);
+enum Subject {
+    Stored(Box<Event>),
+    Occurrence(Box<EventDraft>),
+}
+
+impl Subject {
+    const fn details(&self) -> &EventDetails {
+        match self {
+            Self::Stored(event) => &event.details,
+            Self::Occurrence(draft) => &draft.details,
+        }
     }
-    let created = store
-        .create(account, override_draft(series, original)?)
+
+    fn attendees(&self) -> &[Attendee] {
+        match self {
+            Self::Stored(event) => &event.attendees,
+            Self::Occurrence(draft) => &draft.attendees,
+        }
+    }
+
+    async fn store(
+        self,
+        gateway: &Arc<Gateway>,
+        store: &dyn Calendar,
+        account: &AccountId,
+    ) -> Result<EventId, ApiError> {
+        let draft = match self {
+            Self::Stored(event) => return Ok(event.id),
+            Self::Occurrence(draft) => *draft,
+        };
+        let created = store.create(account, draft).await?.id;
+        record(
+            gateway,
+            account,
+            vec![(created.clone(), ChangeKind::Created)],
+        )
         .await?;
-    record(
-        gateway,
-        account,
-        vec![(created.id.clone(), ChangeKind::Created)],
-    )
-    .await?;
-    Ok(created)
+        Ok(created)
+    }
+}
+
+async fn subject(store: &dyn Calendar, account: &AccountId, id: &str) -> Result<Subject, ApiError> {
+    let event = match target(store, account, id).await? {
+        Target::Event(id) => store.get(account, &id).await?,
+        Target::Occurrence { series, original } => {
+            match existing_override(store, account, &series, original).await? {
+                Some(found) => found,
+                None => {
+                    return Ok(Subject::Occurrence(Box::new(override_draft(
+                        &series, original,
+                    )?)));
+                }
+            }
+        }
+    };
+    Ok(Subject::Stored(Box::new(event)))
 }
 
 #[utoipa::path(
@@ -804,16 +867,9 @@ pub async fn patch_event(
     JsonBody(input): JsonBody<EventPatchInput>,
 ) -> Result<Json<EventView>, ApiError> {
     let patch = patch_of(input)?;
-    let id = match target(store.as_ref(), &account, &id).await? {
-        Target::Event(id) => id,
-        Target::Occurrence { series, original } => {
-            ensure_override(&gateway, store.as_ref(), &account, &series, original)
-                .await?
-                .id
-        }
-    };
+    let subject = subject(store.as_ref(), &account, &id).await?;
     if patch.recurrence.is_some() || patch.start.is_some() || patch.end.is_some() {
-        let mut details = store.get(&account, &id).await?.details;
+        let mut details = subject.details().clone();
         if let Some(recurrence) = &patch.recurrence {
             details.recurrence.clone_from(recurrence);
         }
@@ -823,8 +879,10 @@ pub async fn patch_event(
         if let Some(end) = &patch.end {
             details.end = end.clone();
         }
+        checked_times(&details)?;
         checked_rules(&details)?;
     }
+    let id = subject.store(&gateway, store.as_ref(), &account).await?;
     let updated = store.update(&account, &id, patch).await?;
     record(
         &gateway,
@@ -852,36 +910,59 @@ pub async fn delete_event(
     Account(account): Account,
     Segments(id): Segments<String>,
 ) -> Result<StatusCode, ApiError> {
-    match target(store.as_ref(), &account, &id).await? {
+    let changes = match target(store.as_ref(), &account, &id).await? {
         Target::Event(id) => {
+            let event = store.get(&account, &id).await?;
+            let excluded = match &event.details.series {
+                Some(reference) => {
+                    let series = store.get(&account, &reference.series).await?;
+                    let original = original_of(&reference.original_start).map_err(expanded)?;
+                    exclude(store.as_ref(), &account, &series, original).await?
+                }
+                None => None,
+            };
             store.delete(&account, &id).await?;
-            record(&gateway, &account, vec![(id, ChangeKind::Deleted)]).await?;
+            std::iter::once((id, ChangeKind::Deleted))
+                .chain(excluded)
+                .collect()
         }
         Target::Occurrence { series, original } => {
-            let mut changes = Vec::new();
-            if let Some(found) =
-                existing_override(store.as_ref(), &account, &series, original).await?
-            {
+            let changed = existing_override(store.as_ref(), &account, &series, original).await?;
+            let excluded = exclude(store.as_ref(), &account, &series, original).await?;
+            if let Some(found) = &changed {
                 store.delete(&account, &found.id).await?;
-                changes.push((found.id, ChangeKind::Deleted));
             }
-            let mut lines = series.details.recurrence.clone();
-            lines.push(checked("recurrence", expand::exdate_line(original))?);
-            store
-                .update(
-                    &account,
-                    &series.id,
-                    EventPatch {
-                        recurrence: Some(lines),
-                        ..EventPatch::default()
-                    },
-                )
-                .await?;
-            changes.push((series.id, ChangeKind::Updated));
-            record(&gateway, &account, changes).await?;
+            changed
+                .map(|found| (found.id, ChangeKind::Deleted))
+                .into_iter()
+                .chain(excluded)
+                .collect()
         }
-    }
+    };
+    record(&gateway, &account, changes).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+async fn exclude(
+    store: &dyn Calendar,
+    account: &AccountId,
+    series: &Event,
+    original: Original,
+) -> Result<Option<(EventId, ChangeKind)>, ApiError> {
+    if !matches!(
+        expand::occurrence_at(&series.details, original),
+        Ok(Some(_))
+    ) {
+        return Ok(None);
+    }
+    let mut lines = series.details.recurrence.clone();
+    lines.push(checked("recurrence", expand::exdate_line(original))?);
+    let patch = EventPatch {
+        recurrence: Some(lines),
+        ..EventPatch::default()
+    };
+    store.update(account, &series.id, patch).await?;
+    Ok(Some((series.id.clone(), ChangeKind::Updated)))
 }
 
 #[derive(Debug, Clone, Copy, Deserialize, ToSchema)]
@@ -917,15 +998,16 @@ pub async fn respond(
     Segments(id): Segments<String>,
     JsonBody(body): JsonBody<RespondRequest>,
 ) -> Result<StatusCode, ApiError> {
-    let id = match target(store.as_ref(), &account, &id).await? {
-        Target::Event(id) => id,
-        Target::Occurrence { series, original } => {
-            ensure_override(&gateway, store.as_ref(), &account, &series, original)
-                .await?
-                .id
-        }
-    };
+    let subject = subject(store.as_ref(), &account, &id).await?;
     let me = crate::mail::sender(&gateway, &account).await?.address;
+    if !subject
+        .attendees()
+        .iter()
+        .any(|attendee| attendee.invitee.email.is_same_mailbox(&me))
+    {
+        return Err(CalendarError::NotInvited.into());
+    }
+    let id = subject.store(&gateway, store.as_ref(), &account).await?;
     let reply = match body.response {
         ReplyName::Accepted => Reply::Accepted,
         ReplyName::Declined => Reply::Declined,

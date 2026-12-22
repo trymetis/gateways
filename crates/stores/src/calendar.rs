@@ -7,6 +7,7 @@ use metis_gateway_contract::address::EmailAddress;
 use metis_gateway_contract::backend::BackendError;
 use metis_gateway_contract::calendar::{
     Calendar, CalendarError, CalendarTerm, Event, EventDraft, EventPatch, EventTime, Reply,
+    SeriesRef,
 };
 use metis_gateway_contract::id::{AccountId, EventId};
 use metis_gateway_contract::page::{Cursor, Limit, Page};
@@ -67,6 +68,14 @@ impl Calendar for StoredCalendar {
             .await
     }
 
+    async fn overrides(
+        &self,
+        account: &AccountId,
+        series: &[EventId],
+    ) -> Result<Vec<SeriesRef>, CalendarError> {
+        self.sql.calendar().overrides(account, series).await
+    }
+
     async fn create(&self, account: &AccountId, draft: EventDraft) -> Result<Event, CalendarError> {
         let id = self.new_id()?;
         self.sql
@@ -123,3 +132,6 @@ impl Calendar for StoredCalendar {
         self.sql.calendar().purge(account).await
     }
 }
+
+#[cfg(test)]
+mod tests;

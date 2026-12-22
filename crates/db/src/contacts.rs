@@ -167,7 +167,7 @@ impl SqlContacts<'_> {
                 vec![
                     Value::from(account.as_str()),
                     Value::from(id.as_str()),
-                    Value::from(email.address.as_str()),
+                    Value::from(email.address.folded()),
                     Value::from(version),
                 ],
             ));
@@ -302,7 +302,7 @@ impl SqlContacts<'_> {
         account: &AccountId,
         emails: &LookupEmails,
     ) -> Result<Vec<Contact>, ContactsError> {
-        let addresses: Vec<&str> = emails.as_slice().iter().map(EmailAddress::as_str).collect();
+        let addresses: Vec<String> = emails.as_slice().iter().map(EmailAddress::folded).collect();
         let rows = self
             .sql
             .query(

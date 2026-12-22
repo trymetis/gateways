@@ -22,6 +22,8 @@ pub const STATEMENTS: MailStatements = MailStatements {
             read, starred, has_attachments
         FROM messages
         WHERE account = ?1 AND thread IN (SELECT value FROM json_each(?2))
+            AND CASE WHEN ?3 IN ('trash', 'spam') THEN folder = ?3
+                ELSE folder NOT IN ('trash', 'spam') END
         ORDER BY date, seq",
     thread_messages: "SELECT seq, id, thread, folder, sender, recipients, subject, snippet, date,
             read, starred, has_attachments, copied, blind, reply_to, html, text, in_reply_to, refs,
@@ -35,7 +37,8 @@ pub const STATEMENTS: MailStatements = MailStatements {
         ORDER BY message, position",
     thread_of_key: "SELECT thread FROM messages WHERE account = ?1 AND thread_key = ?2
         ORDER BY seq LIMIT 1",
-    find_by_message_id: "SELECT id FROM messages WHERE account = ?1 AND message_id_header = ?2
+    find_received: "SELECT id FROM messages
+        WHERE account = ?1 AND message_id_header = ?2 AND received_at IS NOT NULL
         ORDER BY seq LIMIT 1",
     find_by_provider_id: "SELECT id FROM messages WHERE account = ?1 AND provider_id = ?2
         ORDER BY seq LIMIT 1",
@@ -75,7 +78,23 @@ pub const STATEMENTS: MailStatements = MailStatements {
         FROM message_attachments a
         JOIN messages m ON m.account = a.account AND m.id = a.message
         WHERE a.account = ?1 AND a.message = ?2 AND a.id = ?3",
-    set_delivery: "UPDATE messages SET delivery = ?3 WHERE account = ?1 AND id = ?2",
+    keep_delivery: "INSERT INTO pending_deliveries (account, provider_id, at, delivery)
+        VALUES (?1, ?2, ?3, ?4)
+        ON CONFLICT (account, provider_id) DO UPDATE SET at = excluded.at, delivery = excluded.delivery
+        WHERE excluded.at >= pending_deliveries.at",
+    apply_delivery: "UPDATE messages SET delivery = (
+            SELECT delivery FROM pending_deliveries WHERE account = ?1 AND provider_id = ?2
+        )
+        WHERE account = ?1 AND provider_id = ?2 AND received_at IS NULL AND EXISTS (
+            SELECT 1 FROM pending_deliveries p WHERE p.account = ?1 AND p.provider_id = ?2
+                AND (messages.delivery IS NULL OR json_extract(messages.delivery, '$.at') <= p.at)
+        )",
+    drop_delivery: "DELETE FROM pending_deliveries
+        WHERE account = ?1 AND provider_id = ?2 AND EXISTS (
+            SELECT 1 FROM messages
+            WHERE account = ?1 AND provider_id = ?2 AND received_at IS NULL
+        )",
+    purge_deliveries: "DELETE FROM pending_deliveries WHERE account = ?1",
     raw_keys: "SELECT raw_key FROM messages WHERE account = ?1",
     purge_attachments: "DELETE FROM message_attachments WHERE account = ?1",
     purge: "DELETE FROM messages WHERE account = ?1",

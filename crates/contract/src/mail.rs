@@ -316,7 +316,7 @@ pub trait Mail: Send + Sync {
         cursor: Option<Cursor>,
         limit: Limit,
     ) -> Result<Page<MessageSummary>, MailError>;
-    async fn find_by_message_id(
+    async fn find_received(
         &self,
         account: &AccountId,
         header: &MessageIdHeader,
@@ -382,12 +382,12 @@ pub trait Mail: Send + Sync {
         id: &MessageId,
         attachment: &AttachmentId,
     ) -> Result<Blob, MailError>;
-    async fn set_delivery(
+    async fn record_delivery(
         &self,
         account: &AccountId,
-        id: &MessageId,
+        provider_id: &str,
         delivery: Delivery,
-    ) -> Result<(), MailError>;
+    ) -> Result<Option<MessageId>, MailError>;
     async fn purge(&self, account: &AccountId) -> Result<(), MailError>;
 }
 

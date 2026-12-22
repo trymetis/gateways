@@ -10,6 +10,7 @@ use super::setup::{self, Account};
 use super::view;
 
 const NEW_PASSWORD: &str = "harbour-saffron-loom-2291";
+const LATE_PASSWORD: &str = "orchard-pewter-sail-3308";
 const AVATAR: &[u8] =
     b"RIFF\x16\x00\x00\x00WEBPVP8 \x0a\x00\x00\x00\x10\x02\x00\x9d\x01\x2a\x80\x00\x80\x00";
 
@@ -101,19 +102,24 @@ fn between<'a>(page: &'a str, start: &str, end: char) -> Option<&'a str> {
     page.get(from..)?.split(end).next()
 }
 
-async fn password(context: &Context, name: &str) -> Result<(), Failure> {
-    let world = &context.world;
-    let link: Value = world
+async fn password_token(context: &Context, name: &str) -> Result<String, Failure> {
+    let link: Value = context
+        .world
         .admin
         .post(&format!("/v2/admin/accounts/{name}/link"), &json!({}))
         .await?
         .expect(StatusCode::OK)?
         .json()?;
-    let link = view::string(&link, "/url")?;
-    let token = link
+    view::string(&link, "/url")?
         .split_once("token=")
         .map(|(_, token)| token.to_owned())
-        .ok_or_else(|| Failure::new("the password link carries no token"))?;
+        .ok_or_else(|| Failure::new("the password link carries no token"))
+}
+
+async fn password(context: &Context, name: &str) -> Result<(), Failure> {
+    let world = &context.world;
+    let unused = password_token(context, name).await?;
+    let token = password_token(context, name).await?;
     let page = world
         .api
         .get(&format!("/account/password?token={token}"))
@@ -154,6 +160,16 @@ async fn password(context: &Context, name: &str) -> Result<(), Failure> {
     world
         .api
         .form("/account/password", &form)
+        .await?
+        .expect(StatusCode::BAD_REQUEST)?;
+    let late = [
+        ("name", name),
+        ("token", unused.as_str()),
+        ("password", LATE_PASSWORD),
+    ];
+    world
+        .api
+        .form("/account/password", &late)
         .await?
         .expect(StatusCode::BAD_REQUEST)
         .map(|_| ())
@@ -294,7 +310,7 @@ pub async fn run(context: &Context, report: &mut Report) {
         discovery(context).await,
     );
     report.record(
-        "accounts: a token is revoked and a password link is spent once",
+        "accounts: a token is revoked and a new password ends every password link",
         credentials(context).await,
     );
 }

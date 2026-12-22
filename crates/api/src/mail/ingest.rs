@@ -126,7 +126,7 @@ pub async fn ingest(
             continue;
         }
         if let Some(header) = &header
-            && store.find_by_message_id(&account, header).await?.is_some()
+            && store.find_received(&account, header).await?.is_some()
         {
             tracing::debug!(account = %account, "a received email was already stored");
             metrics::arrival("duplicate");

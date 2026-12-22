@@ -185,6 +185,8 @@ pub enum DriveError {
     QuotaExceeded,
     #[error("the upload is missing its file or parts, or they do not match what was declared")]
     UploadIncomplete,
+    #[error("the part holds {written} bytes where {expected} were declared")]
+    PartSize { expected: u64, written: u64 },
     #[error(transparent)]
     Backend(#[from] BackendError),
 }

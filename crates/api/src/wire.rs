@@ -173,6 +173,17 @@ pub enum ChangeItem {
     Item(ItemChangeItem),
 }
 
+impl ChangeItem {
+    #[must_use]
+    pub const fn at(&self) -> jiff::Timestamp {
+        match self {
+            Self::Message(item) => item.at,
+            Self::Entry(item) => item.at,
+            Self::Item(item) => item.at,
+        }
+    }
+}
+
 fn located<L: Clone>(kind: &LocatedKind<L>) -> (ChangeKindName, L, L) {
     match kind {
         LocatedKind::Created(location) => {

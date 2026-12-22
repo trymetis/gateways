@@ -208,22 +208,15 @@ impl SqlSubscriptions<'_> {
     pub async fn clear_failing(
         &self,
         id: &SubscriptionId,
-    ) -> Result<Option<Timestamp>, SubscriptionError> {
-        let statements = &self.sql.statements().subscriptions;
-        let since = first(
-            self.sql
-                .query(statements.failing_since, vec![Value::from(id.as_str())])
-                .await?,
-        )
-        .map(|row| row.optional_timestamp(0))
-        .transpose()?
-        .flatten();
-        if since.is_some() {
-            self.sql
-                .execute(statements.clear_failing, vec![Value::from(id.as_str())])
-                .await?;
-        }
-        Ok(since)
+        since: Timestamp,
+    ) -> Result<(), SubscriptionError> {
+        self.sql
+            .execute(
+                self.sql.statements().subscriptions.clear_failing,
+                vec![Value::from(id.as_str()), Value::from(since)],
+            )
+            .await?;
+        Ok(())
     }
 
     pub async fn end_for_grant(

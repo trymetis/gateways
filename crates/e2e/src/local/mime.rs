@@ -152,6 +152,31 @@ pub fn headers(raw: &[u8]) -> Vec<(String, String)> {
         .collect()
 }
 
+pub fn with_message_id(raw: &[u8], id: &str) -> Vec<u8> {
+    let end = block(raw).len();
+    let ending = if raw.get(end..).is_some_and(|rest| rest.starts_with(b"\r\n")) {
+        2
+    } else {
+        1
+    };
+    let (head, body) = raw.split_at(raw.len().min(end + ending));
+    let mut replaced = format!("{MESSAGE_ID}: {id}\r\n").into_bytes();
+    let mut dropping = false;
+    for line in head.split_inclusive(|byte| *byte == b'\n') {
+        if !line.starts_with(b" ") && !line.starts_with(b"\t") {
+            dropping = line.split(|byte| *byte == b':').next().is_some_and(|name| {
+                name.trim_ascii()
+                    .eq_ignore_ascii_case(MESSAGE_ID.as_bytes())
+            });
+        }
+        if !dropping {
+            replaced.extend_from_slice(line);
+        }
+    }
+    replaced.extend_from_slice(body);
+    replaced
+}
+
 pub fn header(raw: &[u8], name: &str) -> Option<String> {
     headers(raw)
         .into_iter()

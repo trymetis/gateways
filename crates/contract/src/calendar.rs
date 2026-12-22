@@ -151,6 +151,16 @@ pub struct Attendee {
     pub organizer: bool,
 }
 
+impl From<Invitee> for Attendee {
+    fn from(invitee: Invitee) -> Self {
+        Self {
+            invitee,
+            response: AttendeeResponse::NeedsAction,
+            organizer: false,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConferencePhone {
     pub number: String,
@@ -189,7 +199,7 @@ pub struct EventDetails {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EventDraft {
     pub details: EventDetails,
-    pub invitees: Vec<Invitee>,
+    pub attendees: Vec<Attendee>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -267,6 +277,11 @@ pub trait Calendar: Send + Sync {
         series: &EventId,
         original_start: &EventTime,
     ) -> Result<Option<Event>, CalendarError>;
+    async fn overrides(
+        &self,
+        account: &AccountId,
+        series: &[EventId],
+    ) -> Result<Vec<SeriesRef>, CalendarError>;
     async fn create(&self, account: &AccountId, draft: EventDraft) -> Result<Event, CalendarError>;
     async fn update(
         &self,

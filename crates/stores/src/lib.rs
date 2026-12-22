@@ -9,6 +9,8 @@ mod mail;
 mod oauth;
 mod policy;
 mod settings;
+#[cfg(test)]
+mod studio;
 mod subscriptions;
 
 pub use accounts::LocalAccounts;

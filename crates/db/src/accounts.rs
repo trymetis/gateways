@@ -246,20 +246,15 @@ impl SqlAccounts<'_> {
         }
         let mut add_params = codes(account, &password.recovery);
         add_params.push(stamp(&new_stamp));
-        let mut batch = vec![
+        let batch = vec![
             Statement::new(set, set_params),
             Statement::new(
                 statements.clear_codes_after,
                 vec![id.clone(), stamp(&new_stamp)],
             ),
             Statement::new(statements.add_codes_after, add_params),
+            Statement::new(statements.clear_links_after, vec![id, stamp(&new_stamp)]),
         ];
-        if matches!(secret, Secret::Link(_)) {
-            batch.push(Statement::new(
-                statements.consume_link_after,
-                vec![id, hash(&secret_hash), stamp(&new_stamp)],
-            ));
-        }
         let changed = self.sql.batch(batch).await?;
         Ok(one(&changed, 0))
     }

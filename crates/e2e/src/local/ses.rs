@@ -241,7 +241,7 @@ impl Local {
             .filter(|address| on_domain(address, &self.domain))
             .map(|address| mime::address(address).to_ascii_lowercase())
             .collect();
-        if let Some(raw) = captured.raw().filter(|_| !recipients.is_empty()) {
+        if let Some(raw) = captured.delivered().filter(|_| !recipients.is_empty()) {
             self.deliver(
                 raw,
                 Delivery {

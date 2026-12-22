@@ -82,10 +82,10 @@ pub trait ChangeLog: Send + Sync {
         cursor: Option<Cursor>,
         limit: Limit,
     ) -> Result<Page<Change>, ChangeLogError>;
-    async fn latest_message(
+    async fn folder_before_trash(
         &self,
         account: &AccountId,
         id: &MessageId,
-    ) -> Result<Option<MessageChange>, ChangeLogError>;
+    ) -> Result<Option<Folder>, ChangeLogError>;
     async fn purge(&self, account: &AccountId) -> Result<(), ChangeLogError>;
 }

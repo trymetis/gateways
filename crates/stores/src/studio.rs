@@ -1,0 +1,116 @@
+use std::num::NonZeroUsize;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use async_trait::async_trait;
+use bytes::Bytes;
+use jiff::Timestamp;
+use metis_gateway_blob::BlobStore;
+use metis_gateway_blob_local::LocalBlobs;
+use metis_gateway_contract::body::Body;
+use metis_gateway_contract::id::AccountId;
+use metis_gateway_contract::platform::{
+    OutboundRequest, OutboundResponse, Platform, PlatformError, Task,
+};
+use metis_gateway_db::{Component, Sql};
+use metis_gateway_db_sqlite::SqliteDatabase;
+
+static STUDIOS: AtomicU64 = AtomicU64::new(0);
+
+pub const NOW: &str = "2026-03-04T12:00:00Z";
+
+#[derive(Debug, Default)]
+pub struct Bench {
+    drawn: AtomicU64,
+}
+
+#[async_trait]
+impl Platform for Bench {
+    fn now(&self) -> Timestamp {
+        NOW.parse().unwrap()
+    }
+
+    fn fill_random(&self, buffer: &mut [u8]) -> Result<(), PlatformError> {
+        let mut state = self.drawn.fetch_add(1, Ordering::Relaxed);
+        for byte in buffer {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            *byte = state.to_be_bytes()[0];
+        }
+        Ok(())
+    }
+
+    async fn post(&self, _: OutboundRequest) -> Result<OutboundResponse, PlatformError> {
+        Err(PlatformError::Timeout)
+    }
+
+    fn defer(&self, _: Task) {}
+}
+
+pub struct Studio {
+    folder: PathBuf,
+    pub sql: Sql,
+    pub platform: Arc<Bench>,
+    pub blobs: Arc<dyn BlobStore>,
+}
+
+impl Studio {
+    pub async fn open() -> Self {
+        let folder = std::env::temp_dir().join(format!(
+            "metis-stores-{}-{}",
+            std::process::id(),
+            STUDIOS.fetch_add(1, Ordering::Relaxed)
+        ));
+        std::fs::create_dir_all(&folder).unwrap();
+        let database = Arc::new(
+            SqliteDatabase::open(folder.join("gateway.db"), NonZeroUsize::new(2).unwrap()).unwrap(),
+        );
+        let sql = Sql::new(database);
+        sql.migrate(
+            &[
+                Component::Accounts,
+                Component::Subscriptions,
+                Component::Changes,
+                Component::Mail,
+                Component::Drive,
+                Component::Calendar,
+                Component::Contacts,
+            ],
+            NOW.parse().unwrap(),
+        )
+        .await
+        .unwrap();
+        Self {
+            blobs: Arc::new(LocalBlobs::new(folder.join("blobs"))),
+            platform: Arc::new(Bench::default()),
+            folder,
+            sql,
+        }
+    }
+
+    pub fn full_disk(&self) -> Arc<dyn BlobStore> {
+        let file = self.folder.join("full");
+        std::fs::write(&file, b"no folder can be made in a file").unwrap();
+        Arc::new(LocalBlobs::new(file))
+    }
+}
+
+impl Drop for Studio {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.folder);
+    }
+}
+
+pub fn id<T: std::str::FromStr<Err: std::fmt::Debug>>(value: &str) -> T {
+    value.parse().unwrap()
+}
+
+pub fn account() -> AccountId {
+    id("account-ana.rivas")
+}
+
+pub fn body(bytes: &'static [u8]) -> Body {
+    Box::pin(futures_util::stream::iter([Ok(Bytes::from_static(bytes))]))
+}

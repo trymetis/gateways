@@ -6,8 +6,8 @@ pub const STATEMENTS: ChangeStatements = ChangeStatements {
     since: "SELECT seq, resource, item, kind, location, previous, at FROM changes
         WHERE account = $1 AND resource = $2 AND at >= $3 AND seq > $4
         ORDER BY seq LIMIT $5",
-    latest_item: "SELECT seq, resource, item, kind, location, previous, at FROM changes
-        WHERE account = $1 AND resource = $2 AND item = $3
+    folder_before_trash: "SELECT previous FROM changes
+        WHERE account = $1 AND resource = $2 AND item = $3 AND location = $4 AND previous <> $4
         ORDER BY seq DESC LIMIT 1",
     purge: "DELETE FROM changes WHERE account = $1",
 };

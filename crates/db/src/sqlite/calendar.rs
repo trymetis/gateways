@@ -23,7 +23,9 @@ pub const STATEMENTS: CalendarStatements = CalendarStatements {
         ORDER BY event, position",
     override_of: "SELECT seq, id, series, original_start, title, description, location, starts,
             ends, status, recurrence, conference, created_at, updated_at, start_key
-        FROM calendar_events WHERE account = ?1 AND series = ?2 AND original_start = ?3",
+        FROM calendar_events WHERE account = ?1 AND series = ?2 AND original_key = ?3",
+    overrides: "SELECT series, original_start FROM calendar_events
+        WHERE account = ?1 AND series IN (SELECT value FROM json_each(?2))",
     insert: "INSERT INTO calendar_events (account, id, series, original_start, original_key,
             title, description, location, starts, ends, start_key, end_key, status, recurrence,
             recurring, conference, created_at, updated_at, search_attendees, search_organizer)
@@ -46,10 +48,10 @@ pub const STATEMENTS: CalendarStatements = CalendarStatements {
     delete_series: "DELETE FROM calendar_events
         WHERE account = ?1 AND (id = ?2 OR series = ?2)",
     respond: "UPDATE calendar_attendees SET response = ?4
-        WHERE account = ?1 AND event = ?2 AND email = ?3",
+        WHERE account = ?1 AND event = ?2 AND lower(email) = lower(?3)",
     touch: "UPDATE calendar_events SET updated_at = ?3
         WHERE account = ?1 AND id = ?2 AND EXISTS (
-            SELECT 1 FROM calendar_attendees WHERE account = ?1 AND event = ?2 AND email = ?4
+            SELECT 1 FROM calendar_attendees WHERE account = ?1 AND event = ?2 AND lower(email) = lower(?4)
         )",
     purge_attendees: "DELETE FROM calendar_attendees WHERE account = ?1",
     purge: "DELETE FROM calendar_events WHERE account = ?1",

@@ -1,7 +1,5 @@
 use jiff::Timestamp;
-use metis_gateway_contract::change::{
-    Change, ChangeKind, ChangeLogError, ItemChange, LocatedKind, MessageChange,
-};
+use metis_gateway_contract::change::{Change, ChangeKind, ChangeLogError, ItemChange, LocatedKind};
 use metis_gateway_contract::id::{AccountId, EntryId, MessageId};
 use metis_gateway_contract::mail::Folder;
 use metis_gateway_contract::meta::Resource;
@@ -177,29 +175,26 @@ impl SqlChangeLog<'_> {
         )?)
     }
 
-    pub async fn latest_message(
+    pub async fn folder_before_trash(
         &self,
         account: &AccountId,
         message: &MessageId,
-    ) -> Result<Option<MessageChange>, ChangeLogError> {
+    ) -> Result<Option<Folder>, ChangeLogError> {
         let rows = self
             .sql
             .query(
-                self.sql.statements().changes.latest_item,
+                self.sql.statements().changes.folder_before_trash,
                 vec![
                     Value::from(account.as_str()),
                     Value::from(Resource::Mail.as_str()),
                     Value::from(message.as_str()),
+                    Value::from(name(Folder::Trash)),
                 ],
             )
             .await?;
-        let Some(row) = first(rows) else {
-            return Ok(None);
-        };
-        match change(&row)? {
-            Change::Mail(change) => Ok(Some(change)),
-            _ => Ok(None),
-        }
+        Ok(first(rows)
+            .map(|row| parsed(&row.text(0)?, "a folder"))
+            .transpose()?)
     }
 
     pub async fn purge(&self, account: &AccountId) -> Result<(), ChangeLogError> {

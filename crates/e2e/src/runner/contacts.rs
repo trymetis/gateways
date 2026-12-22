@@ -87,13 +87,13 @@ async fn cards(context: &Context) -> Result<(), Failure> {
         .api
         .post(
             "/v2/contacts/lookup",
-            &json!({ "emails": [format!("odile.{run}@lanternworks.test")] }),
+            &json!({ "emails": [format!("ODILE.{run}@LanternWorks.test")] }),
         )
         .await?
         .expect(StatusCode::OK)?
         .json()?;
     holds(
-        "the lookup finds the card",
+        "the lookup finds the card in any letter case",
         view::find(&view::items(&looked_up)?, "id", &id).is_some(),
     )?;
     let found: Value = ana

@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use bytes::Bytes;
 use futures_executor::block_on;
+use futures_util::StreamExt;
 use jiff::{SignedDuration, Timestamp};
 use metis_gateway_contract::account::{
     AccountCreated, AccountIdentity, AccountName, AccountProfile, AccountSummary, Accounts,
@@ -17,9 +18,9 @@ use metis_gateway_contract::address::{Domain, EmailAddress};
 use metis_gateway_contract::body::{Blob, Body};
 use metis_gateway_contract::calendar::{
     Attendee, AttendeeResponse, Calendar, CalendarError, CalendarTerm, Event, EventDraft,
-    EventPatch, EventTime, Reply,
+    EventPatch, EventTime, Reply, SeriesRef,
 };
-use metis_gateway_contract::change::{Change, ChangeLog, ChangeLogError, MessageChange};
+use metis_gateway_contract::change::{Change, ChangeLog, ChangeLogError, ItemChange, LocatedKind};
 use metis_gateway_contract::contacts::{
     Contact, ContactCard, ContactTerm, Contacts, ContactsError, ETag, Group, LookupEmails,
 };
@@ -852,7 +853,7 @@ impl SubscriptionStore for FakeSubscriptions {
     ) -> Result<(), SubscriptionError> {
         self.with(|items| {
             if let Some(item) = items.iter_mut().find(|item| &item.id == subscription) {
-                item.failing_since.get_or_insert(now);
+                item.failing_since = Some(item.failing_since.map_or(now, |since| since.min(now)));
             }
         });
         Ok(())
@@ -861,13 +862,14 @@ impl SubscriptionStore for FakeSubscriptions {
     async fn clear_failing(
         &self,
         subscription: &SubscriptionId,
-    ) -> Result<Option<Timestamp>, SubscriptionError> {
-        Ok(self.with(|items| {
-            items
-                .iter_mut()
-                .find(|item| &item.id == subscription)
-                .and_then(|item| item.failing_since.take())
-        }))
+        since: Timestamp,
+    ) -> Result<(), SubscriptionError> {
+        self.with(|items| {
+            for item in items.iter_mut().filter(|item| &item.id == subscription) {
+                item.failing_since = item.failing_since.filter(|found| *found != since);
+            }
+        });
+        Ok(())
     }
 
     async fn end_for_grant(
@@ -937,15 +939,23 @@ impl ChangeLog for FakeChangeLog {
         })))
     }
 
-    async fn latest_message(
+    async fn folder_before_trash(
         &self,
         account: &AccountId,
         message: &MessageId,
-    ) -> Result<Option<MessageChange>, ChangeLogError> {
+    ) -> Result<Option<Folder>, ChangeLogError> {
         Ok(self.with(|items| {
             items.iter().rev().find_map(|(owner, change)| match change {
-                Change::Mail(found) if owner == account && &found.id == message => {
-                    Some(found.clone())
+                Change::Mail(ItemChange {
+                    id,
+                    kind:
+                        LocatedKind::Updated {
+                            location: Folder::Trash,
+                            previous,
+                        },
+                    ..
+                }) if owner == account && id == message && *previous != Folder::Trash => {
+                    Some(*previous)
                 }
                 _ => None,
             })
@@ -996,7 +1006,10 @@ fn message_of(stored: &StoredMessage) -> Result<Message, MailError> {
             folder: stored.placement.folder,
             head: parsed.head,
             snippet: parsed.snippet,
-            date: parsed.date,
+            date: parsed
+                .date
+                .or(stored.placement.received_at)
+                .unwrap_or(Timestamp::UNIX_EPOCH),
             read: stored.placement.read,
             starred: stored.placement.starred,
             has_attachments: !parsed.attachments.is_empty(),
@@ -1169,12 +1182,13 @@ impl Mail for FakeMail {
         ))
     }
 
-    async fn find_by_message_id(
+    async fn find_received(
         &self,
         account: &AccountId,
         header: &metis_gateway_contract::mail::MessageIdHeader,
     ) -> Result<Option<MessageId>, MailError> {
         Ok(self.mine(account, None).into_iter().find_map(|stored| {
+            stored.placement.received_at?;
             let parsed = parse_mail(&stored.raw).ok()?;
             (parsed.message_id_header.as_ref() == Some(header)).then_some(stored.id)
         }))
@@ -1398,13 +1412,13 @@ impl Mail for FakeMail {
         })
     }
 
-    async fn set_delivery(
+    async fn record_delivery(
         &self,
-        _account: &AccountId,
-        _message: &MessageId,
+        account: &AccountId,
+        provider_id: &str,
         _delivery: metis_gateway_contract::mail::Delivery,
-    ) -> Result<(), MailError> {
-        Ok(())
+    ) -> Result<Option<MessageId>, MailError> {
+        self.find_by_provider_id(account, provider_id).await
     }
 
     async fn purge(&self, account: &AccountId) -> Result<(), MailError> {
@@ -1416,6 +1430,7 @@ impl Mail for FakeMail {
 #[derive(Debug, Default)]
 struct CalendarState {
     events: Vec<(AccountId, Event)>,
+    unmatched: Vec<EventId>,
     next: u32,
 }
 
@@ -1432,17 +1447,6 @@ fn apply<T>(slot: &mut Option<T>, edit: Edit<T>) {
     }
 }
 
-fn attendees_of(invitees: Vec<metis_gateway_contract::calendar::Invitee>) -> Vec<Attendee> {
-    invitees
-        .into_iter()
-        .map(|invitee| Attendee {
-            invitee,
-            response: AttendeeResponse::NeedsAction,
-            organizer: false,
-        })
-        .collect()
-}
-
 impl FakeCalendar {
     fn with<R>(&self, work: impl FnOnce(&mut CalendarState) -> R) -> R {
         work(&mut self.state.lock().unwrap())
@@ -1456,6 +1460,10 @@ impl FakeCalendar {
                 .map(|(_, event)| event.clone())
                 .collect()
         })
+    }
+
+    pub fn unmatch(&self, event: &EventId) {
+        self.with(|state| state.unmatched.push(event.clone()));
     }
 
     fn mine(&self, account: &AccountId) -> Vec<Event> {
@@ -1503,6 +1511,19 @@ impl Calendar for FakeCalendar {
         }))
     }
 
+    async fn overrides(
+        &self,
+        account: &AccountId,
+        series: &[EventId],
+    ) -> Result<Vec<SeriesRef>, CalendarError> {
+        Ok(self
+            .mine(account)
+            .into_iter()
+            .filter_map(|event| event.details.series)
+            .filter(|reference| series.contains(&reference.series))
+            .collect())
+    }
+
     async fn create(&self, account: &AccountId, draft: EventDraft) -> Result<Event, CalendarError> {
         Ok(self.with(|state| {
             state.next += 1;
@@ -1510,7 +1531,7 @@ impl Calendar for FakeCalendar {
                 id: id(&format!("event-{}", state.next)),
                 details: draft.details,
                 organizer: None,
-                attendees: attendees_of(draft.invitees),
+                attendees: draft.attendees,
                 created_at: at("2026-03-01T08:00:00Z"),
                 updated_at: at("2026-03-01T08:00:00Z"),
             };
@@ -1551,7 +1572,7 @@ impl Calendar for FakeCalendar {
                 details.recurrence = recurrence;
             }
             if let Some(invitees) = patch.attendees {
-                found.attendees = attendees_of(invitees);
+                found.attendees = invitees.into_iter().map(Attendee::from).collect();
             }
             Ok(found.clone())
         })
@@ -1587,7 +1608,7 @@ impl Calendar for FakeCalendar {
             let invited = found
                 .attendees
                 .iter_mut()
-                .find(|candidate| &candidate.invitee.email == attendee)
+                .find(|candidate| candidate.invitee.email.is_same_mailbox(attendee))
                 .ok_or(CalendarError::NotInvited)?;
             invited.response = match reply {
                 Reply::Accepted => AttendeeResponse::Accepted,
@@ -1607,7 +1628,13 @@ impl Calendar for FakeCalendar {
         _cursor: Option<Cursor>,
         _limit: Limit,
     ) -> Result<Page<Event>, CalendarError> {
-        Ok(page(self.mine(account)))
+        let unmatched = self.with(|state| state.unmatched.clone());
+        Ok(page(
+            self.mine(account)
+                .into_iter()
+                .filter(|event| !unmatched.contains(&event.id))
+                .collect(),
+        ))
     }
 
     async fn purge(&self, account: &AccountId) -> Result<(), CalendarError> {
@@ -1932,8 +1959,9 @@ impl Drive for FakeDrive {
         _account: &AccountId,
         _upload: &UploadId,
         _number: u32,
-        _body: Body,
+        mut body: Body,
     ) -> Result<CompletedPart, DriveError> {
+        while body.next().await.is_some() {}
         Err(DriveError::UploadNotFound)
     }
 

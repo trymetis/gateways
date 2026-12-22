@@ -215,6 +215,35 @@ impl StoredMail {
         }
     }
 
+    async fn keep_sent(
+        &self,
+        account: &AccountId,
+        raw: &Bytes,
+        mail: ParsedMail,
+        receipt: &Receipt,
+        copy: &Placement,
+        draft: Option<&MessageId>,
+    ) -> Result<MessageId, MailError> {
+        let (raw, mail) = match &receipt.message_id {
+            Some(assigned) if mail.message_id_header.as_ref() != Some(assigned) => {
+                let raw = with_message_id(raw, &mail, assigned);
+                let mail = parsed(&raw)?;
+                (raw, mail)
+            }
+            _ => (raw.clone(), mail),
+        };
+        let provider_id = receipt.provider_id.as_deref();
+        if let Some(draft) = draft {
+            self.swap(account, draft, &raw, &mail, copy, provider_id)
+                .await?;
+            return Ok(draft.clone());
+        }
+        let id = MessageId::try_from(self.uuid()?).map_err(backend)?;
+        self.keep(account, &id, &raw, &mail, copy, provider_id)
+            .await?;
+        Ok(id)
+    }
+
     async fn forget(&self, keys: Vec<String>) -> Result<(), MailError> {
         let keys = keys
             .into_iter()
@@ -290,12 +319,12 @@ impl Mail for StoredMail {
         self.sql.mail().search(account, &query, cursor, limit).await
     }
 
-    async fn find_by_message_id(
+    async fn find_received(
         &self,
         account: &AccountId,
         header: &MessageIdHeader,
     ) -> Result<Option<MessageId>, MailError> {
-        self.sql.mail().find_by_message_id(account, header).await
+        self.sql.mail().find_received(account, header).await
     }
 
     async fn find_by_provider_id(
@@ -340,29 +369,20 @@ impl Mail for StoredMail {
                 SendError::Backend(error) => MailError::Backend(error),
             })?;
         tracing::info!(account = %account, provider_id = ?receipt.provider_id, "a message was sent");
-        let (raw, mail, header) = match receipt.message_id {
-            Some(assigned) if assigned != header => {
-                tracing::debug!(message_id = %assigned, "the provider assigned the Message-ID");
-                let raw = with_message_id(&raw, &mail, &assigned);
-                let mail = parsed(&raw)?;
-                (raw, mail, assigned)
+        let header = receipt.message_id.clone().unwrap_or(header);
+        let id = match self
+            .keep_sent(account, &raw, mail, &receipt, &copy, draft)
+            .await
+        {
+            Ok(id) => Some(id),
+            Err(error) => {
+                tracing::error!(account = %account, error = %Chain(&error), "a sent message could not be kept");
+                None
             }
-            _ => (raw, mail, header),
-        };
-        let provider_id = receipt.provider_id.as_deref();
-        let id = if let Some(draft) = draft {
-            self.swap(account, draft, &raw, &mail, &copy, provider_id)
-                .await?;
-            draft.clone()
-        } else {
-            let id = MessageId::try_from(self.uuid()?).map_err(backend)?;
-            self.keep(account, &id, &raw, &mail, &copy, provider_id)
-                .await?;
-            id
         };
         Ok(Sent {
             message_id_header: header,
-            id: Some(id),
+            id,
         })
     }
 
@@ -469,13 +489,16 @@ impl Mail for StoredMail {
         })
     }
 
-    async fn set_delivery(
+    async fn record_delivery(
         &self,
         account: &AccountId,
-        id: &MessageId,
+        provider_id: &str,
         delivery: Delivery,
-    ) -> Result<(), MailError> {
-        self.sql.mail().set_delivery(account, id, &delivery).await
+    ) -> Result<Option<MessageId>, MailError> {
+        self.sql
+            .mail()
+            .record_delivery(account, provider_id, &delivery)
+            .await
     }
 
     async fn purge(&self, account: &AccountId) -> Result<(), MailError> {

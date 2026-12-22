@@ -36,6 +36,7 @@ Workspace rules are in [AGENTS.md](../AGENTS.md), the crates in [architecture.md
   - `dateTime` is either an instant with an offset, where `timeZone` is optional, or a local time with no offset, where `timeZone` is required and the gateway works out the instant from the zone database.
   - Metis's calendar page and workflows send instants ending in `Z`; its agent tools pass the model's text through, which may be a local time.
   - A local time and zone keep a repeating event at the same local hour across daylight-saving changes.
+- **Addresses compare in any letter case, the part before the `@` included**, in a contact lookup and an attendee's answer; an address is answered as it was written.
 - **A list answers `{ items, next }`**, where `next` is the cursor for the following page or `null`, and `limit` takes a default when absent.
 - **Text that ends up in a mail header refuses control characters**: a subject, a display name, an attachment's file name, so a line break cannot add a header.
 
@@ -76,19 +77,28 @@ Workspace rules are in [AGENTS.md](../AGENTS.md), the crates in [architecture.md
 ### Mail
 
 - **`DELETE` on a message moves it to trash, or deletes it for good when it is already in trash.** `POST /v2/mail/messages/delete` does the same for many ids in one call.
-- **`POST /v2/mail/messages/{id}/restore` moves a message back to the folder it left, or to the inbox when that is unknown**, and answers the folder, because only the gateway knows where the message was.
+- **A call for many messages, `messages/batch` or `messages/delete`, changes the ones that exist and answers `200` with `{ "missing": [ids] }`**, the ids that do not; a call for one message that does not exist answers `404`.
+- **`POST /v2/mail/messages/{id}/restore` moves a message in Trash back to the folder it left, and any other message to the inbox**, and answers the folder, because only the gateway knows where the message was.
+  - Metis uses it as "move to inbox" for an archived or spam message too.
 - **`GET /v2/mail/messages/ids?folder` lists a folder's ids with no summaries**, in large pages, so emptying a folder takes few calls.
 - **A draft carries its reply headers as text: `inReplyTo`, a Message-ID, and `references`, a list of them.** The gateway writes them into the message as they are.
   - Metis's composer holds the headers of the message it replies to, and not always the gateway's id for it.
 - **A message is sent from the account's address, as `Display Name <name@domain>` when the account has a display name and as the bare address when it has none.**
+- **A send, of a draft or a new message, needs a recipient in `to`, `cc` or `bcc`**; without one it answers `400`.
 - **A message the provider delivered but whose Sent copy could not be stored answers `200` with `{ "id": null }`**, because an error there makes the client send it again.
 - **Mail arrives only for accounts that exist**; a recipient with no account is dropped, because some providers deliver every address on the domain.
-- **The same message arriving twice is stored once per account**, matched by its Message-ID and by the provider's own id where it has one.
-- **A message that does not parse stays out of every list and search**: the `Mail` implementation keeps it for the operator to inspect, or drops it, as with spam.
+- **The same message arriving twice is stored once per account**, matched against received messages by its Message-ID and by the provider's own id where it has one.
+  - The Sent copy is not a received message, so mail to oneself is in Sent and in Inbox.
+- **An unreadable header never drops a message**: `parse_mail` refuses only what is not a message at all.
+  - A list leaves out the addresses and ids that do not read, control characters in a text become spaces, and an unreadable date is answered as the arrival time.
+  - The sender is the first readable `From`, else `Sender`, else `unknown@sender.invalid`.
 - **A provider's spam or virus verdict files the message in Spam.**
 - **Bodies are decoded once, when the message arrives, and each is cut to a maximum length.**
 - **A snippet is the start of the HTML's visible text**, read from the opening of its body with invisible filler characters dropped, and of the plain text only when the HTML has none.
 - **A thread is keyed by the first Message-ID in `References`, else in `In-Reply-To`, else the message's own.**
+- **A conversation in `GET /v2/mail/threads` leaves the messages in Trash and Spam out of its count, unread state and preview**; listing the conversations of Trash or Spam counts only that folder's messages.
+  - `GET /v2/mail/threads/{id}` answers every message of the conversation, each with its folder.
+- **A delivery event that is older than the stored one is ignored, and one that arrives before the Sent copy is stored is kept and applied when it is**, because providers report events out of order and sometimes before the send returns.
 - **Sending a draft moves it to Sent under the same id, and deleting a draft moves it to Trash.**
 
 ### Discovery
@@ -133,6 +143,7 @@ Workspace rules are in [AGENTS.md](../AGENTS.md), the crates in [architecture.md
   - A recovery code is Crockford base32 with no separators, and works once. It reads in either case and maps `O` to `0` and `I` and `L` to `1`, so a code copied by eye still works.
   - The account name is always typed, because a recovery code means nothing without its account and a leaked link is useless without the name.
 - **Each time a password is set, a new set of recovery codes is shown once and the old set stops working.** The gateway stores only their sha256 hashes.
+  - Every other unused link of the account stops working too; connected apps keep their access.
   - A first password set by the admin returns the codes in the create response, for the admin to hand over with the password.
   - A password set on `/account/password` shows them on the page.
 - **A sign-in sets a signed cookie holding the account and an expiry, and the signature covers the account's credential stamp**, so setting a password or deleting the account ends every sign-in at once.
@@ -179,7 +190,8 @@ Workspace rules are in [AGENTS.md](../AGENTS.md), the crates in [architecture.md
   - The gateway publishes its public keys at `/.well-known/jwks.json`, listed as `jwks_uri` in its OAuth metadata, and the receiver checks the timestamp within 300 seconds.
   - A key is rotated by publishing the new one next to the old, so no client changes, and nothing secret is stored per client.
 - **A notification follows no redirects, times out after 5 seconds, and never reads the response body.**
-- **A failed notification sets the subscription's failing time; the next delivered one carries it as `missedSince` and clears it; a `410` ends the subscription.**
+- **A failed notification sets the subscription's failing time to its first change's time; the next delivered one carries it as `missedSince` and clears it; a `410` ends the subscription.**
+  - The earliest failing time stands until a delivered notification has carried it, so a delivery that overlaps a failure clears nothing.
 - **Each resource has `GET /v2/<resource>/changes?since=`**, the catch-up listing a client reads after `missedSince`.
 - **A gateway keeps every change, so any `since` lists every change after it.**
 
@@ -192,6 +204,8 @@ Workspace rules are in [AGENTS.md](../AGENTS.md), the crates in [architecture.md
 - **An upload's target is `single`, `parts` or `relay`.**
   - `single` is one PUT: `{ url, headers, expiresAt }`. A drive answers it whenever one PUT fits its storage, and `parts` with one link per part beyond that.
   - `POST /v2/drive/uploads/{id}/complete` takes every part's number and ETag, and an empty `parts` for `single`, which has none; the gateway then checks that the file arrived with the declared size and answers `409` when it did not.
+  - A part whose size differs from the declared one answers `400`, and a part over the size limit `413`.
+  - An upload refused with `409` because its name is taken stays open, so completing it again works once the name is free; one whose folder was deleted answers `404`.
   - `relay` gives a part size and count; Metis's server sends each part to `PUT /v2/drive/uploads/{id}/parts/{n}` with the account's token.
   - Lambda takes at most 6 MB per request and a Worker request at most 100 MB, so relay parts stay under those sizes; S3 takes one PUT of up to 5 GiB.
 - **A link works without a token**, because the browser never holds the gateway's token; a relay route takes the account's token, so only Metis's server uses it.
@@ -207,6 +221,9 @@ Workspace rules are in [AGENTS.md](../AGENTS.md), the crates in [architecture.md
 
 - **A repeating event is listed occurrence by occurrence**: each occurrence has its own id and carries `series: { id, originalStart }`.
 - **An occurrence's id changes, deletes or answers that occurrence only, and the series id does so for every occurrence**, as Google Calendar does.
+  - An occurrence changed on its own keeps the answers given to its series, and a search matches it by its own title and time only.
+  - Deleting it, by the occurrence's id or its own, leaves neither it nor the original.
+- **An event ends no earlier than it starts, and both are days or both are times**; anything else answers `400` and stores nothing.
 - **An event's meeting details are `conference: { url, name, meetingId, passcode, phones: [{ number, label, pin }] }` or `null`.** A client that has them sets them on create or patch, and the gateway stores them as given.
 
 ### Spec and versioning
@@ -247,7 +264,6 @@ Workspace rules are in [AGENTS.md](../AGENTS.md), the crates in [architecture.md
 - **A gateway never creates a meeting room**, so a request to create one, such as Metis's `addMeeting`, is not served. Meeting details a client already has are stored like any other field.
 - **A message page carries no total count**, because counting on every list costs a query the list does not need.
 - **Changes are recorded by the gateway as it makes them**, so an edit made outside the gateway, such as to a store's files by hand, reaches no change feed or notification.
-- **Restore reads a message's last move from the changes kept**, so a message moved longer ago than they reach goes back to the inbox.
 - **`/account/password` is the only page that changes a password.** A user changes a password, known or forgotten, by spending a recovery code on it or with a new link from the admin.
 - **A client token never reads account data.** Reading or changing mail, drive, calendar or contacts always takes that account's own token, so a client secret alone opens no account.
 - **Nothing runs on a timer.** Expiry is checked when a link, code, token or subscription is used, expired rows stay stored, and a deleted account keeps its data until the admin purges it.

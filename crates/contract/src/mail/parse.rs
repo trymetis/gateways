@@ -1,20 +1,19 @@
 use bytes::Bytes;
 use jiff::Timestamp;
-use mail_parser::{
-    AddressList, DateTime, HeaderForm, Message, MessageParser, MessagePart, PartKind,
-};
+use mail_parser::{AddressList, HeaderForm, Message, MessageParser, MessagePart, PartKind};
 
 use super::{
     HeaderBlock, HeaderName, InvalidHeader, MessageBody, MessageHead, MessageHeader,
-    MessageIdHeader, MessageIdHeaderError, Unsubscribe,
+    MessageIdHeader, Unsubscribe,
 };
-use crate::address::{EmailAddress, EmailAddressError, HeaderText, HeaderTextError, Mailbox};
-use crate::body::{MediaType, MediaTypeError};
+use crate::address::{EmailAddress, HeaderText, Mailbox};
+use crate::body::MediaType;
 
 pub const MAX_BODY_CHARS: usize = 1_000_000;
 const SNIPPET_CHARS: usize = 200;
 const SNIPPET_SCAN_CHARS: usize = 65_536;
 const DEFAULT_MEDIA_TYPE: &str = "text/plain";
+const MAX_DATE_MICROSECONDS: u64 = 1 << 53;
 const ONE_CLICK: &[u8] = b"List-Unsubscribe=One-Click";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -33,53 +32,26 @@ pub struct ParsedMail {
     pub body: MessageBody,
     pub attachments: Vec<ParsedAttachment>,
     pub snippet: String,
-    pub date: Timestamp,
+    pub date: Option<Timestamp>,
     pub message_id_header: Option<MessageIdHeader>,
     pub thread_key: Option<MessageIdHeader>,
     pub unsubscribe: Option<Unsubscribe>,
 }
 
-#[derive(Debug, Clone, PartialEq, thiserror::Error)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum ParseError {
     #[error("the bytes are not a mail message")]
     NotMessage,
-    #[error("a message has one From header naming one address")]
-    From,
-    #[error("a message has one valid Date header")]
-    Date,
-    #[error("an address list holds an entry without an address")]
-    NoAddress,
-    #[error(transparent)]
-    Address(#[from] EmailAddressError),
-    #[error(transparent)]
-    HeaderText(#[from] HeaderTextError),
-    #[error(transparent)]
-    MessageId(#[from] MessageIdHeaderError),
-    #[error(transparent)]
-    MediaType(#[from] MediaTypeError),
 }
 
 pub fn parse_mail(raw: &[u8]) -> Result<ParsedMail, ParseError> {
     let message = MessageParser::default()
         .parse(raw)
         .ok_or(ParseError::NotMessage)?;
-    let headers = message.headers();
-    if headers.all("From").count() != 1 {
-        return Err(ParseError::From);
-    }
-    let [from] =
-        <[Mailbox; 1]>::try_from(mailboxes(message.from())?).map_err(|_| ParseError::From)?;
-    if headers.all("Date").count() != 1 {
-        return Err(ParseError::Date);
-    }
-    let date = message
-        .date()
-        .filter(DateTime::is_valid)
-        .and_then(|date| Timestamp::from_second(date.to_timestamp()).ok())
-        .ok_or(ParseError::Date)?;
-    let message_id_header = message.message_id().map(bracketed).transpose()?;
-    let in_reply_to = id_list(message.in_reply_to())?;
-    let references = id_list(message.references())?;
+    let from = sender(&message);
+    let message_id_header = message.message_id().and_then(bracketed);
+    let in_reply_to = id_list(message.in_reply_to());
+    let references = id_list(message.references());
     let thread_key = references
         .first()
         .or_else(|| in_reply_to.first())
@@ -99,24 +71,21 @@ pub fn parse_mail(raw: &[u8]) -> Result<ParsedMail, ParseError> {
         header_block: header_block(&message),
         head: MessageHead {
             from,
-            to: mailboxes(message.to())?,
-            subject: HeaderText::try_from(message.subject().unwrap_or_default().to_owned())?,
+            to: mailboxes(message.to()),
+            subject: HeaderText::cleaned(message.subject().unwrap_or_default()),
         },
         snippet: snippet(html.as_deref(), text.as_deref()),
         body: MessageBody {
-            cc: mailboxes(message.cc())?,
-            bcc: mailboxes(message.bcc())?,
-            reply_to: mailboxes(message.reply_to())?,
+            cc: mailboxes(message.cc()),
+            bcc: mailboxes(message.bcc()),
+            reply_to: mailboxes(message.reply_to()),
             html,
             text,
             in_reply_to: in_reply_to.into_iter().next(),
             references,
         },
-        attachments: message
-            .attachments()
-            .map(attachment)
-            .collect::<Result<_, _>>()?,
-        date,
+        attachments: message.attachments().map(attachment).collect(),
+        date: date(&message),
         message_id_header,
         thread_key,
         unsubscribe: unsubscribe(&message),
@@ -161,39 +130,51 @@ fn header_block(message: &Message<'_>) -> HeaderBlock {
     block
 }
 
-fn mailboxes(list: Option<AddressList<'_>>) -> Result<Vec<Mailbox>, ParseError> {
-    list.map_or_else(
-        || Ok(Vec::new()),
-        |list| list.mailboxes().map(mailbox).collect(),
-    )
+fn sender(message: &Message<'_>) -> Mailbox {
+    ["From", "Sender"]
+        .into_iter()
+        .flat_map(|name| message.headers().all(name))
+        .filter_map(|header| header.value().as_address())
+        .flat_map(|list| mailboxes(Some(list)))
+        .next()
+        .unwrap_or_else(|| Mailbox {
+            address: EmailAddress::unknown_sender(),
+            name: None,
+        })
 }
 
-fn mailbox(entry: mail_parser::Mailbox<'_>) -> Result<Mailbox, ParseError> {
-    let address = entry
-        .address()
-        .ok_or(ParseError::NoAddress)?
-        .parse::<EmailAddress>()?;
-    let name = entry
-        .name()
-        .filter(|name| !name.is_empty())
-        .map(|name| HeaderText::try_from(name.to_owned()))
-        .transpose()?;
-    Ok(Mailbox { address, name })
+fn date(message: &Message<'_>) -> Option<Timestamp> {
+    message
+        .headers()
+        .all("Date")
+        .filter_map(|header| header.value().as_datetime())
+        .filter(mail_parser::DateTime::is_valid)
+        .filter_map(|date| Timestamp::from_second(date.to_timestamp()).ok())
+        .find(|date| date.as_microsecond().unsigned_abs() <= MAX_DATE_MICROSECONDS)
 }
 
-fn bracketed(id: &str) -> Result<MessageIdHeader, MessageIdHeaderError> {
-    MessageIdHeader::try_from(format!("<{id}>"))
+fn mailboxes(list: Option<AddressList<'_>>) -> Vec<Mailbox> {
+    list.map_or_else(Vec::new, |list| {
+        list.mailboxes().filter_map(mailbox).collect()
+    })
 }
 
-fn id_list(list: Option<mail_parser::TextList<'_>>) -> Result<Vec<MessageIdHeader>, ParseError> {
-    list.map_or_else(
-        || Ok(Vec::new()),
-        |list| {
-            list.iter()
-                .map(|id| bracketed(id).map_err(ParseError::from))
-                .collect()
-        },
-    )
+fn mailbox(entry: mail_parser::Mailbox<'_>) -> Option<Mailbox> {
+    Some(Mailbox {
+        address: entry.address()?.parse::<EmailAddress>().ok()?,
+        name: entry
+            .name()
+            .filter(|name| !name.is_empty())
+            .map(HeaderText::cleaned),
+    })
+}
+
+fn bracketed(id: &str) -> Option<MessageIdHeader> {
+    MessageIdHeader::try_from(format!("<{id}>")).ok()
+}
+
+fn id_list(list: Option<mail_parser::TextList<'_>>) -> Vec<MessageIdHeader> {
+    list.map_or_else(Vec::new, |list| list.iter().filter_map(bracketed).collect())
 }
 
 fn capped(text: &str) -> String {
@@ -265,7 +246,7 @@ fn preview_line(value: &str) -> String {
         .collect()
 }
 
-fn attachment(part: MessagePart<'_>) -> Result<ParsedAttachment, ParseError> {
+fn attachment(part: MessagePart<'_>) -> ParsedAttachment {
     let media_type = part.content_type().map_or_else(
         || DEFAULT_MEDIA_TYPE.to_owned(),
         |content_type| {
@@ -278,16 +259,15 @@ fn attachment(part: MessagePart<'_>) -> Result<ParsedAttachment, ParseError> {
     let optional_text = |value: Option<&str>| {
         value
             .filter(|value| !value.is_empty())
-            .map(|value| HeaderText::try_from(value.to_owned()))
-            .transpose()
+            .map(HeaderText::cleaned)
     };
-    Ok(ParsedAttachment {
-        filename: optional_text(part.attachment_name())?,
-        media_type: MediaType::try_from(media_type)?,
-        content_id: optional_text(part.content_id())?,
+    ParsedAttachment {
+        filename: optional_text(part.attachment_name()),
+        media_type: MediaType::try_from(media_type).unwrap_or_else(|_| MediaType::unknown()),
+        content_id: optional_text(part.content_id()),
         inline: part.is_inline(),
         bytes: Bytes::from(part.decoded().into_owned()),
-    })
+    }
 }
 
 fn has_scheme(value: &str, scheme: &str) -> bool {
