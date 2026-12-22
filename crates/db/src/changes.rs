@@ -177,27 +177,6 @@ impl SqlChangeLog<'_> {
         )?)
     }
 
-    pub async fn oldest(
-        &self,
-        account: &AccountId,
-        resource: Resource,
-    ) -> Result<Option<Timestamp>, ChangeLogError> {
-        let rows = self
-            .sql
-            .query(
-                self.sql.statements().changes.oldest,
-                vec![
-                    Value::from(account.as_str()),
-                    Value::from(resource.as_str()),
-                ],
-            )
-            .await?;
-        Ok(first(rows)
-            .map(|row| row.optional_timestamp(0))
-            .transpose()?
-            .flatten())
-    }
-
     pub async fn latest_message(
         &self,
         account: &AccountId,

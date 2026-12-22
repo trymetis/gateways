@@ -109,7 +109,7 @@ impl From<&Contact> for ContactView {
         let card = &contact.card;
         Self {
             id: contact.id.to_string(),
-            etag: contact.etag.to_string(),
+            etag: quoted(contact),
             updated_at: contact.updated_at,
             card: CardView {
                 name: NameView {
@@ -217,13 +217,17 @@ fn card_of(view: CardView) -> Result<ContactCard, ApiError> {
 
 list!(ContactList, ContactView);
 
+fn quoted(contact: &Contact) -> String {
+    format!("\"{}\"", contact.etag)
+}
+
 fn entity_tag(contact: &Contact) -> Option<EntityTag> {
-    format!("\"{}\"", contact.etag).parse().ok()
+    quoted(contact).parse().ok()
 }
 
 fn with_etag(status: StatusCode, contact: &Contact) -> Response {
     let mut response = (status, Json(ContactView::from(contact))).into_response();
-    if let Ok(value) = format!("\"{}\"", contact.etag).parse() {
+    if let Ok(value) = quoted(contact).parse() {
         response.headers_mut().insert(ETAG, value);
     }
     response

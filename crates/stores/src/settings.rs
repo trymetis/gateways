@@ -3,6 +3,7 @@ use metis_gateway_config::{Base64Key, HexKey, Seconds, Seeds, settings};
 use metis_gateway_contract::address::Domain;
 use metis_gateway_contract::drive::Transfer;
 use metis_gateway_contract::web::{HttpsOrLoopbackHttp, WebUrl};
+use tracing::level_filters::LevelFilter;
 
 use crate::policy::{
     DEFAULT_FIRST_WAIT, DEFAULT_FREE_ATTEMPTS, DEFAULT_LINK_LIFETIME, DEFAULT_LONGEST_WAIT, Policy,
@@ -36,6 +37,13 @@ pub struct SharedSettings {
     pub sign_in_longest_wait: Seconds,
     #[setting(name = "LINK_LIFETIME_SECONDS", default = Seconds(DEFAULT_LINK_LIFETIME))]
     pub link_lifetime: Seconds,
+}
+
+#[settings(prefix = "GATEWAY_")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LogSettings {
+    #[setting(default = LevelFilter::INFO)]
+    pub log_level: LevelFilter,
 }
 
 #[settings(prefix = "DRIVE_")]

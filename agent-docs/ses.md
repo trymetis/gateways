@@ -23,6 +23,7 @@ The crates it assembles are in [architecture.md](architecture.md), the stores it
 - **HTTP responses stream**, so a raw message, an attachment or a relayed drive file passes Lambda's 6 MB buffered limit; the function URL's invoke mode is `RESPONSE_STREAM`.
   - Function URLs stream only outside a VPC, while RDS and EFS put the function inside one; a deployment on either gives up streaming.
 - **Nothing is configured that Lambda already supplies**: the region and the role's keys come from `AWS_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and `AWS_SESSION_TOKEN`, and `S3_ENDPOINT` defaults to the region's S3 address.
+- **Log lines carry no colour or time, because CloudWatch stamps each one, and are JSON when Lambda's `AWS_LAMBDA_LOG_FORMAT` is `JSON`.**
 - **Migrations run once per execution environment, during init, before the first event.** Environments starting together are safe, because the runner re-reads its record when a batch fails.
 - **SES takes the raw message `api` built, so nothing is rebuilt.** The Bcc header lines are cut from the bytes and every To, Cc and Bcc address goes in the destination.
   - `FromEmailAddress` is the bare From address, so an IAM policy limiting `ses:FromAddress` matches it.

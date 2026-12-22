@@ -117,7 +117,6 @@ pub struct SubscriptionStatements {
 pub struct ChangeStatements {
     pub record: &'static str,
     pub since: &'static str,
-    pub oldest: &'static str,
     pub latest_item: &'static str,
     pub purge: &'static str,
 }

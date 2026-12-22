@@ -67,7 +67,6 @@ Workspace rules are in [AGENTS.md](../AGENTS.md), the crates in [architecture.md
 | `403`  | the wrong kind of credential for the route, or no grant for the account    |
 | `404`  | the item does not exist                                                    |
 | `409`  | a conflict, such as a name already taken                                   |
-| `410`  | a `since` older than the changes the gateway keeps                          |
 | `412`  | an `If-Match` that does not match the item's `etag`                        |
 | `413`  | the body or the file is too large                                          |
 | `429`  | sign-in or `/account/password` is throttled after failed attempts          |
@@ -182,7 +181,7 @@ Workspace rules are in [AGENTS.md](../AGENTS.md), the crates in [architecture.md
 - **A notification follows no redirects, times out after 5 seconds, and never reads the response body.**
 - **A failed notification sets the subscription's failing time; the next delivered one carries it as `missedSince` and clears it; a `410` ends the subscription.**
 - **Each resource has `GET /v2/<resource>/changes?since=`**, the catch-up listing a client reads after `missedSince`.
-- **A gateway keeps changes for a minimum period, and a `since` older than what it keeps answers `410`.** Metis then treats its cursor as expired and reads the whole listing again.
+- **A gateway keeps every change, so any `since` lists every change after it.**
 
 ### Drive
 
@@ -200,6 +199,7 @@ Workspace rules are in [AGENTS.md](../AGENTS.md), the crates in [architecture.md
 
 - **A contact carries `department`, and each of its emails, phones and URLs carries `primary`**, so a contact edited in Metis keeps them.
 - **A contact carries an `etag`; `PUT` and `DELETE` on it need `If-Match` with that value, and a mismatch answers `412`**, so two edits never overwrite each other.
+  - The `etag` is the quoted entity tag the `ETag` header carries, so a client sends it as it reads it.
   - `If-Match: *` matches whatever version is stored, as HTTP defines it (RFC 9110).
 
 ### Calendar

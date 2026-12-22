@@ -20,7 +20,7 @@ The crates it assembles and the Worker's `Send` rule are in [architecture.md](ar
 - **Every request and every received message builds its own `Gateway`**, because the `Platform` defers work through that event's `Context::wait_until`.
   - The settings are read and checked once per isolate and kept in a static; the bindings are cheap handles taken per event.
   - Migrations run once per isolate, on its first event.
-- **Settings come from the Worker's variables and secrets by name**: `SharedSettings`, `DriveSettings` and `R2Settings` list their names, and each is read from the environment.
+- **Settings come from the Worker's variables and secrets by name**: `LogSettings`, `SharedSettings`, `DriveSettings` and `R2Settings` list their names, and each is read from the environment.
   - Presigned drive links need all four `R2_*` settings; with none, drive relays, and a partial set refuses to start.
 - **Passwords are PBKDF2-SHA256 through Web Crypto at 100,000 iterations, the most Workers allow.** The stored PHC string names the count, so a later count still verifies older hashes.
 - **The binding's structured send rebuilds the message from `parse_mail`'s result**, as in [resend.md](resend.md): addresses, subject, bodies, attachments and the passed headers; Reply-To keeps only its first address.

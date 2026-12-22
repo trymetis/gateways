@@ -73,10 +73,6 @@ impl ApiError {
         Self::new(StatusCode::CONFLICT, message)
     }
 
-    pub fn gone(message: impl Display) -> Self {
-        Self::new(StatusCode::GONE, message)
-    }
-
     pub fn precondition_failed(message: impl Display) -> Self {
         Self::new(StatusCode::PRECONDITION_FAILED, message)
     }
@@ -119,6 +115,11 @@ impl std::error::Error for ApiError {}
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
+        if self.status.is_client_error() {
+            tracing::debug!(status = self.status.as_u16(), error = %self.message, "a request was refused");
+        } else if self.status == StatusCode::BAD_GATEWAY {
+            tracing::warn!(error = %self.message, "the mail provider refused a message");
+        }
         (
             self.status,
             Json(ErrorBody {

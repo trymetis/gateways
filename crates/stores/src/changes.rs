@@ -38,14 +38,6 @@ impl ChangeLog for StoredChanges {
             .await
     }
 
-    async fn oldest(
-        &self,
-        account: &AccountId,
-        resource: Resource,
-    ) -> Result<Option<Timestamp>, ChangeLogError> {
-        self.sql.changes().oldest(account, resource).await
-    }
-
     async fn latest_message(
         &self,
         account: &AccountId,

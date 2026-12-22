@@ -202,8 +202,10 @@ impl Inbound {
 
     async fn handle(&self, event: Event) -> Result<(), InboundError> {
         let Event::EmailEvent(event) = event else {
+            tracing::debug!("a webhook carried an event the gateway ignores");
             return Ok(());
         };
+        tracing::debug!(kind = ?event.r#type, email = %event.data.email_id, "a webhook arrived");
         if matches!(event.r#type, EmailEventType::EmailReceived) {
             return self.receive(&event.data.email_id).await;
         }
@@ -225,6 +227,7 @@ impl Inbound {
             .await
             .map_err(|error| resend(&error))?;
         if !self.unstored(id, &email).await? {
+            tracing::debug!(email = id, "a received email is already stored");
             return Ok(());
         }
         let link = email
@@ -239,6 +242,11 @@ impl Inbound {
             .error_for_status()?
             .bytes()
             .await?;
+        tracing::debug!(
+            email = id,
+            bytes = raw.len(),
+            "a received email was downloaded"
+        );
         ingest(
             &self.gateway,
             Incoming {
@@ -263,6 +271,7 @@ impl Inbound {
     ) -> Result<(), InboundError> {
         let data = &event.data;
         let Some(tag) = data.tags.get(ACCOUNT_TAG) else {
+            tracing::debug!(email = %data.email_id, "a delivery event names no account");
             return Ok(());
         };
         let account = AccountId::try_from(tag.clone())?;
@@ -272,6 +281,7 @@ impl Inbound {
             .find_by_provider_id(&account, &data.email_id)
             .await?
         else {
+            tracing::debug!(email = %data.email_id, "a delivery event names no stored message");
             return Ok(());
         };
         let mail = self.gateway.mail.as_ref().ok_or(InboundError::NoMail)?;
@@ -286,6 +296,7 @@ impl Inbound {
             },
         )
         .await?;
+        tracing::info!(account = %account, message = %message, ?status, "a delivery status was recorded");
         Ok(())
     }
 
@@ -305,6 +316,11 @@ impl Inbound {
         let mut after: Option<String> = None;
         for _ in 0..MAX_PAGES {
             let page = self.page(after.as_deref()).await?;
+            tracing::debug!(
+                emails = page.data.len(),
+                more = page.has_more,
+                "the catch-up poll read a page"
+            );
             let mut pending = false;
             for email in &page.data {
                 if !self.unstored(&email.id, email).await? {
@@ -338,8 +354,12 @@ async fn webhook(State(inbound): State<Inbound>, headers: HeaderMap, body: Bytes
         tracing::warn!(%error, "a webhook was refused");
         return StatusCode::UNAUTHORIZED;
     }
-    let Ok(event) = serde_json::from_slice::<Event>(&body) else {
-        return StatusCode::BAD_REQUEST;
+    let event = match serde_json::from_slice::<Event>(&body) {
+        Ok(event) => event,
+        Err(error) => {
+            tracing::warn!(%error, "a webhook body could not be read");
+            return StatusCode::BAD_REQUEST;
+        }
     };
     match inbound.handle(event).await {
         Ok(()) => StatusCode::OK,

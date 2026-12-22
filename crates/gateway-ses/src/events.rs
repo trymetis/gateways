@@ -300,6 +300,9 @@ impl Events {
             }
         };
         self.platform.settle().await;
+        if let Err(error) = &answer {
+            tracing::error!(%error, "an event could not be handled");
+        }
         Ok(answer?)
     }
 
@@ -311,11 +314,13 @@ impl Events {
             .send()
             .await
             .map_err(|error| EventError::Inbound(error.to_string()))?;
+        tracing::debug!(key, "a received email's object was deleted");
         Ok(())
     }
 
     async fn received(&self, payload: Value) -> Result<(), EventError> {
         let event: SesEvent = serde_json::from_value(payload)?;
+        tracing::debug!(records = event.records.len(), "a receipt event arrived");
         for record in event.records {
             let provider_id = record.ses.mail.message_id;
             let key = format!("{}{provider_id}", self.prefix);
@@ -326,6 +331,7 @@ impl Events {
                 .filter_map(|address| EmailAddress::from_str(address).ok())
                 .collect();
             if !unstored(&self.gateway, &recipients, &provider_id).await? {
+                tracing::debug!(email = %provider_id, "a received email is already stored");
                 self.forget(&key).await?;
                 continue;
             }
@@ -346,6 +352,7 @@ impl Events {
                 .await
                 .map_err(|error| EventError::Inbound(error.to_string()))?
                 .into_bytes();
+            tracing::debug!(email = %provider_id, bytes = raw.len(), spam, "a received email was downloaded");
             ingest(
                 &self.gateway,
                 Incoming {
@@ -363,9 +370,11 @@ impl Events {
 
     async fn delivered(&self, payload: Value) -> Result<(), EventError> {
         let event: SnsEvent = serde_json::from_value(payload)?;
+        tracing::debug!(records = event.records.len(), "a sending event arrived");
         for record in event.records {
             let sending: SendingEvent = serde_json::from_str(&record.sns.message)?;
             let Some(status) = sending.status() else {
+                tracing::debug!(email = %sending.mail.message_id, "a sending event changes no delivery");
                 continue;
             };
             let Some(tag) = sending
@@ -374,6 +383,7 @@ impl Events {
                 .get(ACCOUNT_TAG)
                 .and_then(|values| values.first())
             else {
+                tracing::debug!(email = %sending.mail.message_id, "a sending event names no account");
                 continue;
             };
             let account = AccountId::try_from(tag.clone())?;
@@ -382,6 +392,7 @@ impl Events {
                 .find_by_provider_id(&account, &sending.mail.message_id)
                 .await?
             else {
+                tracing::debug!(email = %sending.mail.message_id, "a sending event names no stored message");
                 continue;
             };
             let at = sending.at().unwrap_or_else(|| self.gateway.platform.now());
@@ -395,6 +406,7 @@ impl Events {
                 },
             )
             .await?;
+            tracing::info!(account = %account, message = %message, ?status, "a delivery status was recorded");
         }
         Ok(())
     }

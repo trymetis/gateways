@@ -60,11 +60,38 @@ fn a_contact_carries_its_etag_in_the_body_and_the_header() {
         ),
         (
             201,
-            json!("rev-1"),
+            json!("\"rev-1\""),
             Some("\"rev-1\"".to_owned()),
             json!("Glazes")
         )
     );
+}
+
+#[test]
+fn the_etag_in_the_body_is_accepted_as_if_match() {
+    let (gateway, fakes) = gateway();
+    signed_in_account(&fakes);
+    let created = call(
+        &gateway,
+        json_request(
+            "POST",
+            "/v2/contacts/cards",
+            Some(ACCOUNT_TOKEN),
+            Some(&card()),
+        ),
+    )
+    .json();
+    let mut request = json_request(
+        "PUT",
+        &format!("/v2/contacts/cards/{}", created["id"].as_str().unwrap()),
+        Some(ACCOUNT_TOKEN),
+        Some(&card()),
+    );
+    request.headers_mut().insert(
+        "if-match",
+        created["etag"].as_str().unwrap().parse().unwrap(),
+    );
+    assert_eq!(call(&gateway, request).status.as_u16(), 200);
 }
 
 #[test]

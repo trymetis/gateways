@@ -147,6 +147,12 @@ fn from_js(value: &JsValue) -> Result<Value, DatabaseError> {
     reason = "an integer within 2^53 of zero converts to a JS number exactly"
 )]
 fn number(value: i64) -> Result<f64, DatabaseError> {
+    // NOTE: D1 binds only exact JS numbers, so a listing's open start i64::MAX/MIN binds as ±2^53.
+    let value = match value {
+        i64::MAX => EXACT,
+        i64::MIN => -EXACT,
+        value => value,
+    };
     if (-EXACT..=EXACT).contains(&value) {
         Ok(value as f64)
     } else {
@@ -184,3 +190,6 @@ fn database_error(error: &worker::Error) -> DatabaseError {
 fn failure(error: D1Error) -> DatabaseError {
     DatabaseError::Backend(BackendError::new(error))
 }
+
+#[cfg(test)]
+mod tests;

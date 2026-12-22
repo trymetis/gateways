@@ -229,3 +229,24 @@ fn the_drive_settings_can_be_set() {
         }
     );
 }
+
+#[test]
+fn the_log_level_is_info_until_gateway_log_level_names_another() {
+    let level = |pairs: &[(&str, &str)]| {
+        LogSettings::from_vars(
+            &pairs
+                .iter()
+                .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+                .collect::<HashMap<_, _>>(),
+        )
+        .map(|settings| settings.log_level)
+    };
+    assert_eq!(
+        (
+            level(&[]),
+            level(&[("GATEWAY_LOG_LEVEL", "debug")]),
+            level(&[("GATEWAY_LOG_LEVEL", "loud")]).is_err()
+        ),
+        (Ok(LevelFilter::INFO), Ok(LevelFilter::DEBUG), true)
+    );
+}

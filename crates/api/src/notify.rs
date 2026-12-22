@@ -133,6 +133,7 @@ async fn try_deliver(
             .subscriptions
             .delete(&subscription.client, &subscription.id)
             .await?;
+        tracing::info!(subscription = %subscription.id, "a subscription ended, its grant being gone");
         return Ok(());
     }
     let body = serde_json::to_vec(&Notification {
@@ -164,6 +165,7 @@ async fn try_deliver(
         .await;
     match outcome {
         Ok(response) if (200..300).contains(&response.status) => {
+            tracing::debug!(subscription = %subscription.id, "a notification was delivered");
             metrics::notification("delivered");
             gateway
                 .subscriptions
@@ -171,13 +173,22 @@ async fn try_deliver(
                 .await?;
         }
         Ok(response) if response.status == 410 => {
+            tracing::info!(subscription = %subscription.id, "the subscriber ended a subscription");
             metrics::notification("gone");
             gateway
                 .subscriptions
                 .delete(&subscription.client, &subscription.id)
                 .await?;
         }
-        _ => {
+        failed => {
+            match failed {
+                Ok(response) => {
+                    tracing::warn!(subscription = %subscription.id, status = response.status, "a notification was refused");
+                }
+                Err(error) => {
+                    tracing::warn!(subscription = %subscription.id, %error, "a notification could not be sent");
+                }
+            }
             metrics::notification("failed");
             gateway
                 .subscriptions

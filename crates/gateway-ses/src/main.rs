@@ -18,10 +18,11 @@ use metis_gateway_contract::oauth::TokenHash;
 use metis_gateway_contract::platform::Platform;
 use metis_gateway_db::{Component, MigrateError, Sql};
 use metis_gateway_stores::{
-    DriveSettings, DriveStoreError, LocalAccounts, SharedSettings, SharedSettingsError,
-    StoredCalendar, StoredChanges, StoredContacts, StoredDrive, StoredMail, StoredOAuth,
-    StoredSubscriptions,
+    DriveSettings, DriveStoreError, LocalAccounts, LogSettings, SharedSettings,
+    SharedSettingsError, StoredCalendar, StoredChanges, StoredContacts, StoredDrive, StoredMail,
+    StoredOAuth, StoredSubscriptions,
 };
+use tracing::level_filters::LevelFilter;
 
 use crate::blobs::BlobOpenError;
 use crate::database::DatabaseOpenError;
@@ -43,6 +44,7 @@ exactly_one!(
     "ses is built with exactly one blob feature"
 );
 
+const LAMBDA_LOG_FORMAT: &str = "AWS_LAMBDA_LOG_FORMAT";
 const DEFAULT_MAX_BODY_BYTES: usize = 32 * 1024 * 1024;
 const COMPONENTS: [Component; 8] = [
     Component::Accounts,
@@ -79,8 +81,7 @@ enum StartError {
     Runtime(#[source] lambda_runtime::Error),
 }
 
-async fn run() -> Result<(), StartError> {
-    let vars: HashMap<String, String> = std::env::vars().collect();
+async fn run(vars: HashMap<String, String>) -> Result<(), StartError> {
     let shared = SharedSettings::from_vars(&vars)?;
     let own = SesSettings::from_vars(&vars)?;
     let drive = DriveSettings::from_vars(&vars)?;
@@ -93,6 +94,7 @@ async fn run() -> Result<(), StartError> {
         signing_keys: SigningKeys::new(shared.signing_keys.0)?,
         max_body_bytes: shared.max_body_bytes.unwrap_or(DEFAULT_MAX_BODY_BYTES),
     };
+    tracing::info!(domain = %settings.domain, url = %settings.public_url, "the gateway read its settings");
 
     let aws = aws_config::load_defaults(BehaviorVersion::latest()).await;
     let region = aws
@@ -111,6 +113,7 @@ async fn run() -> Result<(), StartError> {
         .or(bucket)
         .ok_or(StartError::NoInboundBucket)?;
     sql.ready(&COMPONENTS, platform.now()).await?;
+    tracing::info!("the database is ready");
 
     let gateway = Arc::new(Gateway {
         settings,
@@ -157,10 +160,35 @@ async fn run() -> Result<(), StartError> {
         .map_err(StartError::Runtime)
 }
 
+fn logging(vars: &HashMap<String, String>, level: LevelFilter) {
+    let format = tracing_subscriber::fmt()
+        .with_max_level(level)
+        .with_ansi(false)
+        .without_time();
+    if vars
+        .get(LAMBDA_LOG_FORMAT)
+        .is_some_and(|format| format.eq_ignore_ascii_case("json"))
+    {
+        format.json().init();
+    } else {
+        format.init();
+    }
+}
+
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> ExitCode {
-    lambda_http::tracing::init_default_subscriber();
-    match run().await {
+    let vars: HashMap<String, String> = std::env::vars().collect();
+    let logs = LogSettings::from_vars(&vars);
+    logging(
+        &vars,
+        logs.as_ref()
+            .map_or(LevelFilter::INFO, |logs| logs.log_level),
+    );
+    let outcome = match logs {
+        Ok(_) => run(vars).await,
+        Err(error) => Err(error.into()),
+    };
+    match outcome {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             tracing::error!(%error, "the gateway stopped");

@@ -82,11 +82,6 @@ pub trait ChangeLog: Send + Sync {
         cursor: Option<Cursor>,
         limit: Limit,
     ) -> Result<Page<Change>, ChangeLogError>;
-    async fn oldest(
-        &self,
-        account: &AccountId,
-        resource: Resource,
-    ) -> Result<Option<Timestamp>, ChangeLogError>;
     async fn latest_message(
         &self,
         account: &AccountId,

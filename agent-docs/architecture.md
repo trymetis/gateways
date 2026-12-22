@@ -50,7 +50,12 @@ The `/v2` contract is in [contract.md](contract.md), the `Sql*` structs and migr
   - A field's variable is the struct's `prefix` and the field name in upper case; `#[setting(name = …)]` replaces the part after the prefix, so a field keeps a Rust name when the variable carries a unit, and `#[setting(no_prefix)]` drops the prefix.
   - Each field names its variable and parses through `FromStr`, so a checked type validates itself and an error names the variable without echoing its value, which may be a secret.
   - A blank variable counts as unset, so a default or `None` applies.
-- **`api` logs through `tracing`, and its `metrics` feature records OpenTelemetry instruments** (`crates/api/src/metrics.rs`); a gateway installs the subscriber and the exporter.
+- **Every crate logs through `tracing`, and `api`'s `metrics` feature records OpenTelemetry instruments** (`crates/api/src/metrics.rs`); a gateway installs the subscriber and the exporter.
+- **A gateway's subscriber logs every crate and library at the level `GATEWAY_LOG_LEVEL` names** (`stores`' `LogSettings`, default `info`), read before every other setting so a bad setting is logged.
+  - `error` is a request or event the gateway cannot serve, with its cause; `warn` a refusal worth an operator's look, such as a throttled sign-in, a wrong client secret, a failed notification or a refused webhook.
+  - `info` is one line per request and per change of state: an account, client or subscription, an email sent or received, a delivery status, a migration.
+  - `debug` adds each SQL statement with its parameter count but never its values, each file read or written, each webhook or event, and each refusal answered with a `4xx`.
+  - The Worker has no standard output, so `crates/gateway-cloudflare/src/console.rs` writes each line to the console method of its level.
 - **A gateway is one `Gateway` value built from `Arc<dyn …>` trait objects, and no function is generic over the gateway.**
   - Every trait method returns a boxed `Send` future through `async-trait`, so every trait is usable as `dyn`.
   - Handlers are plain functions over axum `State`, so a route is registered without naming a type parameter.

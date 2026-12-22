@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::fmt;
 use std::sync::{Arc, OnceLock};
 
@@ -55,14 +56,25 @@ impl Sql {
         sql: &'static str,
         params: Vec<Value>,
     ) -> Result<Vec<Row>, DatabaseError> {
-        self.db.query(Statement::new(sql, params)).await
+        self.query_statement(Statement::new(sql, params)).await
     }
 
     pub(crate) async fn query_statement(
         &self,
         statement: Statement,
     ) -> Result<Vec<Row>, DatabaseError> {
-        self.db.query(statement).await
+        let sql = statement.sql.clone();
+        let params = statement.params.len();
+        match self.db.query(statement).await {
+            Ok(rows) => {
+                tracing::debug!(sql = %Compact(&sql), params, rows = rows.len(), "query");
+                Ok(rows)
+            }
+            Err(error) => {
+                tracing::debug!(sql = %Compact(&sql), params, %error, "a query failed");
+                Err(error)
+            }
+        }
     }
 
     pub(crate) async fn execute(
@@ -70,14 +82,37 @@ impl Sql {
         sql: &'static str,
         params: Vec<Value>,
     ) -> Result<u64, DatabaseError> {
-        self.db.execute(Statement::new(sql, params)).await
+        let count = params.len();
+        match self.db.execute(Statement::new(sql, params)).await {
+            Ok(changed) => {
+                tracing::debug!(sql = %Compact(sql), params = count, changed, "statement");
+                Ok(changed)
+            }
+            Err(error) => {
+                tracing::debug!(sql = %Compact(sql), params = count, %error, "a statement failed");
+                Err(error)
+            }
+        }
     }
 
     pub(crate) async fn batch(
         &self,
         statements: Vec<Statement>,
     ) -> Result<Vec<u64>, DatabaseError> {
-        self.db.batch(statements).await
+        let sql: Vec<Cow<'static, str>> = statements
+            .iter()
+            .map(|statement| statement.sql.clone())
+            .collect();
+        match self.db.batch(statements).await {
+            Ok(changed) => {
+                tracing::debug!(sql = %Batch(&sql), ?changed, "batch");
+                Ok(changed)
+            }
+            Err(error) => {
+                tracing::debug!(sql = %Batch(&sql), %error, "a batch failed");
+                Err(error)
+            }
+        }
     }
 
     #[must_use]
@@ -118,6 +153,34 @@ impl Sql {
     #[must_use]
     pub const fn contacts(&self) -> SqlContacts<'_> {
         SqlContacts { sql: self }
+    }
+}
+
+struct Compact<'a>(&'a str);
+
+impl fmt::Display for Compact<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for (index, word) in self.0.split_whitespace().enumerate() {
+            if index > 0 {
+                f.write_str(" ")?;
+            }
+            f.write_str(word)?;
+        }
+        Ok(())
+    }
+}
+
+struct Batch<'a>(&'a [Cow<'static, str>]);
+
+impl fmt::Display for Batch<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for (index, sql) in self.0.iter().enumerate() {
+            if index > 0 {
+                f.write_str("; ")?;
+            }
+            Compact(sql).fmt(f)?;
+        }
+        Ok(())
     }
 }
 

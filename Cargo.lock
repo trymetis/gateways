@@ -3483,6 +3483,8 @@ dependencies = [
  "metis-gateway-stores",
  "thiserror",
  "tower-service",
+ "tracing",
+ "tracing-subscriber",
  "web-sys",
  "worker",
 ]
@@ -3531,6 +3533,7 @@ dependencies = [
  "serde_json",
  "strum 0.28.0",
  "thiserror",
+ "tracing",
 ]
 
 [[package]]
@@ -3704,6 +3707,7 @@ dependencies = [
  "thiserror",
  "tokio",
  "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]
@@ -3722,6 +3726,7 @@ dependencies = [
  "proptest",
  "sha2",
  "thiserror",
+ "tracing",
  "uuid",
 ]
 

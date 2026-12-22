@@ -87,6 +87,7 @@ pub async fn create_client(
             created_at: gateway.platform.now(),
         })
         .await?;
+    tracing::info!(client = %id, "a client was created");
     Ok((
         StatusCode::CREATED,
         Json(CreatedClient {
@@ -163,6 +164,7 @@ pub async fn patch_client(
         ));
     }
     gateway.oauth.update_client(client.clone()).await?;
+    tracing::info!(client = %id, "a client was changed");
     Ok(Json(ClientView::from(&client)))
 }
 
@@ -203,6 +205,7 @@ pub async fn delete_client(
     let id: ClientId = parsed("id", &id)?;
     gateway.oauth.delete_client(&id).await?;
     gateway.subscriptions.end_for_client(&id).await?;
+    tracing::info!(client = %id, "a client was deleted");
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -252,6 +255,7 @@ pub async fn create_account(
         .accounts
         .create(name, display_name, password)
         .await?;
+    tracing::info!(account = %created.identity.name, "an account was created");
     Ok((
         StatusCode::CREATED,
         Json(CreatedAccount {
@@ -330,6 +334,7 @@ pub async fn issue_link(
 ) -> Result<Json<PasswordLink>, ApiError> {
     let name: AccountName = parsed("name", &name)?;
     let link = gateway.accounts.issue_link(&name).await?;
+    tracing::info!(account = %name, "a password link was issued");
     let mut url = url::Url::parse(&gateway.settings.url("/account/password"))
         .map_err(|error| ApiError::unavailable(&error))?;
     url.query_pairs_mut()
@@ -360,6 +365,7 @@ pub async fn delete_account(
     let id = gateway.accounts.delete(&name).await?;
     gateway.oauth.revoke_account(&id).await?;
     gateway.subscriptions.end_for_account(&id).await?;
+    tracing::info!(account = %name, "an account was deleted");
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -406,6 +412,7 @@ pub async fn purge_account(
     }
     gateway.changes.purge(&id).await?;
     gateway.accounts.purge(&name).await?;
+    tracing::info!(account = %name, "an account was purged");
     Ok(StatusCode::NO_CONTENT)
 }
 

@@ -111,7 +111,11 @@ impl Sql {
             unknown.sort();
             return Err(MigrateError::Newer(unknown));
         }
-        for migration in pending(migrations, components, &applied) {
+        let pending = pending(migrations, components, &applied);
+        if pending.is_empty() {
+            tracing::debug!("the database schema is current");
+        }
+        for migration in pending {
             let mut statements: Vec<Statement> = migration
                 .statements
                 .iter()
@@ -121,10 +125,17 @@ impl Sql {
                 self.statements().schema.record,
                 vec![Value::from(migration.id), Value::from(now)],
             ));
-            if let Err(error) = self.batch(statements).await {
-                applied = self.applied().await?;
-                if !applied.contains(migration.id) {
-                    return Err(error.into());
+            match self.batch(statements).await {
+                Ok(_) => tracing::info!(migration = migration.id, "a migration was applied"),
+                Err(error) => {
+                    applied = self.applied().await?;
+                    if !applied.contains(migration.id) {
+                        return Err(error.into());
+                    }
+                    tracing::debug!(
+                        migration = migration.id,
+                        "another instance applied a migration first"
+                    );
                 }
             }
         }

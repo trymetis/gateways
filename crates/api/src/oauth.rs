@@ -106,13 +106,21 @@ impl From<ApiError> for Refusal {
 impl IntoResponse for Refusal {
     fn into_response(self) -> Response {
         match self {
-            Self::Page(text) => pages::message(
-                StatusCode::BAD_REQUEST,
-                Icon::Alert,
-                "Sign-in refused",
-                text,
-            ),
+            Self::Page(text) => {
+                tracing::debug!(refusal = text, "an authorization request was refused");
+                pages::message(
+                    StatusCode::BAD_REQUEST,
+                    Icon::Alert,
+                    "Sign-in refused",
+                    text,
+                )
+            }
             Self::Redirect(refusal) => {
+                tracing::debug!(
+                    error = refusal.error,
+                    refusal = refusal.description,
+                    "an authorization request was refused"
+                );
                 let mut pairs = vec![
                     ("error", refusal.error),
                     ("error_description", refusal.description),
@@ -471,17 +479,20 @@ async fn sign_in(gateway: &Gateway, jar: CookieJar, form: &AuthorizeForm) -> Res
     let account = match gateway.accounts.sign_in(&name, &password).await {
         Ok(account) => account,
         Err(AccountsError::Throttled { until }) => {
+            tracing::warn!(account = %name, %until, "a sign-in was throttled");
             let wait = Wait::between(gateway.platform.now(), until);
             return sign_in_page(gateway, &request, None, Some(wait), typed);
         }
         Err(AccountsError::Backend(error)) => {
             return Refusal::Failed(ApiError::unavailable(&error)).into_response();
         }
-        Err(_) => {
+        Err(error) => {
+            tracing::info!(account = %name, %error, "a sign-in was refused");
             metrics::sign_in_failure();
             return sign_in_page(gateway, &request, Some(WRONG_SIGN_IN), None, typed);
         }
     };
+    tracing::info!(account = %name, "an account signed in");
     let stamp = match gateway.accounts.profile(&account).await {
         Ok(profile) => profile.credential_stamp,
         Err(error) => return Refusal::Failed(error.into()).into_response(),
@@ -596,6 +607,7 @@ impl From<ApiError> for OAuthError {
 
 impl IntoResponse for OAuthError {
     fn into_response(self) -> Response {
+        tracing::debug!(error = self.body.error, refusal = %self.body.error_description, "a token request was refused");
         let mut response = (self.status, Json(self.body)).into_response();
         response
             .headers_mut()
@@ -641,6 +653,7 @@ async fn authenticate(
     if token::same(token::hash(&secret).bytes(), client.secret.bytes()) {
         Ok(client)
     } else {
+        tracing::warn!(client = %id, "a client presented a wrong secret");
         Err(refused())
     }
 }
@@ -755,6 +768,7 @@ async fn exchange_code(
             .map_err(ApiError::from)?;
         scopes
     };
+    tracing::debug!(client = %client.id, grant = "authorization_code", "tokens were issued");
     Ok(bearer(
         access,
         ACCESS_LIFETIME.as_secs(),
@@ -803,6 +817,7 @@ async fn refresh(
     if granted.authorization.client != client.id {
         return Err(refused());
     }
+    tracing::debug!(client = %client.id, grant = "refresh_token", "tokens were issued");
     Ok(bearer(
         access,
         granted.expires_at.duration_since(now).as_secs(),
@@ -841,6 +856,7 @@ async fn client_credentials(
         .map_err(ApiError::from)?;
     let scopes = ScopeSet::new([Scope::Subscriptions])
         .map_err(|error| OAuthError::from(ApiError::invalid("scope", error)))?;
+    tracing::debug!(client = %client.id, grant = "client_credentials", "tokens were issued");
     Ok(bearer(
         presented,
         CLIENT_TOKEN_LIFETIME.as_secs(),
@@ -1073,22 +1089,31 @@ pub async fn set_password(
         .set_password(&account, &secret, password)
         .await
     {
-        Ok(codes) => pages::page(
-            StatusCode::OK,
-            &CodesPage {
-                account: &format!("{account}@{domain}"),
-                codes: codes.codes().iter().map(ToString::to_string).collect(),
-            },
-        ),
-        Err(AccountsError::Throttled { until }) => refuse(
-            StatusCode::TOO_MANY_REQUESTS,
-            None,
-            Some(Wait::between(gateway.platform.now(), until)),
-        ),
+        Ok(codes) => {
+            tracing::info!(account = %account, "a password was set");
+            pages::page(
+                StatusCode::OK,
+                &CodesPage {
+                    account: &format!("{account}@{domain}"),
+                    codes: codes.codes().iter().map(ToString::to_string).collect(),
+                },
+            )
+        }
+        Err(AccountsError::Throttled { until }) => {
+            tracing::warn!(account = %account, %until, "a password change was throttled");
+            refuse(
+                StatusCode::TOO_MANY_REQUESTS,
+                None,
+                Some(Wait::between(gateway.platform.now(), until)),
+            )
+        }
         Err(AccountsError::Backend(error)) => {
             Refusal::Failed(ApiError::unavailable(&error)).into_response()
         }
-        Err(_) => refuse(StatusCode::BAD_REQUEST, wrong, None),
+        Err(error) => {
+            tracing::info!(account = %account, %error, "a password change was refused");
+            refuse(StatusCode::BAD_REQUEST, wrong, None)
+        }
     }
 }
 

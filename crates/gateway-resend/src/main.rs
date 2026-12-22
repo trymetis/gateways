@@ -17,12 +17,12 @@ use metis_gateway_contract::oauth::TokenHash;
 use metis_gateway_contract::platform::Platform;
 use metis_gateway_db::{Component, MigrateError, Sql};
 use metis_gateway_stores::{
-    DriveSettings, DriveStoreError, LocalAccounts, SharedSettings, SharedSettingsError,
-    StoredCalendar, StoredChanges, StoredContacts, StoredDrive, StoredMail, StoredOAuth,
-    StoredSubscriptions,
+    DriveSettings, DriveStoreError, LocalAccounts, LogSettings, SharedSettings,
+    SharedSettingsError, StoredCalendar, StoredChanges, StoredContacts, StoredDrive, StoredMail,
+    StoredOAuth, StoredSubscriptions,
 };
 use tokio::net::TcpListener;
-use tracing_subscriber::EnvFilter;
+use tracing::level_filters::LevelFilter;
 
 use crate::blobs::BlobOpenError;
 use crate::database::DatabaseOpenError;
@@ -105,8 +105,7 @@ async fn shutdown() {
     }
 }
 
-async fn run() -> Result<(), StartError> {
-    let vars: HashMap<String, String> = std::env::vars().collect();
+async fn run(vars: HashMap<String, String>) -> Result<(), StartError> {
     let shared = SharedSettings::from_vars(&vars)?;
     let own = ResendSettings::from_vars(&vars)?;
     let drive = DriveSettings::from_vars(&vars)?;
@@ -119,6 +118,7 @@ async fn run() -> Result<(), StartError> {
         signing_keys: SigningKeys::new(shared.signing_keys.0)?,
         max_body_bytes: shared.max_body_bytes.unwrap_or(DEFAULT_MAX_BODY_BYTES),
     };
+    tracing::info!(domain = %settings.domain, url = %settings.public_url, "the gateway read its settings");
 
     let http = reqwest::Client::new();
     let platform = Arc::new(TokioPlatform::new(http.clone()));
@@ -130,6 +130,7 @@ async fn run() -> Result<(), StartError> {
     let sql = Sql::new(database::open(&vars).await?);
     let blobs = blobs::open(&vars)?;
     sql.migrate(&COMPONENTS, platform.now()).await?;
+    tracing::info!("the database is ready");
 
     let gateway = Arc::new(Gateway {
         settings,
@@ -161,6 +162,7 @@ async fn run() -> Result<(), StartError> {
 
     let inbound = Inbound::new(gateway.clone(), sql, resend, http, own.webhook_secret);
     let every = Duration::try_from(own.poll_every.0).unwrap_or(Duration::from_secs(300));
+    tracing::info!(seconds = every.as_secs(), "the catch-up poll is running");
     tokio::spawn(inbound.clone().poll(every));
     let router = build_router(gateway).merge(inbound.router());
     let listener = TcpListener::bind(own.listen)
@@ -175,12 +177,19 @@ async fn run() -> Result<(), StartError> {
 
 #[tokio::main]
 async fn main() -> ExitCode {
+    let vars: HashMap<String, String> = std::env::vars().collect();
+    let logs = LogSettings::from_vars(&vars);
     tracing_subscriber::fmt()
-        .with_env_filter(
-            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
+        .with_max_level(
+            logs.as_ref()
+                .map_or(LevelFilter::INFO, |logs| logs.log_level),
         )
         .init();
-    match run().await {
+    let outcome = match logs {
+        Ok(_) => run(vars).await,
+        Err(error) => Err(error.into()),
+    };
+    match outcome {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             tracing::error!(%error, "the gateway stopped");

@@ -1,3 +1,4 @@
+mod console;
 mod hasher;
 mod platform;
 mod send;
@@ -23,14 +24,16 @@ use metis_gateway_contract::platform::Platform;
 use metis_gateway_db::{Component, MigrateError, Sql};
 use metis_gateway_db_d1::D1;
 use metis_gateway_stores::{
-    DriveSettings, DriveStoreError, LocalAccounts, Policy, SharedSettings, SharedSettingsError,
-    StoredCalendar, StoredChanges, StoredContacts, StoredDrive, StoredMail, StoredOAuth,
-    StoredSubscriptions,
+    DriveSettings, DriveStoreError, LocalAccounts, LogSettings, Policy, SharedSettings,
+    SharedSettingsError, StoredCalendar, StoredChanges, StoredContacts, StoredDrive, StoredMail,
+    StoredOAuth, StoredSubscriptions,
 };
 use tower_service::Service as _;
+use tracing::level_filters::LevelFilter;
 use worker::send::SendFuture;
 use worker::{Context, Env, ForwardableEmailMessage, HttpRequest, event};
 
+use crate::console::Console;
 use crate::hasher::Pbkdf2Hasher;
 use crate::platform::WorkerPlatform;
 use crate::send::WorkerSender;
@@ -88,6 +91,7 @@ struct Config {
 fn vars(env: &Env) -> HashMap<String, String> {
     SharedSettings::names()
         .into_iter()
+        .chain(LogSettings::names())
         .chain(DriveSettings::names())
         .chain(R2Settings::names())
         .filter_map(|name| {
@@ -98,9 +102,8 @@ fn vars(env: &Env) -> HashMap<String, String> {
         .collect()
 }
 
-fn read(env: &Env) -> Result<Config, StartError> {
-    let vars = vars(env);
-    let shared = SharedSettings::from_vars(&vars)?;
+fn read(vars: &HashMap<String, String>) -> Result<Config, StartError> {
+    let shared = SharedSettings::from_vars(vars)?;
     let policy = shared.policy()?;
     Ok(Config {
         settings: Settings {
@@ -112,8 +115,8 @@ fn read(env: &Env) -> Result<Config, StartError> {
             max_body_bytes: shared.max_body_bytes.unwrap_or(DEFAULT_MAX_BODY_BYTES),
         },
         policy,
-        drive: DriveSettings::from_vars(&vars)?,
-        signer: R2Settings::from_vars(&vars)?.signer()?,
+        drive: DriveSettings::from_vars(vars)?,
+        signer: R2Settings::from_vars(vars)?.signer()?,
     })
 }
 
@@ -121,7 +124,20 @@ fn config(env: &Env) -> Result<&'static Config, StartError> {
     if let Some(config) = CONFIG.get() {
         return Ok(config);
     }
-    let config = read(env)?;
+    let vars = vars(env);
+    let logs = LogSettings::from_vars(&vars);
+    let _ = tracing_subscriber::fmt()
+        .with_max_level(
+            logs.as_ref()
+                .map_or(LevelFilter::INFO, |logs| logs.log_level),
+        )
+        .with_ansi(false)
+        .without_time()
+        .with_writer(Console)
+        .try_init();
+    logs?;
+    let config = read(&vars)?;
+    tracing::info!(domain = %config.settings.domain, url = %config.settings.public_url, "the gateway read its settings");
     Ok(CONFIG.get_or_init(|| config))
 }
 
@@ -194,6 +210,11 @@ fn failure(error: &impl std::fmt::Display) -> worker::Error {
     worker::Error::RustError(error.to_string())
 }
 
+fn unstarted(error: &StartError) -> worker::Error {
+    tracing::error!(%error, "the gateway cannot start");
+    failure(error)
+}
+
 #[event(fetch)]
 async fn fetch(
     request: HttpRequest,
@@ -202,7 +223,7 @@ async fn fetch(
 ) -> worker::Result<axum::http::Response<Body>> {
     let gateway = assemble(&env, context)
         .await
-        .map_err(|error| failure(&error))?;
+        .map_err(|error| unstarted(&error))?;
     let Ok(response) = build_router(gateway).call(request).await;
     Ok(response)
 }
@@ -215,7 +236,7 @@ fn receive(
     SendFuture::new(async move {
         let gateway = assemble(&env, context)
             .await
-            .map_err(|error| failure(&error))?;
+            .map_err(|error| unstarted(&error))?;
         let raw = Bytes::from(message.raw_bytes().await?);
         let recipients = EmailAddress::from_str(&message.to()).into_iter().collect();
         let verdict = if spam(&raw) {
@@ -223,6 +244,7 @@ fn receive(
         } else {
             Verdict::Clean
         };
+        tracing::debug!(bytes = raw.len(), ?verdict, "an email arrived");
         ingest(
             &gateway,
             Incoming {
@@ -233,7 +255,10 @@ fn receive(
             },
         )
         .await
-        .map_err(|error| failure(&error))?;
+        .map_err(|error| {
+            tracing::error!(%error, "a received email could not be stored");
+            failure(&error)
+        })?;
         Ok(())
     })
 }

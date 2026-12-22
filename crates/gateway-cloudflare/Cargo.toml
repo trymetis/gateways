@@ -30,5 +30,7 @@ metis-gateway-macros.workspace = true
 metis-gateway-stores.workspace = true
 thiserror.workspace = true
 tower-service = "0.3.3"
+tracing.workspace = true
+tracing-subscriber.workspace = true
 web-sys = { version = "0.3.107", features = ["Crypto", "SubtleCrypto", "CryptoKey", "Pbkdf2Params"] }
 worker = { workspace = true, features = ["http", "axum", "d1"] }

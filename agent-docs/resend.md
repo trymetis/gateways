@@ -17,7 +17,7 @@ The crates it assembles are in [architecture.md](architecture.md), the stores it
 
 - **A build links exactly one database driver and one blob store, chosen by feature: `db-sqlite`, `db-libsql`, `db-turso` or `db-postgres`, and `blob-local` or `blob-s3`.** The default is `db-sqlite` with `blob-local`; `exactly_one!` stops a build with none or two of either.
   - `db-d1` and `blob-r2` use Worker bindings and have no feature here; R2 is reached through `blob-s3` and R2's S3 endpoint.
-- **Every setting is a variable read once at startup**: `stores`' `SharedSettings` and `DriveSettings`, `ResendSettings` and the settings struct of the chosen database and blob store, all from one map of the environment.
+- **Every setting is a variable read once at startup**: `stores`' `LogSettings`, `SharedSettings` and `DriveSettings`, `ResendSettings` and the settings struct of the chosen database and blob store, all from one map of the environment.
 - **Resend's API is reached through the official `resend-rs` SDK on the gateway's own `reqwest` client**; the SDK does not check Svix signatures, so `inbound.rs` → `verify` does.
 - **Resend's API takes JSON, not a raw message, so `ResendSender` rebuilds the message from `parse_mail`'s result.**
   - The addresses, subject, bodies and attachments go as Resend's fields, and `Message-ID`, `In-Reply-To`, `References` and the two `List-Unsubscribe` headers as custom headers; any other header of the built message is not sent.

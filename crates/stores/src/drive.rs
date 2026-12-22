@@ -103,7 +103,9 @@ impl StoredDrive {
 
     async fn forget(&self, keys: Vec<String>) -> Result<(), DriveError> {
         let keys = keys.into_iter().map(key).collect::<Result<Vec<_>, _>>()?;
-        self.blobs.delete(&keys).await.map_err(blob)
+        self.blobs.delete(&keys).await.map_err(blob)?;
+        tracing::debug!(files = keys.len(), "drive files were deleted");
+        Ok(())
     }
 
     fn target(
@@ -242,6 +244,7 @@ impl Drive for StoredDrive {
                     .blobs
                     .presign_get(&key(file.blob_key)?, expires_at, now)
                     .map_err(blob)?;
+                tracing::debug!(account = %account, entry = %id, %expires_at, "a download link was signed");
                 Ok(DownloadTarget::Link { url, expires_at })
             }
         }
@@ -250,6 +253,7 @@ impl Drive for StoredDrive {
     async fn read(&self, account: &AccountId, id: &EntryId) -> Result<Blob, DriveError> {
         let file = self.sql.drive().file(account, id).await?;
         let stored = self.blobs.get(&key(file.blob_key)?).await.map_err(blob)?;
+        tracing::debug!(account = %account, entry = %id, bytes = stored.size, "a drive file was read");
         let media_type = match file.entry.media_type {
             Some(media_type) => media_type,
             None => MediaType::try_from(UNKNOWN_MEDIA_TYPE.to_owned()).map_err(backend)?,
@@ -304,12 +308,16 @@ impl Drive for StoredDrive {
             Err(error) => Err(error),
         };
         match (started, parts_id) {
-            (Ok(target), _) => Ok(Upload {
-                id,
-                part_size,
-                target,
-            }),
+            (Ok(target), _) => {
+                tracing::debug!(account = %account, upload = %id, bytes = stored.size, parts = part_count, "an upload was started");
+                Ok(Upload {
+                    id,
+                    part_size,
+                    target,
+                })
+            }
             (Err(error), Some(parts)) => {
+                tracing::debug!(key = key.as_str(), %error, "an upload's parts were aborted, its record refused");
                 self.blobs.abort_parts(&key, &parts).await.map_err(blob)?;
                 Err(error)
             }
@@ -346,6 +354,7 @@ impl Drive for StoredDrive {
             .put_part(&key(stored.blob_key)?, &parts, number, body, size)
             .await
             .map_err(blob)?;
+        tracing::debug!(account = %account, upload = %upload, part = number, bytes = size, "an upload part was written");
         let part = CompletedPart { number, etag };
         self.sql.drive().record_part(account, upload, &part).await?;
         Ok(part)
@@ -366,10 +375,13 @@ impl Drive for StoredDrive {
         }
         let entry = EntryId::try_from(self.uuid()?).map_err(backend)?;
         let file = self.uuid()?;
-        self.sql
+        let completed = self
+            .sql
             .drive()
             .complete_upload(account, upload, &parts, &entry, &file, self.platform.now())
-            .await
+            .await?;
+        tracing::info!(account = %account, upload = %upload, entry = %completed.id, "an upload was completed");
+        Ok(completed)
     }
 
     async fn purge(&self, account: &AccountId) -> Result<(), DriveError> {

@@ -139,6 +139,11 @@ impl StoredMail {
             .put(&key, body(raw.clone()), size(raw))
             .await
             .map_err(backend)?;
+        tracing::debug!(
+            key = key.as_str(),
+            bytes = raw.len(),
+            "a message file was written"
+        );
         Ok(key)
     }
 
@@ -169,6 +174,7 @@ impl StoredMail {
             )
             .await;
         if let Err(error) = stored {
+            tracing::debug!(key = key.as_str(), %error, "a message file was removed, its record refused");
             self.blobs.delete(&[key]).await.map_err(backend)?;
             return Err(error);
         }
@@ -202,6 +208,7 @@ impl StoredMail {
         match replaced {
             Ok(previous) => self.forget(vec![previous]).await,
             Err(error) => {
+                tracing::debug!(key = key.as_str(), %error, "a message file was removed, its record refused");
                 self.blobs.delete(&[key]).await.map_err(backend)?;
                 Err(error)
             }
@@ -214,12 +221,19 @@ impl StoredMail {
             .map(BlobKey::try_from)
             .collect::<Result<Vec<_>, _>>()
             .map_err(backend)?;
-        self.blobs.delete(&keys).await.map_err(backend)
+        self.blobs.delete(&keys).await.map_err(backend)?;
+        tracing::debug!(files = keys.len(), "message files were deleted");
+        Ok(())
     }
 
     async fn read(&self, key: String) -> Result<(Body, u64), MailError> {
         let key = BlobKey::try_from(key).map_err(backend)?;
         let stored = self.blobs.get(&key).await.map_err(backend)?;
+        tracing::debug!(
+            key = key.as_str(),
+            bytes = stored.size,
+            "a message file was read"
+        );
         Ok((stored.body, stored.size))
     }
 }
@@ -316,6 +330,7 @@ impl Mail for StoredMail {
             .message_id_header
             .clone()
             .ok_or_else(|| backend(MailStoreError::NoMessageId))?;
+        tracing::debug!(account = %account, bytes = raw.len(), "a message is being sent");
         let receipt = self
             .sender
             .send(account, &raw)
@@ -324,8 +339,10 @@ impl Mail for StoredMail {
                 SendError::Rejected(reason) => MailError::Rejected(reason),
                 SendError::Backend(error) => MailError::Backend(error),
             })?;
+        tracing::info!(account = %account, provider_id = ?receipt.provider_id, "a message was sent");
         let (raw, mail, header) = match receipt.message_id {
             Some(assigned) if assigned != header => {
+                tracing::debug!(message_id = %assigned, "the provider assigned the Message-ID");
                 let raw = with_message_id(&raw, &mail, &assigned);
                 let mail = parsed(&raw)?;
                 (raw, mail, assigned)

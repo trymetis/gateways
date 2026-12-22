@@ -937,20 +937,6 @@ impl ChangeLog for FakeChangeLog {
         })))
     }
 
-    async fn oldest(
-        &self,
-        account: &AccountId,
-        resource: Resource,
-    ) -> Result<Option<Timestamp>, ChangeLogError> {
-        Ok(self.with(|items| {
-            items
-                .iter()
-                .filter(|(owner, change)| owner == account && change.resource() == resource)
-                .map(|(_, change)| change.at())
-                .min()
-        }))
-    }
-
     async fn latest_message(
         &self,
         account: &AccountId,

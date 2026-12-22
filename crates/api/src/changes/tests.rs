@@ -11,7 +11,7 @@ fn contact_change(when: &str) -> Change {
 }
 
 #[test]
-fn a_since_older_than_the_oldest_change_kept_answers_410() {
+fn a_since_before_the_first_change_lists_every_change() {
     let (gateway, fakes) = gateway();
     let (account, _) = signed_in_account(&fakes);
     fakes
@@ -26,7 +26,10 @@ fn a_since_older_than_the_oldest_change_kept_answers_410() {
             None,
         ),
     );
-    assert_eq!(answer.status.as_u16(), 410);
+    assert_eq!(
+        answer.json(),
+        serde_json::json!({"items": [{"id": "contact-1", "kind": "updated", "at": "2026-02-10T00:00:00Z"}], "next": null})
+    );
 }
 
 #[test]
@@ -52,20 +55,4 @@ fn a_since_within_the_changes_kept_lists_the_later_ones() {
         answer.json(),
         serde_json::json!({"items": [{"id": "contact-1", "kind": "updated", "at": "2026-02-20T00:00:00Z"}], "next": null})
     );
-}
-
-#[test]
-fn an_account_with_no_changes_never_answers_410() {
-    let (gateway, fakes) = gateway();
-    signed_in_account(&fakes);
-    let answer = call(
-        &gateway,
-        json_request(
-            "GET",
-            "/v2/mail/changes?since=2000-01-01T00:00:00Z",
-            Some(ACCOUNT_TOKEN),
-            None,
-        ),
-    );
-    assert_eq!(answer.status.as_u16(), 200);
 }

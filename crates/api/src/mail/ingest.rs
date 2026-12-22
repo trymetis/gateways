@@ -104,6 +104,7 @@ pub async fn ingest(
     let mut seen: Vec<AccountId> = Vec::new();
     for address in incoming.recipients {
         let Some(account) = recipient(gateway, &address).await? else {
+            tracing::debug!(recipient = %address, "a received email names no account here");
             metrics::arrival("dropped");
             report.dropped.push(address);
             continue;
@@ -118,6 +119,7 @@ pub async fn ingest(
                 .await?
                 .is_some()
         {
+            tracing::debug!(account = %account, "a received email was already stored");
             metrics::arrival("duplicate");
             report.duplicates.push(account);
             continue;
@@ -125,6 +127,7 @@ pub async fn ingest(
         if let Some(header) = &header
             && store.find_by_message_id(&account, header).await?.is_some()
         {
+            tracing::debug!(account = %account, "a received email was already stored");
             metrics::arrival("duplicate");
             report.duplicates.push(account);
             continue;
@@ -146,11 +149,13 @@ pub async fn ingest(
             .await
         {
             Ok(id) => {
+                tracing::info!(account = %account, message = %id, ?folder, "a received email was stored");
                 notify::record(gateway, &account, vec![created(id.clone(), folder, now)]).await?;
                 metrics::arrival("stored");
                 report.stored.push((account, id));
             }
-            Err(MailError::Unparsed { id, .. }) => {
+            Err(MailError::Unparsed { id, reason }) => {
+                tracing::warn!(account = %account, message = ?id, %reason, "a received email could not be parsed");
                 metrics::arrival("unparsed");
                 report.unparsed.push((account, id));
             }

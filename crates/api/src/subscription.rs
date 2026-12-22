@@ -158,6 +158,7 @@ pub async fn create(
     }
     let id: SubscriptionId = parsed("id", &token::new_id(gateway.platform.as_ref())?)?;
     let expires_at = token::after(gateway.platform.now(), LIFETIME);
+    tracing::info!(subscription = %id, client = %client.id, resource = resource.as_str(), "a subscription was created");
     gateway
         .subscriptions
         .create(Subscription {
@@ -232,6 +233,7 @@ pub async fn renew(
         .subscriptions
         .renew(&caller.client, &id, expires_at)
         .await?;
+    tracing::debug!(subscription = %id, %expires_at, "a subscription was renewed");
     Ok(Json(Renewed { expires_at }))
 }
 
@@ -253,6 +255,7 @@ pub async fn end(
 ) -> Result<StatusCode, ApiError> {
     let id: SubscriptionId = parsed("id", &id)?;
     gateway.subscriptions.delete(&caller.client, &id).await?;
+    tracing::info!(subscription = %id, "a subscription was ended");
     Ok(StatusCode::NO_CONTENT)
 }
 

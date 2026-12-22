@@ -919,16 +919,6 @@
                 }
               }
             }
-          },
-          "410": {
-            "description": "The time is older than the changes kept",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
           }
         },
         "security": [
@@ -1638,16 +1628,6 @@
                 }
               }
             }
-          },
-          "410": {
-            "description": "The time is older than the changes kept",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
           }
         },
         "security": [
@@ -1804,16 +1784,6 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ChangeList"
-                }
-              }
-            }
-          },
-          "410": {
-            "description": "The time is older than the changes kept",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
                 }
               }
             }
@@ -2537,16 +2507,6 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ChangeList"
-                }
-              }
-            }
-          },
-          "410": {
-            "description": "The time is older than the changes kept",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
                 }
               }
             }

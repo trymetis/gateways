@@ -9,7 +9,7 @@ use serde::Deserialize;
 use utoipa::IntoParams;
 
 use crate::auth::Account;
-use crate::error::{ApiError, ErrorBody};
+use crate::error::ApiError;
 use crate::extract::{Params, parsed};
 use crate::gateway::Gateway;
 use crate::wire::{ChangeItem, list, next, page_of};
@@ -33,13 +33,6 @@ async fn changes(
 ) -> Result<Json<ChangeList>, ApiError> {
     let since: Timestamp = parsed("since", &params.since)?;
     let (cursor, limit) = page_of(params.cursor, params.limit)?;
-    if let Some(oldest) = gateway.changes.oldest(account, resource).await?
-        && since < oldest
-    {
-        return Err(ApiError::gone(
-            "the gateway keeps no changes that old; read the whole listing again",
-        ));
-    }
     let page = gateway
         .changes
         .since(account, resource, since, cursor, limit)
@@ -56,7 +49,6 @@ async fn changes(
     params(ChangesParams),
     responses(
         (status = 200, description = "Changes since the given time", body = ChangeList),
-        (status = 410, description = "The time is older than the changes kept", body = ErrorBody),
     ),
     security(("account" = [])),
     tag = "mail"
@@ -75,7 +67,6 @@ pub async fn mail_changes(
     params(ChangesParams),
     responses(
         (status = 200, description = "Changes since the given time", body = ChangeList),
-        (status = 410, description = "The time is older than the changes kept", body = ErrorBody),
     ),
     security(("account" = [])),
     tag = "drive"
@@ -94,7 +85,6 @@ pub async fn drive_changes(
     params(ChangesParams),
     responses(
         (status = 200, description = "Changes since the given time", body = ChangeList),
-        (status = 410, description = "The time is older than the changes kept", body = ErrorBody),
     ),
     security(("account" = [])),
     tag = "calendar"
@@ -113,7 +103,6 @@ pub async fn calendar_changes(
     params(ChangesParams),
     responses(
         (status = 200, description = "Changes since the given time", body = ChangeList),
-        (status = 410, description = "The time is older than the changes kept", body = ErrorBody),
     ),
     security(("account" = [])),
     tag = "contacts"
