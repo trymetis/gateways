@@ -11,7 +11,7 @@ use metis_gateway_contract::id::{AccountId, AttachmentId, MessageId, ThreadId};
 use metis_gateway_contract::mail::{
     Delivery, Flags, Folder, HeaderName, Mail, MailError, MailTerm, Message, MessageFolder,
     MessageHeader, MessageIdHeader, MessageIds, MessageSummary, ParseError, ParsedMail, Placement,
-    Sent, ThreadSummary, parse_mail,
+    Sent, Thread, ThreadSummary, parse_mail,
 };
 use metis_gateway_contract::page::{Cursor, Limit, Page};
 use metis_gateway_contract::platform::Platform;
@@ -305,7 +305,7 @@ impl Mail for StoredMail {
             .await
     }
 
-    async fn thread(&self, account: &AccountId, id: &ThreadId) -> Result<Vec<Message>, MailError> {
+    async fn thread(&self, account: &AccountId, id: &ThreadId) -> Result<Thread, MailError> {
         self.sql.mail().thread(account, id).await
     }
 
@@ -442,7 +442,11 @@ impl Mail for StoredMail {
         account: &AccountId,
         ids: &MessageIds,
     ) -> Result<Vec<MessageFolder>, MailError> {
-        let deleted = self.sql.mail().delete(account, ids).await?;
+        let deleted = self
+            .sql
+            .mail()
+            .delete(account, ids, self.platform.now())
+            .await?;
         self.forget(deleted.iter().map(|gone| gone.raw_key.clone()).collect())
             .await?;
         Ok(deleted

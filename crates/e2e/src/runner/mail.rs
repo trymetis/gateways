@@ -284,6 +284,43 @@ async fn trashed_in_a_thread(context: &Context) -> Result<(), Failure> {
         "the folders of the opened conversation",
         &folders,
         &vec!["sent", "trash"],
+    )?;
+    equal(
+        "the markers while nothing is deleted for good",
+        &opened["deleted"],
+        &json!([]),
+    )?;
+    ana.api
+        .delete(&format!("/v2/mail/messages/{id}"))
+        .await?
+        .expect(StatusCode::NO_CONTENT)?;
+    let opened: Value = ana
+        .api
+        .get(&format!("/v2/mail/threads/{thread}"))
+        .await?
+        .expect(StatusCode::OK)?
+        .json()?;
+    equal(
+        "the messages left after one is deleted for good",
+        &opened["messages"].as_array().map(Vec::len),
+        &Some(1),
+    )?;
+    let markers = opened["deleted"].as_array().cloned().unwrap_or_default();
+    equal(
+        "the dates of the messages deleted for good",
+        &markers.iter().map(|marker| &marker["date"]).collect(),
+        &vec![&reply["date"]],
+    )?;
+    let fields: Vec<&str> = markers
+        .iter()
+        .filter_map(Value::as_object)
+        .flat_map(serde_json::Map::keys)
+        .map(String::as_str)
+        .collect();
+    equal(
+        "the fields of a marker",
+        &fields,
+        &vec!["date", "deletedAt"],
     )
 }
 
@@ -769,7 +806,7 @@ pub async fn run(context: &Context, report: &mut Report) {
         search_and_changes(context).await,
     );
     report.record(
-        "mail: a conversation counts no message in Trash",
+        "mail: a conversation leaves out Trash and marks what is deleted for good",
         trashed_in_a_thread(context).await,
     );
     report.record(

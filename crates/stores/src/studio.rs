@@ -51,6 +51,7 @@ impl Platform for Bench {
 
 pub struct Studio {
     folder: PathBuf,
+    pub database: Arc<SqliteDatabase>,
     pub sql: Sql,
     pub platform: Arc<Bench>,
     pub blobs: Arc<dyn BlobStore>,
@@ -67,7 +68,7 @@ impl Studio {
         let database = Arc::new(
             SqliteDatabase::open(folder.join("gateway.db"), NonZeroUsize::new(2).unwrap()).unwrap(),
         );
-        let sql = Sql::new(database);
+        let sql = Sql::new(database.clone());
         sql.migrate(
             &[
                 Component::Accounts,
@@ -86,6 +87,7 @@ impl Studio {
             blobs: Arc::new(LocalBlobs::new(folder.join("blobs"))),
             platform: Arc::new(Bench::default()),
             folder,
+            database,
             sql,
         }
     }

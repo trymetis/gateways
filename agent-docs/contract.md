@@ -98,6 +98,8 @@ Workspace rules are in [AGENTS.md](../AGENTS.md), the crates in [architecture.md
 - **A thread is keyed by the first Message-ID in `References`, else in `In-Reply-To`, else the message's own.**
 - **A conversation in `GET /v2/mail/threads` leaves the messages in Trash and Spam out of its count, unread state and preview**; listing the conversations of Trash or Spam counts only that folder's messages.
   - `GET /v2/mail/threads/{id}` answers every message of the conversation, each with its folder.
+  - Its `deleted` holds one `{ date, deletedAt }` for each message deleted for good, oldest first: the message's own date and when it was deleted, with no sender, subject or text. Metis merges neighbours into one line.
+  - The markers go when the conversation has no message left, and with the account's purge.
 - **A delivery event that is older than the stored one is ignored, and one that arrives before the Sent copy is stored is kept and applied when it is**, because providers report events out of order and sometimes before the send returns.
 - **Sending a draft moves it to Sent under the same id, and deleting a draft moves it to Trash.**
 

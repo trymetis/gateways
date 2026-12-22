@@ -1,7 +1,8 @@
-use metis_gateway_contract::mail::DeliveryStatus;
+use metis_gateway_contract::mail::{DeletedMarker, DeliveryStatus};
+use metis_gateway_db::{Database, Statement};
 
 use super::*;
-use crate::studio::{Studio, account, id};
+use crate::studio::{NOW, Studio, account, id};
 
 const BUILT: &[u8] = b"From: Ana Rivas <ana.rivas@quillfeather.org>\r\n\
 To: odile@lanternworks.net\r\n\
@@ -245,7 +246,14 @@ async fn a_conversation_leaves_out_its_trash_and_spam_except_in_those_folders() 
         .thread
         .clone();
     assert_eq!(
-        (seen, mail.thread(&account(), &thread).await.unwrap().len()),
+        (
+            seen,
+            mail.thread(&account(), &thread)
+                .await
+                .unwrap()
+                .messages
+                .len()
+        ),
         (
             vec![
                 (2, 2, "Bring tiles.".to_owned()),
@@ -255,4 +263,143 @@ async fn a_conversation_leaves_out_its_trash_and_spam_except_in_those_folders() 
             4
         )
     );
+}
+
+async fn arrive(mail: &StoredMail, number: u8) -> MessageId {
+    let arrived = placed(Folder::Trash, Some("2026-03-04T12:00:00Z"));
+    mail.store(&account(), reply(number, "Noon works."), arrived, None)
+        .await
+        .unwrap()
+}
+
+async fn thread_of(mail: &StoredMail, message: &MessageId) -> ThreadId {
+    mail.get(&account(), message).await.unwrap().summary.thread
+}
+
+async fn delete(mail: &StoredMail, messages: &[&MessageId]) {
+    let ids: Vec<MessageId> = messages.iter().copied().cloned().collect();
+    mail.delete(&account(), &MessageIds::try_from(ids).unwrap())
+        .await
+        .unwrap();
+}
+
+fn marker(date: &str) -> DeletedMarker {
+    DeletedMarker {
+        date: date.parse().unwrap(),
+        deleted_at: NOW.parse().unwrap(),
+    }
+}
+
+async fn stored_markers(studio: &Studio) -> usize {
+    studio
+        .database
+        .query(Statement::new(
+            "SELECT thread FROM deleted_messages",
+            Vec::new(),
+        ))
+        .await
+        .unwrap()
+        .len()
+}
+
+#[tokio::test]
+async fn a_message_deleted_for_good_leaves_its_date_in_the_conversation() {
+    let studio = Studio::open().await;
+    let mail = mail(&studio, studio.blobs.clone());
+    let kept = arrive(&mail, 2).await;
+    let (later, earlier) = (arrive(&mail, 3).await, arrive(&mail, 1).await);
+    let thread = thread_of(&mail, &kept).await;
+    delete(&mail, &[&later]).await;
+    delete(&mail, &[&earlier, &later]).await;
+    let opened = mail.thread(&account(), &thread).await.unwrap();
+    assert_eq!(
+        (
+            opened
+                .messages
+                .into_iter()
+                .map(|message| message.summary.id)
+                .collect::<Vec<_>>(),
+            opened.deleted
+        ),
+        (
+            vec![kept],
+            vec![
+                marker("2026-03-03T11:30:00Z"),
+                marker("2026-03-03T13:30:00Z")
+            ]
+        )
+    );
+}
+
+#[tokio::test]
+async fn a_conversation_with_no_message_left_keeps_no_marker() {
+    let studio = Studio::open().await;
+    let mail = mail(&studio, studio.blobs.clone());
+    let (first, second) = (arrive(&mail, 1).await, arrive(&mail, 2).await);
+    delete(&mail, &[&first]).await;
+    let before = stored_markers(&studio).await;
+    delete(&mail, &[&second]).await;
+    assert_eq!((before, stored_markers(&studio).await), (1, 0));
+}
+
+#[tokio::test]
+async fn a_conversation_its_last_draft_leaves_keeps_no_marker() {
+    let studio = Studio::open().await;
+    let mail = mail(&studio, studio.blobs.clone());
+    let other = mail
+        .store(
+            &account(),
+            Bytes::from_static(BUILT),
+            placed(Folder::Sent, None),
+            None,
+        )
+        .await
+        .unwrap();
+    let answer = Bytes::from(
+        String::from_utf8(reply(1, "Noon works.").to_vec())
+            .unwrap()
+            .replace("<kiln-7@quillfeather.org>", "<glaze-2@lanternworks.net>"),
+    );
+    let draft = mail
+        .store(
+            &account(),
+            answer.clone(),
+            placed(Folder::Drafts, None),
+            None,
+        )
+        .await
+        .unwrap();
+    let gone = mail
+        .store(&account(), answer, placed(Folder::Trash, None), None)
+        .await
+        .unwrap();
+    delete(&mail, &[&gone]).await;
+    let before = stored_markers(&studio).await;
+    mail.replace(
+        &account(),
+        &draft,
+        reply(2, "Noon works."),
+        placed(Folder::Drafts, None),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        (
+            before,
+            stored_markers(&studio).await,
+            thread_of(&mail, &draft).await
+        ),
+        (1, 0, thread_of(&mail, &other).await)
+    );
+}
+
+#[tokio::test]
+async fn purging_an_account_removes_its_markers() {
+    let studio = Studio::open().await;
+    let mail = mail(&studio, studio.blobs.clone());
+    arrive(&mail, 1).await;
+    delete(&mail, &[&arrive(&mail, 2).await]).await;
+    let before = stored_markers(&studio).await;
+    mail.purge(&account()).await.unwrap();
+    assert_eq!((before, stored_markers(&studio).await), (1, 0));
 }

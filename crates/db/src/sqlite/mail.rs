@@ -65,7 +65,7 @@ pub const STATEMENTS: MailStatements = MailStatements {
     delete_attachments: "DELETE FROM message_attachments WHERE account = ?1 AND message = ?2",
     set_flags: "UPDATE messages SET read = coalesce(?3, read), starred = coalesce(?4, starred)
         WHERE account = ?1 AND id IN (SELECT value FROM json_each(?2))",
-    folders: "SELECT id, folder, raw_key FROM messages
+    folders: "SELECT id, folder, raw_key, thread FROM messages
         WHERE account = ?1 AND id IN (SELECT value FROM json_each(?2))",
     move_to: "UPDATE messages SET folder = ?3
         WHERE account = ?1 AND id IN (SELECT value FROM json_each(?2))",
@@ -73,6 +73,18 @@ pub const STATEMENTS: MailStatements = MailStatements {
         WHERE account = ?1 AND message IN (SELECT value FROM json_each(?2))",
     delete_many: "DELETE FROM messages
         WHERE account = ?1 AND id IN (SELECT value FROM json_each(?2))",
+    keep_markers: "INSERT INTO deleted_messages (account, thread, date, deleted_at)
+        SELECT account, thread, date, ?3 FROM messages
+        WHERE account = ?1 AND id IN (SELECT value FROM json_each(?2))",
+    markers: "SELECT date, deleted_at FROM deleted_messages
+        WHERE account = ?1 AND thread = ?2 ORDER BY date, deleted_at",
+    drop_markers: "DELETE FROM deleted_messages
+        WHERE account = ?1 AND thread IN (SELECT value FROM json_each(?2))
+            AND NOT EXISTS (
+                SELECT 1 FROM messages m
+                WHERE m.account = ?1 AND m.thread = deleted_messages.thread
+            )",
+    purge_markers: "DELETE FROM deleted_messages WHERE account = ?1",
     attachment: "SELECT a.message, a.id, a.filename, a.media_type, a.content_id, a.inline,
             a.size, m.raw_key
         FROM message_attachments a

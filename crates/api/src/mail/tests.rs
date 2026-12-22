@@ -444,3 +444,30 @@ fn a_message_to_nobody_is_not_sent() {
         (400, 400, 0)
     );
 }
+
+#[test]
+fn a_conversation_marks_a_message_deleted_for_good_without_its_text() {
+    let (gateway, fakes, account) = setup();
+    let kept = fakes.mail.put(&account, ARRIVED, Folder::Inbox);
+    let gone = fakes.mail.put(&account, ARRIVED, Folder::Trash);
+    let message = answer(&gateway, "GET", &format!("/v2/mail/messages/{kept}"), None).json();
+    let thread =
+        url::form_urlencoded::byte_serialize(message["thread"].as_str().unwrap().as_bytes())
+            .collect::<String>();
+    let path = format!("/v2/mail/threads/{thread}");
+    let before = answer(&gateway, "GET", &path, None).json();
+    answer(
+        &gateway,
+        "DELETE",
+        &format!("/v2/mail/messages/{gone}"),
+        None,
+    );
+    let after = answer(&gateway, "GET", &path, None).json();
+    assert_eq!(
+        (before["deleted"].clone(), after["deleted"].clone()),
+        (
+            json!([]),
+            json!([{ "date": message["date"], "deletedAt": "2026-03-04T12:00:00Z" }])
+        )
+    );
+}

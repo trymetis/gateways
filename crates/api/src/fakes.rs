@@ -34,8 +34,9 @@ use metis_gateway_contract::id::{
     SubscriptionId, ThreadId, UploadId,
 };
 use metis_gateway_contract::mail::{
-    Flags, Folder, HeaderName, Mail, MailError, MailTerm, Message, MessageFolder, MessageHeader,
-    MessageIds, MessageSummary, Placement, Sent, StoredAttachment, ThreadSummary, parse_mail,
+    DeletedMarker, Flags, Folder, HeaderName, Mail, MailError, MailTerm, Message, MessageFolder,
+    MessageHeader, MessageIds, MessageSummary, Placement, Sent, StoredAttachment, Thread,
+    ThreadSummary, parse_mail,
 };
 use metis_gateway_contract::meta::Resource;
 use metis_gateway_contract::oauth::{
@@ -980,6 +981,7 @@ struct StoredMessage {
 #[derive(Debug, Default)]
 struct MailState {
     messages: Vec<StoredMessage>,
+    deleted: Vec<(AccountId, ThreadId, DeletedMarker)>,
     sent: Vec<Bytes>,
     next: u32,
     refuse: Option<String>,
@@ -1154,17 +1156,23 @@ impl Mail for FakeMail {
         Ok(page(Vec::new()))
     }
 
-    async fn thread(
-        &self,
-        account: &AccountId,
-        thread: &ThreadId,
-    ) -> Result<Vec<Message>, MailError> {
-        Ok(self
-            .mine(account, None)
-            .iter()
-            .filter_map(|stored| message_of(stored).ok())
-            .filter(|message| &message.summary.thread == thread)
-            .collect())
+    async fn thread(&self, account: &AccountId, thread: &ThreadId) -> Result<Thread, MailError> {
+        Ok(Thread {
+            messages: self
+                .mine(account, None)
+                .iter()
+                .filter_map(|stored| message_of(stored).ok())
+                .filter(|message| &message.summary.thread == thread)
+                .collect(),
+            deleted: self.with(|state| {
+                state
+                    .deleted
+                    .iter()
+                    .filter(|(owner, of, _)| owner == account && of == thread)
+                    .map(|(_, _, marker)| *marker)
+                    .collect()
+            }),
+        })
     }
 
     async fn search(
@@ -1367,6 +1375,16 @@ impl Mail for FakeMail {
                     &stored.account == account && ids.as_slice().contains(&stored.id)
                 });
             state.messages = kept;
+            for message in gone.iter().filter_map(|stored| message_of(stored).ok()) {
+                state.deleted.push((
+                    account.clone(),
+                    message.summary.thread,
+                    DeletedMarker {
+                        date: message.summary.date,
+                        deleted_at: at("2026-03-04T12:00:00Z"),
+                    },
+                ));
+            }
             gone.into_iter()
                 .map(|stored| MessageFolder {
                     id: stored.id,

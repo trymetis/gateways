@@ -5,9 +5,9 @@ use metis_gateway_contract::address::{HeaderText, Mailbox};
 use metis_gateway_contract::body::MediaType;
 use metis_gateway_contract::id::{AccountId, AttachmentId, MessageId, ThreadId};
 use metis_gateway_contract::mail::{
-    Delivery, Flags, Folder, HeaderName, MailError, MailTerm, Message, MessageBody, MessageFolder,
-    MessageHead, MessageHeader, MessageIdHeader, MessageIds, MessageSummary, ParsedMail, Placement,
-    StoredAttachment, ThreadSummary,
+    DeletedMarker, Delivery, Flags, Folder, HeaderName, MailError, MailTerm, Message, MessageBody,
+    MessageFolder, MessageHead, MessageHeader, MessageIdHeader, MessageIds, MessageSummary,
+    ParsedMail, Placement, StoredAttachment, Thread, ThreadSummary,
 };
 use metis_gateway_contract::page::{Cursor, Limit, Page};
 use metis_gateway_contract::search::SearchQuery;
@@ -34,6 +34,7 @@ pub struct DeletedMessage {
     pub id: MessageId,
     pub folder: Folder,
     pub raw_key: String,
+    pub thread: ThreadId,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -415,7 +416,7 @@ impl SqlMail<'_> {
         &self,
         account: &AccountId,
         thread: &ThreadId,
-    ) -> Result<Vec<Message>, MailError> {
+    ) -> Result<Thread, MailError> {
         let statements = &self.sql.statements().mail;
         let rows = self
             .sql
@@ -443,13 +444,29 @@ impl SqlMail<'_> {
             let (message, found) = attachment(&row)?;
             attachments.entry(message).or_default().push(found);
         }
-        Ok(rows
+        let messages = rows
             .iter()
             .map(|row| {
                 let id = row.text(1)?;
                 message(row, attachments.remove(&id).unwrap_or_default())
             })
-            .collect::<Result<_, DatabaseError>>()?)
+            .collect::<Result<_, DatabaseError>>()?;
+        let deleted = self
+            .sql
+            .query(
+                statements.markers,
+                vec![Value::from(account.as_str()), Value::from(thread.as_str())],
+            )
+            .await?
+            .iter()
+            .map(|row| {
+                Ok(DeletedMarker {
+                    date: row.timestamp(0)?,
+                    deleted_at: row.timestamp(1)?,
+                })
+            })
+            .collect::<Result<_, DatabaseError>>()?;
+        Ok(Thread { messages, deleted })
     }
 
     pub async fn search(
@@ -601,8 +618,8 @@ impl SqlMail<'_> {
             )
             .map(|found| stored(found.text(0)?, "a thread id"))
             .transpose()?
-            .unwrap_or(current),
-            None => current,
+            .unwrap_or_else(|| current.clone()),
+            None => current.clone(),
         };
         let mut batch = vec![
             Statement::new(
@@ -621,6 +638,9 @@ impl SqlMail<'_> {
             mail.parsed,
         )?);
         batch.extend(self.early_delivery(account, mail.provider_id));
+        if thread != current {
+            batch.push(self.without_markers(account, &[current.to_string()]));
+        }
         self.sql.batch(batch).await?;
         Ok(previous)
     }
@@ -662,6 +682,7 @@ impl SqlMail<'_> {
                     id: stored(row.text(0)?, "a message id")?,
                     folder: parsed(&row.text(1)?, "a folder")?,
                     raw_key: row.text(2)?,
+                    thread: stored(row.text(3)?, "a thread id")?,
                 })
             })
             .collect()
@@ -703,15 +724,35 @@ impl SqlMail<'_> {
         Ok(previous)
     }
 
+    fn without_markers(self, account: &AccountId, threads: &[String]) -> Statement {
+        Statement::new(
+            self.sql.statements().mail.drop_markers,
+            vec![
+                Value::from(account.as_str()),
+                Value::from(json_list(threads)),
+            ],
+        )
+    }
+
     pub async fn delete(
         &self,
         account: &AccountId,
         ids: &MessageIds,
+        now: Timestamp,
     ) -> Result<Vec<DeletedMessage>, MailError> {
         let statements = &self.sql.statements().mail;
         let deleted = self.placed(account, ids).await?;
+        let threads: Vec<String> = deleted.iter().map(|gone| gone.thread.to_string()).collect();
         self.sql
             .batch(vec![
+                Statement::new(
+                    statements.keep_markers,
+                    vec![
+                        Value::from(account.as_str()),
+                        ids_param(ids),
+                        Value::from(now),
+                    ],
+                ),
                 Statement::new(
                     statements.delete_many_attachments,
                     vec![Value::from(account.as_str()), ids_param(ids)],
@@ -720,6 +761,7 @@ impl SqlMail<'_> {
                     statements.delete_many,
                     vec![Value::from(account.as_str()), ids_param(ids)],
                 ),
+                self.without_markers(account, &threads),
             ])
             .await?;
         Ok(deleted)
@@ -813,6 +855,10 @@ impl SqlMail<'_> {
                 ),
                 Statement::new(
                     statements.purge_deliveries,
+                    vec![Value::from(account.as_str())],
+                ),
+                Statement::new(
+                    statements.purge_markers,
                     vec![Value::from(account.as_str())],
                 ),
                 Statement::new(statements.purge, vec![Value::from(account.as_str())]),

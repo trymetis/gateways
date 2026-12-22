@@ -190,6 +190,18 @@ pub struct Message {
     pub delivery: Option<Delivery>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DeletedMarker {
+    pub date: Timestamp,
+    pub deleted_at: Timestamp,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Thread {
+    pub messages: Vec<Message>,
+    pub deleted: Vec<DeletedMarker>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Placement {
     pub folder: Folder,
@@ -308,7 +320,7 @@ pub trait Mail: Send + Sync {
         cursor: Option<Cursor>,
         limit: Limit,
     ) -> Result<Page<ThreadSummary>, MailError>;
-    async fn thread(&self, account: &AccountId, id: &ThreadId) -> Result<Vec<Message>, MailError>;
+    async fn thread(&self, account: &AccountId, id: &ThreadId) -> Result<Thread, MailError>;
     async fn search(
         &self,
         account: &AccountId,

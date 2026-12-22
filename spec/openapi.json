@@ -3394,7 +3394,7 @@
         ],
         "responses": {
           "200": {
-            "description": "The thread's messages",
+            "description": "The thread's messages, and a marker for each one deleted for good",
             "content": {
               "application/json": {
                 "schema": {
@@ -4349,6 +4349,23 @@
             "items": {
               "type": "string"
             }
+          }
+        }
+      },
+      "DeletedMarkerView": {
+        "type": "object",
+        "required": [
+          "date",
+          "deletedAt"
+        ],
+        "properties": {
+          "date": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "deletedAt": {
+            "type": "string",
+            "format": "date-time"
           }
         }
       },
@@ -6125,9 +6142,16 @@
         "type": "object",
         "required": [
           "id",
-          "messages"
+          "messages",
+          "deleted"
         ],
         "properties": {
+          "deleted": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DeletedMarkerView"
+            }
+          },
           "id": {
             "type": "string"
           },

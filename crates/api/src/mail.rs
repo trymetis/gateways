@@ -22,8 +22,8 @@ use metis_gateway_contract::calendar::TimeZoneName;
 use metis_gateway_contract::change::{Change, ItemChange, LocatedKind};
 use metis_gateway_contract::id::{AccountId, AttachmentId, MessageId, ThreadId};
 use metis_gateway_contract::mail::{
-    Flags, Folder, HeaderName, Mail, MailError, MailTerm, Message, MessageFolder, MessageIdHeader,
-    MessageIds, MessageSummary, Placement, ThreadSummary,
+    DeletedMarker, Flags, Folder, HeaderName, Mail, MailError, MailTerm, Message, MessageFolder,
+    MessageIdHeader, MessageIds, MessageSummary, Placement, Thread, ThreadSummary,
 };
 use metis_gateway_contract::search::parse_search;
 use serde::{Deserialize, Serialize};
@@ -220,6 +220,25 @@ impl From<&ThreadSummary> for ThreadSummaryView {
 pub struct ThreadView {
     pub id: String,
     pub messages: Vec<MessageView>,
+    pub deleted: Vec<DeletedMarkerView>,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct DeletedMarkerView {
+    #[schema(value_type = String, format = DateTime)]
+    pub date: Timestamp,
+    #[schema(value_type = String, format = DateTime)]
+    pub deleted_at: Timestamp,
+}
+
+impl From<&DeletedMarker> for DeletedMarkerView {
+    fn from(marker: &DeletedMarker) -> Self {
+        Self {
+            date: marker.date,
+            deleted_at: marker.deleted_at,
+        }
+    }
 }
 
 list!(MessageList, MessageSummaryView);
@@ -727,7 +746,7 @@ pub async fn list_threads(
     path = "/v2/mail/threads/{id}",
     params(("id" = String, Path, description = "The thread's id")),
     responses(
-        (status = 200, description = "The thread's messages", body = ThreadView),
+        (status = 200, description = "The thread's messages, and a marker for each one deleted for good", body = ThreadView),
         (status = 404, description = "No thread has that id", body = ErrorBody),
     ),
     security(("account" = [])),
@@ -739,13 +758,14 @@ pub async fn get_thread(
     Segments(id): Segments<String>,
 ) -> Result<Json<ThreadView>, ApiError> {
     let thread: ThreadId = parsed("id", &id)?;
-    let messages = store.thread(&account, &thread).await?;
+    let Thread { messages, deleted } = store.thread(&account, &thread).await?;
     if messages.is_empty() {
         return Err(ApiError::not_found("no thread has that id"));
     }
     Ok(Json(ThreadView {
         id: thread.to_string(),
         messages: messages.iter().map(MessageView::from).collect(),
+        deleted: deleted.iter().map(DeletedMarkerView::from).collect(),
     }))
 }
 
