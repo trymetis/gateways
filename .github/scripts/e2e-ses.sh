@@ -9,9 +9,9 @@ floci=floci-aws-linux-amd64
 release="https://github.com/floci-io/floci/releases/download/$FLOCI_VERSION"
 
 rustup target add "$target"
-cargo build --locked -p metis-gateway-ses --target "$target"
+cargo build --release --locked -p metis-gateway-ses --target "$target"
 mkdir -p "$e2e_state/ses"
-cp "target/$target/debug/metis-gateway-ses" "$e2e_state/ses/bootstrap"
+cp "target/$target/release/metis-gateway-ses" "$e2e_state/ses/bootstrap"
 (cd "$e2e_state/ses" && rm -f function.zip && zip -9 function.zip bootstrap)
 
 (

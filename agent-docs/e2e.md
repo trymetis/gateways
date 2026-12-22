@@ -41,6 +41,7 @@ The gateways are described in [resend.md](resend.md), [ses.md](ses.md) and [clou
 - **Every step longer than one command lives in `.github/scripts`, so a developer starts the same stack on their own machine as CI does.**
   - A script writes the variables the next step needs to `$GITHUB_ENV` in CI and to its output elsewhere, so `set -a; source <(.github/scripts/e2e-keys.sh)` loads them in a shell.
   - Logs go to the workspace root and state to `$RUNNER_TEMP/metis-e2e`, or the system temporary directory outside CI.
+- **The gateway under test is a release build**, as the release ships it, so its size and its `panic = "abort"` are what the suite meets; the runner and the locals are debug builds.
 - **E2E runs only for releases and by hand**: a tag push runs the tagged gateway's e2e, and `workflow_dispatch` runs any one gateway on the latest commit of a branch.
 
 ## How it works

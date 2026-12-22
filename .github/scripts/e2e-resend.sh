@@ -7,7 +7,7 @@ source "$(dirname "$0")/e2e-lib.sh"
 api_key=re_kiln_e2e_key
 gateway_url=http://localhost:8080
 
-cargo build --locked -p metis-gateway-resend
+cargo build --release --locked -p metis-gateway-resend
 target/debug/local-resend \
   --api-listen 127.0.0.1:4010 --control-listen 127.0.0.1:4011 \
   --gateway-url "$gateway_url" --domain "$DOMAIN" \
@@ -21,7 +21,7 @@ RESEND_WEBHOOK_SECRET="$WEBHOOK_SECRET" \
 RESEND_LISTEN=127.0.0.1:8080 \
 DATABASE_PATH="$e2e_state/gateway.db" \
 BLOB_DIRECTORY="$e2e_state/blobs" \
-  target/debug/metis-gateway-resend > "$e2e_logs/gateway.log" 2>&1 &
+  target/release/metis-gateway-resend > "$e2e_logs/gateway.log" 2>&1 &
 
 emit GATEWAY_URL "$gateway_url"
 emit CONTROL_URL http://127.0.0.1:4011
