@@ -4,12 +4,13 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use bytes::BytesMut;
-use deadpool_postgres::tokio_postgres::error::SqlState;
+use deadpool_postgres::tokio_postgres::error::{DbError, SqlState};
 use deadpool_postgres::tokio_postgres::types::{FromSql, IsNull, ToSql, Type, to_sql_checked};
 use deadpool_postgres::tokio_postgres::{self, Config};
 use deadpool_postgres::{Manager, ManagerConfig, Pool, PoolError, RecyclingMethod};
 use metis_gateway_contract::backend::BackendError;
 use metis_gateway_db::{Database, DatabaseError, Row, Statement, Statements, Value};
+use metis_gateway_macros::DebugCustom;
 use rustls::crypto::aws_lc_rs;
 use rustls::{ClientConfig, RootCertStore};
 use tokio_postgres_rustls::MakeRustlsConnect;
@@ -21,7 +22,7 @@ type BoxError = Box<dyn Error + Sync + Send>;
 #[derive(Debug, thiserror::Error)]
 pub enum PostgresError {
     #[error("the database address cannot be read")]
-    Url(#[source] tokio_postgres::Error),
+    Url,
     #[error("no trusted root certificate could be loaded: {0}")]
     Roots(String),
     #[error("the TLS settings cannot be built")]
@@ -48,7 +49,7 @@ pub struct PostgresDatabase {
 
 impl PostgresDatabase {
     pub fn connect(url: &str, connections: NonZeroUsize) -> Result<Self, PostgresError> {
-        let config: Config = url.parse().map_err(PostgresError::Url)?;
+        let config: Config = url.parse().map_err(|_| PostgresError::Url)?;
         let loaded = rustls_native_certs::load_native_certs();
         if loaded.certs.is_empty() && !loaded.errors.is_empty() {
             let reasons = loaded
@@ -76,14 +77,26 @@ impl PostgresDatabase {
             .max_size(connections.get())
             .build()
             .map_err(PostgresError::Pool)?;
+        tracing::debug!(
+            connections = connections.get(),
+            "the connection pool was built"
+        );
         Ok(Self { pool })
     }
 
     async fn client(&self) -> Result<deadpool_postgres::Client, DatabaseError> {
-        self.pool
+        let client = self
+            .pool
             .get()
             .await
-            .map_err(|error| failure(PostgresError::Connection(error)))
+            .map_err(|error| failure(PostgresError::Connection(error)))?;
+        let status = self.pool.status();
+        tracing::debug!(
+            open = status.size,
+            idle = status.available,
+            "a connection was taken"
+        );
+        Ok(client)
     }
 }
 
@@ -150,7 +163,8 @@ impl Database for PostgresDatabase {
     }
 }
 
-#[derive(Debug)]
+#[derive(DebugCustom)]
+#[debug(name_only)]
 struct Param<'a>(&'a Value);
 
 fn params(values: &[Value]) -> Vec<Param<'_>> {
@@ -237,12 +251,23 @@ impl<'a> FromSql<'a> for Cell {
 
 fn database_error(error: tokio_postgres::Error) -> DatabaseError {
     match error.code() {
-        Some(code) if code.code().starts_with("23") => DatabaseError::Constraint,
+        Some(code) if code.code().starts_with("23") => {
+            let constraint = error.as_db_error().and_then(DbError::constraint);
+            tracing::debug!(
+                code = code.code(),
+                constraint,
+                "a statement met a constraint"
+            );
+            DatabaseError::Constraint
+        }
         Some(
-            &SqlState::T_R_SERIALIZATION_FAILURE
+            code @ (&SqlState::T_R_SERIALIZATION_FAILURE
             | &SqlState::T_R_DEADLOCK_DETECTED
-            | &SqlState::LOCK_NOT_AVAILABLE,
-        ) => DatabaseError::Busy,
+            | &SqlState::LOCK_NOT_AVAILABLE),
+        ) => {
+            tracing::debug!(code = code.code(), "the database was busy");
+            DatabaseError::Busy
+        }
         _ => failure(PostgresError::Postgres(error)),
     }
 }
@@ -250,3 +275,6 @@ fn database_error(error: tokio_postgres::Error) -> DatabaseError {
 fn failure(error: PostgresError) -> DatabaseError {
     DatabaseError::Backend(BackendError::new(error))
 }
+
+#[cfg(test)]
+mod tests;

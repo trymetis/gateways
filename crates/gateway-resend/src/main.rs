@@ -13,6 +13,7 @@ use std::time::Duration;
 
 use metis_gateway_api::{Gateway, Settings, SettingsError, SigningKeys, TokenKey, build_router};
 use metis_gateway_config::{SettingError, exactly_one};
+use metis_gateway_contract::backend::Chain;
 use metis_gateway_contract::oauth::TokenHash;
 use metis_gateway_contract::platform::Platform;
 use metis_gateway_db::{Component, MigrateError, Sql};
@@ -89,7 +90,7 @@ async fn shutdown() {
             match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
                 Ok(terminate) => terminate,
                 Err(error) => {
-                    tracing::warn!(%error, "SIGTERM cannot be watched");
+                    tracing::warn!(error = %Chain(&error), "SIGTERM cannot be watched");
                     let _ = interrupt.await;
                     return;
                 }
@@ -192,7 +193,7 @@ async fn main() -> ExitCode {
     match outcome {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            tracing::error!(%error, "the gateway stopped");
+            tracing::error!(error = %Chain(&error), "the gateway stopped");
             ExitCode::FAILURE
         }
     }

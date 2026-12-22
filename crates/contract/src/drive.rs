@@ -183,7 +183,7 @@ pub enum DriveError {
     Cycle,
     #[error("the drive has no room for the file")]
     QuotaExceeded,
-    #[error("the upload is missing parts or their tags do not match")]
+    #[error("the upload is missing its file or parts, or they do not match what was declared")]
     UploadIncomplete,
     #[error(transparent)]
     Backend(#[from] BackendError),

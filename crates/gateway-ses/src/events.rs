@@ -14,6 +14,7 @@ use lambda_runtime::{
 };
 use metis_gateway_api::{Gateway, Incoming, IngestError, Verdict, ingest, unstored};
 use metis_gateway_contract::address::EmailAddress;
+use metis_gateway_contract::backend::{BackendError, Chain};
 use metis_gateway_contract::id::{AccountId, IdError};
 use metis_gateway_contract::mail::{Delivery, DeliveryStatus, MailError};
 use serde::Deserialize;
@@ -30,8 +31,10 @@ const FAILED: &str = "FAIL";
 pub enum EventError {
     #[error("the event cannot be read: {0}")]
     Shape(#[from] serde_json::Error),
-    #[error("the received message cannot be read from S3: {0}")]
-    Inbound(String),
+    #[error("the received message cannot be read from S3")]
+    Inbound(#[source] BackendError),
+    #[error("the received message cannot be deleted from S3")]
+    Forget(#[source] BackendError),
     #[error(transparent)]
     Ingest(#[from] IngestError),
     #[error(transparent)]
@@ -301,7 +304,7 @@ impl Events {
         };
         self.platform.settle().await;
         if let Err(error) = &answer {
-            tracing::error!(%error, "an event could not be handled");
+            tracing::error!(error = %Chain(error), "an event could not be handled");
         }
         Ok(answer?)
     }
@@ -313,7 +316,7 @@ impl Events {
             .key(key)
             .send()
             .await
-            .map_err(|error| EventError::Inbound(error.to_string()))?;
+            .map_err(|error| EventError::Forget(BackendError::new(error)))?;
         tracing::debug!(key, "a received email's object was deleted");
         Ok(())
     }
@@ -345,12 +348,12 @@ impl Events {
                 .key(&key)
                 .send()
                 .await
-                .map_err(|error| EventError::Inbound(error.to_string()))?;
+                .map_err(|error| EventError::Inbound(BackendError::new(error)))?;
             let raw = object
                 .body
                 .collect()
                 .await
-                .map_err(|error| EventError::Inbound(error.to_string()))?
+                .map_err(|error| EventError::Inbound(BackendError::new(error)))?
                 .into_bytes();
             tracing::debug!(email = %provider_id, bytes = raw.len(), spam, "a received email was downloaded");
             ingest(
@@ -406,7 +409,7 @@ impl Events {
                 },
             )
             .await?;
-            tracing::info!(account = %account, message = %message, ?status, "a delivery status was recorded");
+            tracing::info!(account = %account, mail = %message, ?status, "a delivery status was recorded");
         }
         Ok(())
     }

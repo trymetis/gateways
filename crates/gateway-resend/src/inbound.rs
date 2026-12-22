@@ -14,6 +14,7 @@ use hmac::{Hmac, KeyInit, Mac};
 use jiff::{SignedDuration, Timestamp};
 use metis_gateway_api::{Gateway, Incoming, IngestError, Verdict, ingest, unstored};
 use metis_gateway_contract::address::EmailAddress;
+use metis_gateway_contract::backend::Chain;
 use metis_gateway_contract::id::{AccountId, IdError};
 use metis_gateway_contract::mail::{Delivery, DeliveryStatus, MailError};
 use metis_gateway_db::Sql;
@@ -37,10 +38,10 @@ const DMARC_FAILED: &str = "dmarc=fail";
 
 #[derive(Debug, thiserror::Error)]
 pub enum InboundError {
-    #[error("Resend answered with an error: {0}")]
-    Resend(String),
+    #[error("Resend answered with an error")]
+    Resend(#[source] resend_rs::Error),
     #[error("the raw message cannot be downloaded")]
-    Download(#[from] reqwest::Error),
+    Download(#[source] reqwest::Error),
     #[error("Resend holds no raw message for received email {0}")]
     NoRaw(String),
     #[error(transparent)]
@@ -126,8 +127,8 @@ fn timestamp(text: &str) -> Option<Timestamp> {
     })
 }
 
-fn resend(error: &resend_rs::Error) -> InboundError {
-    InboundError::Resend(error.to_string())
+fn download(error: reqwest::Error) -> InboundError {
+    InboundError::Download(error.without_url())
 }
 
 const fn status(kind: EmailEventType) -> Option<DeliveryStatus> {
@@ -225,7 +226,7 @@ impl Inbound {
             .receiving
             .get(id, GetInboundEmailOptions::default())
             .await
-            .map_err(|error| resend(&error))?;
+            .map_err(InboundError::Resend)?;
         if !self.unstored(id, &email).await? {
             tracing::debug!(email = id, "a received email is already stored");
             return Ok(());
@@ -238,10 +239,12 @@ impl Inbound {
             .http
             .get(&link.download_url)
             .send()
-            .await?
-            .error_for_status()?
+            .await
+            .and_then(reqwest::Response::error_for_status)
+            .map_err(download)?
             .bytes()
-            .await?;
+            .await
+            .map_err(download)?;
         tracing::debug!(
             email = id,
             bytes = raw.len(),
@@ -296,7 +299,7 @@ impl Inbound {
             },
         )
         .await?;
-        tracing::info!(account = %account, message = %message, ?status, "a delivery status was recorded");
+        tracing::info!(account = %account, mail = %message, ?status, "a delivery status was recorded");
         Ok(())
     }
 
@@ -309,7 +312,7 @@ impl Inbound {
             Some(after) => self.resend.receiving.list(options.list_after(after)).await,
             None => self.resend.receiving.list(options).await,
         };
-        listed.map_err(|error| resend(&error))
+        listed.map_err(InboundError::Resend)
     }
 
     async fn catch_up(&self) -> Result<(), InboundError> {
@@ -328,7 +331,7 @@ impl Inbound {
                 }
                 pending = true;
                 if let Err(error) = self.receive(&email.id).await {
-                    tracing::warn!(email = %&*email.id, %error, "a received email could not be stored");
+                    tracing::warn!(email = %&*email.id, error = %Chain(&error), "a received email could not be stored");
                 }
             }
             match page.data.last() {
@@ -342,7 +345,7 @@ impl Inbound {
     pub async fn poll(self, every: Duration) {
         loop {
             if let Err(error) = self.catch_up().await {
-                tracing::warn!(%error, "the catch-up poll failed");
+                tracing::warn!(error = %Chain(&error), "the catch-up poll failed");
             }
             tokio::time::sleep(every).await;
         }
@@ -351,20 +354,20 @@ impl Inbound {
 
 async fn webhook(State(inbound): State<Inbound>, headers: HeaderMap, body: Bytes) -> StatusCode {
     if let Err(error) = verify(&inbound.secret, &headers, &body, inbound.now()) {
-        tracing::warn!(%error, "a webhook was refused");
+        tracing::warn!(error = %Chain(&error), "a webhook was refused");
         return StatusCode::UNAUTHORIZED;
     }
     let event = match serde_json::from_slice::<Event>(&body) {
         Ok(event) => event,
         Err(error) => {
-            tracing::warn!(%error, "a webhook body could not be read");
+            tracing::warn!(error = %Chain(&error), "a webhook body could not be read");
             return StatusCode::BAD_REQUEST;
         }
     };
     match inbound.handle(event).await {
         Ok(()) => StatusCode::OK,
         Err(error) => {
-            tracing::error!(%error, "a webhook could not be handled");
+            tracing::error!(error = %Chain(&error), "a webhook could not be handled");
             StatusCode::INTERNAL_SERVER_ERROR
         }
     }

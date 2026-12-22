@@ -3399,6 +3399,7 @@ dependencies = [
  "thiserror",
  "tower",
  "tracing",
+ "tracing-subscriber",
  "url",
  "utoipa",
  "uuid",
@@ -3413,6 +3414,7 @@ dependencies = [
  "metis-gateway-contract",
  "metis-gateway-macros",
  "thiserror",
+ "tracing",
 ]
 
 [[package]]
@@ -3427,6 +3429,7 @@ dependencies = [
  "thiserror",
  "tokio",
  "tokio-util",
+ "tracing",
 ]
 
 [[package]]
@@ -3442,6 +3445,7 @@ dependencies = [
  "metis-gateway-macros",
  "rusty-s3",
  "thiserror",
+ "tracing",
  "url",
  "worker",
 ]
@@ -3458,6 +3462,8 @@ dependencies = [
  "reqwest",
  "rusty-s3",
  "thiserror",
+ "tokio",
+ "tracing",
  "url",
 ]
 
@@ -3545,6 +3551,7 @@ dependencies = [
  "metis-gateway-db",
  "metis-gateway-macros",
  "thiserror",
+ "tracing",
  "worker",
 ]
 
@@ -3556,6 +3563,7 @@ dependencies = [
  "metis-gateway-contract",
  "metis-gateway-db",
  "thiserror",
+ "tracing",
  "turso_serverless",
 ]
 
@@ -3568,10 +3576,12 @@ dependencies = [
  "deadpool-postgres",
  "metis-gateway-contract",
  "metis-gateway-db",
+ "metis-gateway-macros",
  "rustls",
  "rustls-native-certs",
  "thiserror",
  "tokio-postgres-rustls",
+ "tracing",
 ]
 
 [[package]]
@@ -3584,6 +3594,7 @@ dependencies = [
  "rusqlite",
  "thiserror",
  "tokio",
+ "tracing",
 ]
 
 [[package]]
@@ -3594,6 +3605,7 @@ dependencies = [
  "metis-gateway-contract",
  "metis-gateway-db",
  "thiserror",
+ "tracing",
  "turso",
 ]
 
@@ -3617,6 +3629,7 @@ dependencies = [
  "hmac",
  "jiff",
  "mail-builder",
+ "metis-gateway-contract",
  "reqwest",
  "serde",
  "serde_json",
@@ -3716,6 +3729,7 @@ version = "0.0.0"
 dependencies = [
  "async-trait",
  "bytes",
+ "futures-executor",
  "futures-util",
  "jiff",
  "metis-gateway-blob",

@@ -2,6 +2,7 @@ use std::net::SocketAddr;
 use std::process::ExitCode;
 
 use clap::Parser;
+use metis_gateway_contract::backend::Chain;
 use metis_gateway_e2e::local::cloudflare::{self, Settings};
 use tracing_subscriber::EnvFilter;
 
@@ -44,7 +45,7 @@ async fn main() -> ExitCode {
     match cloudflare::run(settings).await {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            tracing::error!(%error, "the Cloudflare local stopped");
+            tracing::error!(error = %Chain(&error), "the Cloudflare local stopped");
             ExitCode::FAILURE
         }
     }

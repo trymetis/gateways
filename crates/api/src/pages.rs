@@ -9,6 +9,7 @@ use axum::response::{IntoResponse, Response};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use jiff::Timestamp;
+use metis_gateway_contract::backend::Chain;
 use metis_gateway_contract::oauth::Scope;
 use sha2::{Digest, Sha256};
 
@@ -178,9 +179,12 @@ fn failed() -> Response {
 }
 
 pub fn page(status: StatusCode, template: &impl Template) -> Response {
-    let Ok(body) = template.render() else {
-        tracing::error!("a page failed to render");
-        return failed();
+    let body = match template.render() {
+        Ok(body) => body,
+        Err(error) => {
+            tracing::error!(error = %Chain(&error), "a page failed to render");
+            return failed();
+        }
     };
     let Some(policy) = POLICY.clone() else {
         tracing::error!("the page policy could not be written");

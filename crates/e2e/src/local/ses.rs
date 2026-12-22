@@ -2,6 +2,7 @@ mod mailbox;
 mod provision;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::error::Error;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -17,6 +18,7 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
+use metis_gateway_contract::backend::{BackendError, Chain};
 use reqwest::Client;
 use tokio::net::TcpListener;
 use tokio::sync::Mutex;
@@ -48,10 +50,14 @@ pub enum LocalError {
 
 #[derive(Debug, thiserror::Error)]
 enum ControlError {
-    #[error("Floci's mailbox cannot be read: {0}")]
-    Mailbox(String),
-    #[error("Floci refused to {step}: {reason}")]
-    Aws { step: &'static str, reason: String },
+    #[error("Floci's mailbox cannot be read")]
+    Mailbox(#[source] reqwest::Error),
+    #[error("Floci refused to {step}")]
+    Aws {
+        step: &'static str,
+        #[source]
+        reason: BackendError,
+    },
     #[error("raw is not base64")]
     Raw,
     #[error("no message has the id {0}")]
@@ -67,12 +73,15 @@ impl IntoResponse for ControlError {
             Self::Raw => StatusCode::UNPROCESSABLE_ENTITY,
             Self::Mailbox(_) | Self::Aws { .. } | Self::Json(_) => StatusCode::BAD_GATEWAY,
         };
-        (status, self.to_string()).into_response()
+        (status, Chain(&self).to_string()).into_response()
     }
 }
 
-fn aws(step: &'static str) -> impl FnOnce(String) -> ControlError {
-    move |reason| ControlError::Aws { step, reason }
+fn aws<E: Error + Send + Sync + 'static>(step: &'static str) -> impl FnOnce(E) -> ControlError {
+    move |error| ControlError::Aws {
+        step,
+        reason: BackendError::new(error),
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -141,11 +150,8 @@ impl Local {
             .send()
             .await
             .and_then(reqwest::Response::error_for_status)
-            .map_err(|error| ControlError::Mailbox(error.to_string()))?;
-        let mailbox: Mailbox = response
-            .json()
-            .await
-            .map_err(|error| ControlError::Mailbox(error.to_string()))?;
+            .map_err(ControlError::Mailbox)?;
+        let mailbox: Mailbox = response.json().await.map_err(ControlError::Mailbox)?;
         Ok(mailbox.messages)
     }
 
@@ -166,7 +172,7 @@ impl Local {
             )?))
             .send()
             .await
-            .map_err(|error| aws("invoke the function with a receipt")(error.to_string()))?;
+            .map_err(aws("invoke the function with a receipt"))?;
         Ok(())
     }
 
@@ -183,7 +189,7 @@ impl Local {
         .body(ByteStream::from(raw))
         .send()
         .await
-        .map_err(|error| aws("store the received message")(error.to_string()))?;
+        .map_err(aws("store the received message"))?;
         self.inbound
             .lock()
             .await
@@ -209,7 +215,7 @@ impl Local {
                 tags
             }
             Err(error) => {
-                tracing::warn!(id, %error, "the message's tags cannot be read");
+                tracing::warn!(id, error = %Chain(&error), "the message's tags cannot be read");
                 BTreeMap::new()
             }
         }
@@ -224,7 +230,7 @@ impl Local {
             .message(serde_json::to_string(&event)?)
             .send()
             .await
-            .map_err(|error| aws("publish a sending event")(error.to_string()))?;
+            .map_err(aws("publish a sending event"))?;
         Ok(())
     }
 
@@ -259,11 +265,11 @@ impl Local {
                         if seen.insert(captured.id.clone())
                             && let Err(error) = self.loop_back(captured).await
                         {
-                            tracing::error!(%error, "a sent message was not looped back");
+                            tracing::error!(error = %Chain(&error), "a sent message was not looped back");
                         }
                     }
                 }
-                Err(error) => tracing::warn!(%error, "the mailbox cannot be read"),
+                Err(error) => tracing::warn!(error = %Chain(&error), "the mailbox cannot be read"),
             }
             tokio::time::sleep(POLL).await;
         }

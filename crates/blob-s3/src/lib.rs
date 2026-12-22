@@ -1,4 +1,5 @@
-use std::time::Duration;
+use std::error::Error;
+use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use futures_util::TryStreamExt;
@@ -6,11 +7,11 @@ use jiff::Timestamp;
 use metis_gateway_blob::{
     BlobError, BlobKey, BlobStore, Limits, PartsId, Presigned, Stored, lifetime, ordered,
 };
-use metis_gateway_contract::backend::BackendError;
+use metis_gateway_contract::backend::{BackendError, Chain};
 use metis_gateway_contract::body::{Body, BodyError};
 use metis_gateway_contract::drive::CompletedPart;
 use reqwest::header::{CONTENT_LENGTH, ETAG};
-use reqwest::{Client, Response, StatusCode};
+use reqwest::{Client, RequestBuilder, Response, StatusCode};
 use rusty_s3::actions::{CreateMultipartUpload, DeleteObjectsResponse, ObjectIdentifier};
 use rusty_s3::{Bucket, Credentials, S3Action, UrlStyle};
 use url::Url;
@@ -28,8 +29,8 @@ pub enum S3Error {
     Request(#[source] reqwest::Error),
     #[error("the storage answered {status}: {body}")]
     Status { status: u16, body: String },
-    #[error("the storage answered a body that cannot be read: {0}")]
-    Response(String),
+    #[error("the storage answered a body that cannot be read")]
+    Response(#[source] BackendError),
     #[error("the storage could not delete {0}")]
     Delete(String),
     #[error("the storage answered no tag for a part")]
@@ -76,12 +77,37 @@ impl S3Blobs {
     }
 }
 
+async fn answered(
+    operation: &'static str,
+    key: &str,
+    request: RequestBuilder,
+) -> Result<Response, BlobError> {
+    let started = Instant::now();
+    match request.send().await {
+        Ok(response) => {
+            tracing::debug!(
+                operation,
+                key,
+                status = response.status().as_u16(),
+                seconds = started.elapsed().as_secs_f64(),
+                "the storage answered"
+            );
+            Ok(response)
+        }
+        Err(error) => {
+            let error = S3Error::Request(error.without_url());
+            tracing::debug!(operation, key, error = %Chain(&error), "a storage request failed");
+            Err(failure(error))
+        }
+    }
+}
+
 fn failure(error: S3Error) -> BlobError {
     BlobError::Backend(BackendError::new(error))
 }
 
 fn request(error: reqwest::Error) -> BlobError {
-    failure(S3Error::Request(error))
+    failure(S3Error::Request(error.without_url()))
 }
 
 fn part_number(number: u32) -> Result<u16, BlobError> {
@@ -103,8 +129,8 @@ async fn checked(response: Response) -> Result<Response, BlobError> {
     }))
 }
 
-fn unreadable(error: impl std::fmt::Display) -> BlobError {
-    failure(S3Error::Response(error.to_string()))
+fn unreadable(error: impl Error + Send + Sync + 'static) -> BlobError {
+    failure(S3Error::Response(BackendError::new(error)))
 }
 
 #[async_trait]
@@ -126,14 +152,12 @@ impl BlobStore for S3Blobs {
             .bucket
             .put_object(Some(&self.credentials), key.as_str())
             .sign(SIGNED_FOR);
-        let response = self
+        let outbound = self
             .client
             .put(url)
             .header(CONTENT_LENGTH, size)
-            .body(reqwest::Body::wrap_stream(body))
-            .send()
-            .await
-            .map_err(request)?;
+            .body(reqwest::Body::wrap_stream(body));
+        let response = answered("put", key.as_str(), outbound).await?;
         checked(response).await.map(drop)
     }
 
@@ -142,9 +166,13 @@ impl BlobStore for S3Blobs {
             .bucket
             .get_object(Some(&self.credentials), key.as_str())
             .sign(SIGNED_FOR);
-        let response = checked(self.client.get(url).send().await.map_err(request)?).await?;
+        let response = checked(answered("get", key.as_str(), self.client.get(url)).await?).await?;
         let size = response.content_length().unwrap_or_default();
-        let body: Body = Box::pin(response.bytes_stream().map_err(BodyError::new));
+        let body: Body = Box::pin(
+            response
+                .bytes_stream()
+                .map_err(|error| BodyError::new(error.without_url())),
+        );
         Ok(Stored { body, size })
     }
 
@@ -160,14 +188,8 @@ impl BlobStore for S3Blobs {
             action.set_quiet(true);
             let url = action.sign(SIGNED_FOR);
             let (body, md5) = action.body_with_md5();
-            let response = self
-                .client
-                .post(url)
-                .header("content-md5", md5)
-                .body(body)
-                .send()
-                .await
-                .map_err(request)?;
+            let outbound = self.client.post(url).header("content-md5", md5).body(body);
+            let response = answered("delete", &format!("{} files", batch.len()), outbound).await?;
             let text = checked(response).await?.text().await.map_err(request)?;
             let answer = DeleteObjectsResponse::parse(&text).map_err(unreadable)?;
             if let Some(error) = answer.errors.iter().find(|error| error.code != "NoSuchKey") {
@@ -185,7 +207,8 @@ impl BlobStore for S3Blobs {
             .bucket
             .create_multipart_upload(Some(&self.credentials), key.as_str())
             .sign(SIGNED_FOR);
-        let response = checked(self.client.post(url).send().await.map_err(request)?).await?;
+        let response =
+            checked(answered("start parts", key.as_str(), self.client.post(url)).await?).await?;
         let text = response.text().await.map_err(request)?;
         let created = CreateMultipartUpload::parse_response(&text).map_err(unreadable)?;
         Ok(PartsId::new(created.upload_id().to_owned()))
@@ -208,14 +231,12 @@ impl BlobStore for S3Blobs {
                 parts.as_str(),
             )
             .sign(SIGNED_FOR);
-        let response = self
+        let outbound = self
             .client
             .put(url)
             .header(CONTENT_LENGTH, size)
-            .body(reqwest::Body::wrap_stream(body))
-            .send()
-            .await
-            .map_err(request)?;
+            .body(reqwest::Body::wrap_stream(body));
+        let response = answered("put part", key.as_str(), outbound).await?;
         let response = checked(response).await?;
         response
             .headers()
@@ -239,13 +260,8 @@ impl BlobStore for S3Blobs {
             ordered.iter().map(|part| part.etag.as_str()),
         );
         let url = action.sign(SIGNED_FOR);
-        let response = self
-            .client
-            .post(url)
-            .body(action.body())
-            .send()
-            .await
-            .map_err(request)?;
+        let outbound = self.client.post(url).body(action.body());
+        let response = answered("complete parts", key.as_str(), outbound).await?;
         let status = response.status();
         let text = response.text().await.map_err(request)?;
         if text.contains("<Code>InvalidPart</Code>")
@@ -267,7 +283,7 @@ impl BlobStore for S3Blobs {
             .bucket
             .abort_multipart_upload(Some(&self.credentials), key.as_str(), parts.as_str())
             .sign(SIGNED_FOR);
-        match checked(self.client.delete(url).send().await.map_err(request)?).await {
+        match checked(answered("abort parts", key.as_str(), self.client.delete(url)).await?).await {
             Ok(_) | Err(BlobError::NotFound) => Ok(()),
             Err(error) => Err(error),
         }
@@ -323,3 +339,6 @@ impl BlobStore for S3Blobs {
             .into())
     }
 }
+
+#[cfg(test)]
+mod tests;

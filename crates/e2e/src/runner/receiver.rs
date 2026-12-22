@@ -13,6 +13,7 @@ use base64::Engine;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use ed25519_dalek::{Signature, VerifyingKey};
 use jiff::Timestamp;
+use metis_gateway_contract::backend::Chain;
 use serde::Deserialize;
 use serde_json::Value;
 use tokio::sync::Mutex;
@@ -143,7 +144,7 @@ pub async fn start(api: &Api, settings: &Settings) -> Result<Receiver, Failure> 
             .serve(router.into_make_service())
             .await
         {
-            tracing::error!(%error, "the notification receiver stopped");
+            tracing::error!(error = %Chain(&error), "the notification receiver stopped");
         }
     });
     Ok(Receiver {

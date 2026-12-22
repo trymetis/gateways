@@ -21,6 +21,7 @@ futures-util.workspace = true
 hmac.workspace = true
 jiff.workspace = true
 mail-builder = "2.0.2"
+metis-gateway-contract.workspace = true
 reqwest = { workspace = true, features = ["json", "query", "form", "cookies"] }
 serde.workspace = true
 serde_json.workspace = true

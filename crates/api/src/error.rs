@@ -1,9 +1,11 @@
+use std::error::Error;
 use std::fmt::Display;
 
 use axum::Json;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use metis_gateway_contract::account::AccountsError;
+use metis_gateway_contract::backend::Chain;
 use metis_gateway_contract::calendar::CalendarError;
 use metis_gateway_contract::change::ChangeLogError;
 use metis_gateway_contract::contacts::ContactsError;
@@ -89,8 +91,8 @@ impl ApiError {
         Self::new(StatusCode::BAD_GATEWAY, message)
     }
 
-    pub fn unavailable(error: &dyn Display) -> Self {
-        tracing::error!(%error, "a store or service failed");
+    pub fn unavailable(error: &(dyn Error + 'static)) -> Self {
+        tracing::error!(error = %Chain(error), "a store or service failed");
         Self::new(StatusCode::SERVICE_UNAVAILABLE, UNAVAILABLE)
     }
 
@@ -111,7 +113,7 @@ impl std::fmt::Display for ApiError {
     }
 }
 
-impl std::error::Error for ApiError {}
+impl Error for ApiError {}
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {

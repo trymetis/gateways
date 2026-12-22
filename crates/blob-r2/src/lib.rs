@@ -7,9 +7,9 @@ use bytes::Bytes;
 use futures_util::{Stream, StreamExt};
 use jiff::Timestamp;
 use metis_gateway_blob::{
-    BlobError, BlobKey, BlobStore, Limits, PartsId, Presigned, Stored, lifetime, ordered,
+    BlobError, BlobKey, BlobStore, Limits, PartsId, Presigned, Stored, lifetime, logged, ordered,
 };
-use metis_gateway_contract::backend::BackendError;
+use metis_gateway_contract::backend::{BackendError, Chain};
 use metis_gateway_contract::body::{Body, BodyError};
 use metis_gateway_contract::drive::CompletedPart;
 use rusty_s3::{Credentials, S3Action, UrlStyle};
@@ -92,7 +92,7 @@ fn data(body: Body, size: u64) -> Data {
     let chunks = body.map(|chunk| {
         chunk
             .map(|bytes| bytes.to_vec())
-            .map_err(|error| worker::Error::RustError(error.to_string()))
+            .map_err(|error| worker::Error::RustError(Chain(&error).to_string()))
     });
     Data::Stream(FixedLengthStream::wrap(chunks, size))
 }
@@ -129,7 +129,7 @@ impl BlobStore for R2Blobs {
 
     async fn put(&self, key: &BlobKey, body: Body, size: u64) -> Result<(), BlobError> {
         let data = SendWrapper(data(body, size));
-        SendFuture::new(async move {
+        let answer = SendFuture::new(async move {
             self.bucket
                 .0
                 .put(key.as_str(), data.0)
@@ -138,11 +138,12 @@ impl BlobStore for R2Blobs {
                 .map(drop)
                 .map_err(|error| failure(&error))
         })
-        .await
+        .await;
+        logged("put", key, answer)
     }
 
     async fn get(&self, key: &BlobKey) -> Result<Stored, BlobError> {
-        SendFuture::new(async move {
+        let answer = SendFuture::new(async move {
             let object = self
                 .bucket
                 .0
@@ -160,7 +161,8 @@ impl BlobStore for R2Blobs {
             let body: Body = Box::pin(R2Stream(SendWrapper(Box::pin(stream))));
             Ok(Stored { body, size })
         })
-        .await
+        .await;
+        logged("get", key, answer)
     }
 
     async fn delete(&self, keys: &[BlobKey]) -> Result<(), BlobError> {
@@ -169,12 +171,13 @@ impl BlobStore for R2Blobs {
             SendFuture::new(self.bucket.0.delete_multiple(names))
                 .await
                 .map_err(|error| failure(&error))?;
+            tracing::debug!(files = batch.len(), "the storage deleted files");
         }
         Ok(())
     }
 
     async fn start_parts(&self, key: &BlobKey) -> Result<PartsId, BlobError> {
-        SendFuture::new(async move {
+        let answer = SendFuture::new(async move {
             let upload = self
                 .bucket
                 .0
@@ -184,7 +187,8 @@ impl BlobStore for R2Blobs {
                 .map_err(|error| failure(&error))?;
             Ok(PartsId::new(upload.upload_id().await))
         })
-        .await
+        .await;
+        logged("start parts", key, answer)
     }
 
     async fn put_part(
@@ -197,7 +201,7 @@ impl BlobStore for R2Blobs {
     ) -> Result<String, BlobError> {
         let number = part_number(number)?;
         let data = SendWrapper(data(body, size));
-        SendFuture::new(async move {
+        let answer = SendFuture::new(async move {
             let upload = self
                 .bucket
                 .0
@@ -209,7 +213,8 @@ impl BlobStore for R2Blobs {
                 .map_err(|error| failure(&error))?;
             Ok(part.etag())
         })
-        .await
+        .await;
+        logged("put part", key, answer)
     }
 
     async fn complete_parts(
@@ -222,7 +227,7 @@ impl BlobStore for R2Blobs {
             .into_iter()
             .map(|part| Ok((part_number(part.number)?, part.etag.clone())))
             .collect::<Result<Vec<_>, BlobError>>()?;
-        SendFuture::new(async move {
+        let answer = SendFuture::new(async move {
             let upload = self
                 .bucket
                 .0
@@ -238,11 +243,12 @@ impl BlobStore for R2Blobs {
                 .map(drop)
                 .map_err(|error| failure(&error))
         })
-        .await
+        .await;
+        logged("complete parts", key, answer)
     }
 
     async fn abort_parts(&self, key: &BlobKey, parts: &PartsId) -> Result<(), BlobError> {
-        SendFuture::new(async move {
+        let answer = SendFuture::new(async move {
             let upload = self
                 .bucket
                 .0
@@ -250,7 +256,8 @@ impl BlobStore for R2Blobs {
                 .map_err(|error| failure(&error))?;
             upload.abort().await.map_err(|error| failure(&error))
         })
-        .await
+        .await;
+        logged("abort parts", key, answer)
     }
 
     fn presign_get(

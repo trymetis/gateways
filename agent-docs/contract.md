@@ -191,6 +191,7 @@ Workspace rules are in [AGENTS.md](../AGENTS.md), the crates in [architecture.md
 - **`GET /v2/drive/entries/{id}/download` answers `{ "kind": "link", "url", "expiresAt" }` or `{ "kind": "relay" }`.** With `relay`, Metis streams `GET /v2/drive/entries/{id}/content` through its server.
 - **An upload's target is `single`, `parts` or `relay`.**
   - `single` is one PUT: `{ url, headers, expiresAt }`. A drive answers it whenever one PUT fits its storage, and `parts` with one link per part beyond that.
+  - `POST /v2/drive/uploads/{id}/complete` takes every part's number and ETag, and an empty `parts` for `single`, which has none; the gateway then checks that the file arrived with the declared size and answers `409` when it did not.
   - `relay` gives a part size and count; Metis's server sends each part to `PUT /v2/drive/uploads/{id}/parts/{n}` with the account's token.
   - Lambda takes at most 6 MB per request and a Worker request at most 100 MB, so relay parts stay under those sizes; S3 takes one PUT of up to 5 GiB.
 - **A link works without a token**, because the browser never holds the gateway's token; a relay route takes the account's token, so only Metis's server uses it.

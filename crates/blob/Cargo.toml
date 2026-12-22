@@ -13,3 +13,4 @@ jiff.workspace = true
 metis-gateway-contract.workspace = true
 metis-gateway-macros.workspace = true
 thiserror.workspace = true
+tracing.workspace = true

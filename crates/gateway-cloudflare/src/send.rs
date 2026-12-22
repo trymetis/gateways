@@ -3,7 +3,7 @@ use bytes::Bytes;
 use metis_gateway_contract::address::Mailbox;
 use metis_gateway_contract::backend::BackendError;
 use metis_gateway_contract::id::AccountId;
-use metis_gateway_contract::mail::{MessageIdHeader, ParsedMail, parse_mail};
+use metis_gateway_contract::mail::{MessageIdHeader, ParseError, ParsedMail, parse_mail};
 use metis_gateway_macros::DebugCustom;
 use metis_gateway_stores::{Receipt, SendError, Sender};
 use worker::js_sys::{Object, Reflect, Uint8Array};
@@ -26,8 +26,8 @@ const REFUSING_CODES: [&str; 3] = [
 
 #[derive(Debug, thiserror::Error)]
 pub enum SendFailure {
-    #[error("the message cannot be read: {0}")]
-    Unparsed(String),
+    #[error("the message cannot be read")]
+    Unparsed(#[source] ParseError),
     #[error("Cloudflare cannot send the message: {0}")]
     Cloudflare(String),
 }
@@ -144,8 +144,8 @@ fn refused(error: &JsValue) -> SendError {
 #[async_trait]
 impl Sender for WorkerSender {
     async fn send(&self, _account: &AccountId, raw: &Bytes) -> Result<Receipt, SendError> {
-        let mail = parse_mail(raw)
-            .map_err(|error| BackendError::new(SendFailure::Unparsed(error.to_string())))?;
+        let mail =
+            parse_mail(raw).map_err(|error| BackendError::new(SendFailure::Unparsed(error)))?;
         let email = self.email.0.clone();
         let sent = SendFuture::new(async move { email.send_with_builder(&message(&mail)).await })
             .await

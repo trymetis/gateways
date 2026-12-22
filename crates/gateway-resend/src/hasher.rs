@@ -6,12 +6,12 @@ use metis_gateway_stores::{PasswordHash, PasswordHasher};
 
 #[derive(Debug, thiserror::Error)]
 pub enum HashError {
-    #[error("the password cannot be hashed: {0}")]
-    Argon2(String),
+    #[error("the password cannot be hashed")]
+    Argon2(#[source] BackendError),
 }
 
-fn failure(error: impl std::fmt::Display) -> BackendError {
-    BackendError::new(HashError::Argon2(error.to_string()))
+fn failure(error: impl std::error::Error + Send + Sync + 'static) -> BackendError {
+    BackendError::new(HashError::Argon2(BackendError::new(error)))
 }
 
 #[derive(Debug, Clone, Copy, Default)]

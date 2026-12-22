@@ -1,5 +1,5 @@
 use async_trait::async_trait;
-use metis_gateway_contract::backend::BackendError;
+use metis_gateway_contract::backend::{BackendError, Chain};
 use metis_gateway_db::{Database, DatabaseError, Row, Statement, Statements, Value};
 use turso_serverless::{
     BatchResult, Builder, Connection, Error, TransactionBehavior, Value as WireValue,
@@ -28,6 +28,7 @@ impl LibsqlDatabase {
             None => builder,
         };
         let database = builder.build().await.map_err(LibsqlError::Connect)?;
+        tracing::debug!("the remote database was opened");
         Ok(Self { database })
     }
 
@@ -106,8 +107,14 @@ fn from_wire(value: WireValue) -> Value {
 fn database_error(error: Error) -> DatabaseError {
     match error {
         Error::BatchStatementFailed { error, .. } => database_error(*error),
-        Error::Constraint(_) => DatabaseError::Constraint,
-        Error::Busy(_) | Error::BusySnapshot(_) => DatabaseError::Busy,
+        error @ Error::Constraint(_) => {
+            tracing::debug!(error = %Chain(&error), "a statement met a constraint");
+            DatabaseError::Constraint
+        }
+        error @ (Error::Busy(_) | Error::BusySnapshot(_)) => {
+            tracing::debug!(error = %Chain(&error), "the database was busy");
+            DatabaseError::Busy
+        }
         other => DatabaseError::Backend(BackendError::new(LibsqlError::Libsql(other))),
     }
 }

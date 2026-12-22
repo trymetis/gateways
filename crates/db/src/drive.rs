@@ -43,6 +43,23 @@ pub struct StoredUpload {
     pub created_at: Timestamp,
 }
 
+fn complete(
+    upload: &StoredUpload,
+    parts: &[CompletedPart],
+    recorded: &HashMap<u32, String>,
+) -> bool {
+    if upload.parts_id.is_none() {
+        return parts.is_empty();
+    }
+    let mut numbers: Vec<u32> = parts.iter().map(|part| part.number).collect();
+    numbers.sort_unstable();
+    numbers.iter().copied().eq(1..=upload.part_count)
+        && (recorded.is_empty()
+            || parts
+                .iter()
+                .all(|part| recorded.get(&part.number) == Some(&part.etag)))
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct SqlDrive<'a> {
     pub(crate) sql: &'a Sql,
@@ -575,14 +592,7 @@ impl SqlDrive<'_> {
                 ))
             })
             .collect::<Result<_, DatabaseError>>()?;
-        let mut numbers: Vec<u32> = parts.iter().map(|part| part.number).collect();
-        numbers.sort_unstable();
-        let complete = numbers.iter().copied().eq(1..=upload.part_count);
-        let matching = recorded.is_empty()
-            || parts
-                .iter()
-                .all(|part| recorded.get(&part.number) == Some(&part.etag));
-        if !complete || !matching {
+        if !complete(&upload, parts, &recorded) {
             return Err(DriveError::UploadIncomplete);
         }
         let created = Entry {
@@ -656,3 +666,6 @@ impl SqlDrive<'_> {
         Ok(keys)
     }
 }
+
+#[cfg(test)]
+mod tests;

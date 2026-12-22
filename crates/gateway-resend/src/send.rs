@@ -4,9 +4,9 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use bytes::Bytes;
 use metis_gateway_contract::address::Mailbox;
-use metis_gateway_contract::backend::BackendError;
+use metis_gateway_contract::backend::{BackendError, Chain};
 use metis_gateway_contract::id::AccountId;
-use metis_gateway_contract::mail::{MessageIdHeader, ParsedMail, parse_mail};
+use metis_gateway_contract::mail::{MessageIdHeader, ParseError, ParsedMail, parse_mail};
 use metis_gateway_stores::{Receipt, SendError, Sender};
 use resend_rs::Resend;
 use resend_rs::types::{CreateAttachment, CreateEmailBaseOptions, Tag};
@@ -23,12 +23,12 @@ const REFUSING_STATUSES: [u16; 3] = [400, 403, 422];
 
 #[derive(Debug, thiserror::Error)]
 pub enum SendFailure {
-    #[error("the message cannot be read: {0}")]
-    Unparsed(String),
+    #[error("the message cannot be read")]
+    Unparsed(#[source] ParseError),
     #[error("the message carries no Message-ID")]
     NoMessageId,
-    #[error("Resend cannot send the message: {0}")]
-    Resend(String),
+    #[error("Resend cannot send the message")]
+    Resend(#[source] resend_rs::Error),
 }
 
 #[derive(Clone, DebugCustom)]
@@ -46,7 +46,7 @@ impl ResendSender {
         let header = match self.resend.emails.get(id).await {
             Ok(email) => email.message_id?,
             Err(error) => {
-                tracing::warn!(email = id, %error, "the sent email's Message-ID cannot be read back");
+                tracing::warn!(email = id, error = %Chain(&error), "the sent email's Message-ID cannot be read back");
                 return None;
             }
         };
@@ -123,8 +123,8 @@ fn email(mail: &ParsedMail, account: &AccountId) -> CreateEmailBaseOptions {
 #[async_trait]
 impl Sender for ResendSender {
     async fn send(&self, account: &AccountId, raw: &Bytes) -> Result<Receipt, SendError> {
-        let mail = parse_mail(raw)
-            .map_err(|error| BackendError::new(SendFailure::Unparsed(error.to_string())))?;
+        let mail =
+            parse_mail(raw).map_err(|error| BackendError::new(SendFailure::Unparsed(error)))?;
         let message_id = mail
             .message_id_header
             .as_ref()
@@ -140,9 +140,7 @@ impl Sender for ResendSender {
                 {
                     SendError::Rejected(error.message)
                 }
-                other => {
-                    SendError::Backend(BackendError::new(SendFailure::Resend(other.to_string())))
-                }
+                other => SendError::Backend(BackendError::new(SendFailure::Resend(other))),
             })?;
         Ok(Receipt {
             message_id: self.assigned(&sent.id).await,

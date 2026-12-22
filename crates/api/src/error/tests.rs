@@ -40,3 +40,43 @@ fn a_backend_failure_does_not_reveal_its_cause() {
     )));
     assert_eq!(error.message(), UNAVAILABLE);
 }
+
+#[derive(Debug, thiserror::Error)]
+#[error("no connection could be taken from the pool")]
+struct Pool(#[source] std::io::Error);
+
+#[derive(Clone, Default)]
+struct Lines(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl std::io::Write for Lines {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[test]
+fn a_failed_store_is_logged_with_every_cause() {
+    let lines = Lines::default();
+    let writer = lines.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .with_ansi(false)
+        .without_time()
+        .with_writer(move || writer.clone())
+        .finish();
+    let cause = std::io::Error::other("the server refused the connection");
+    tracing::subscriber::with_default(subscriber, || {
+        ApiError::from(DriveError::Backend(BackendError::new(Pool(cause))))
+    });
+    let logged = String::from_utf8(lines.0.lock().unwrap().clone()).unwrap();
+    assert!(
+        logged.contains(
+            "no connection could be taken from the pool: the server refused the connection"
+        ),
+        "{logged}"
+    );
+}

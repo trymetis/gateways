@@ -10,10 +10,13 @@ pub enum BlobOpenError {
     Setting(#[from] SettingError),
     #[cfg(feature = "blob-s3")]
     #[error("the S3 endpoint for region {0} is not an address")]
-    Endpoint(String),
+    Endpoint(
+        String,
+        #[source] metis_gateway_contract::backend::BackendError,
+    ),
     #[cfg(feature = "blob-s3")]
-    #[error("the blob store cannot be opened: {0}")]
-    Driver(String),
+    #[error("the blob store cannot be opened")]
+    Driver(#[source] metis_gateway_blob_s3::S3Error),
 }
 
 pub struct Opened {
@@ -50,6 +53,7 @@ mod blob_store {
 mod blob_store {
     use metis_gateway_blob_s3::{S3Blobs, S3Settings};
     use metis_gateway_config::{Secret, settings};
+    use metis_gateway_contract::backend::BackendError;
     use reqwest::Url;
 
     use super::{Arc, BlobOpenError, HashMap, Opened};
@@ -75,8 +79,9 @@ mod blob_store {
         let settings = BlobSettings::from_vars(vars)?;
         let endpoint = match settings.endpoint {
             Some(endpoint) => endpoint,
-            None => Url::parse(&format!("https://s3.{}.amazonaws.com", settings.region))
-                .map_err(|_| BlobOpenError::Endpoint(settings.region.clone()))?,
+            None => Url::parse(&format!("https://s3.{}.amazonaws.com", settings.region)).map_err(
+                |error| BlobOpenError::Endpoint(settings.region.clone(), BackendError::new(error)),
+            )?,
         };
         let blobs = S3Blobs::new(S3Settings {
             endpoint,
@@ -89,7 +94,7 @@ mod blob_store {
                 .map(|token| token.expose().to_owned()),
             path_style: settings.path_style,
         })
-        .map_err(|error| BlobOpenError::Driver(error.to_string()))?;
+        .map_err(BlobOpenError::Driver)?;
         Ok(Opened {
             blobs: Arc::new(blobs),
             bucket: Some(settings.bucket),

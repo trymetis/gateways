@@ -18,6 +18,7 @@ use metis_gateway_blob::BlobStore;
 use metis_gateway_blob_r2::{R2Blobs, R2Error, R2Signer};
 use metis_gateway_config::SettingError;
 use metis_gateway_contract::address::EmailAddress;
+use metis_gateway_contract::backend::Chain;
 use metis_gateway_contract::mail::parse_mail;
 use metis_gateway_contract::oauth::TokenHash;
 use metis_gateway_contract::platform::Platform;
@@ -206,12 +207,12 @@ fn spam(raw: &[u8]) -> bool {
         })
 }
 
-fn failure(error: &impl std::fmt::Display) -> worker::Error {
-    worker::Error::RustError(error.to_string())
+fn failure(error: &(dyn std::error::Error + 'static)) -> worker::Error {
+    worker::Error::RustError(Chain(error).to_string())
 }
 
 fn unstarted(error: &StartError) -> worker::Error {
-    tracing::error!(%error, "the gateway cannot start");
+    tracing::error!(error = %Chain(error), "the gateway cannot start");
     failure(error)
 }
 
@@ -256,7 +257,7 @@ fn receive(
         )
         .await
         .map_err(|error| {
-            tracing::error!(%error, "a received email could not be stored");
+            tracing::error!(error = %Chain(&error), "a received email could not be stored");
             failure(&error)
         })?;
         Ok(())

@@ -48,3 +48,4 @@ async-trait.workspace = true
 futures-executor.workspace = true
 proptest.workspace = true
 tower = { version = "0.5.3", features = ["util"] }
+tracing-subscriber.workspace = true

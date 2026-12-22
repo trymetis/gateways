@@ -16,4 +16,8 @@ metis-gateway-contract.workspace = true
 reqwest = { workspace = true, features = ["stream"] }
 rusty-s3 = { workspace = true, features = ["rustcrypto", "full"] }
 thiserror.workspace = true
+tracing.workspace = true
 url.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["rt"] }

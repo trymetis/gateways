@@ -5,13 +5,13 @@ use async_trait::async_trait;
 use bytes::{Bytes, BytesMut};
 use futures_util::StreamExt;
 use metis_gateway_blob::{BlobKey, BlobStore};
-use metis_gateway_contract::backend::BackendError;
+use metis_gateway_contract::backend::{BackendError, Chain};
 use metis_gateway_contract::body::{Blob, Body, BodyError, MediaType};
 use metis_gateway_contract::id::{AccountId, AttachmentId, MessageId, ThreadId};
 use metis_gateway_contract::mail::{
     Delivery, Flags, Folder, HeaderName, Mail, MailError, MailTerm, Message, MessageFolder,
-    MessageHeader, MessageIdHeader, MessageIds, MessageSummary, ParsedMail, Placement, Sent,
-    ThreadSummary, parse_mail,
+    MessageHeader, MessageIdHeader, MessageIds, MessageSummary, ParseError, ParsedMail, Placement,
+    Sent, ThreadSummary, parse_mail,
 };
 use metis_gateway_contract::page::{Cursor, Limit, Page};
 use metis_gateway_contract::platform::Platform;
@@ -49,7 +49,7 @@ pub enum MailStoreError {
     #[error("the stored message no longer holds attachment {0}")]
     Attachment(String),
     #[error("the stored message cannot be parsed again")]
-    Reparse,
+    Reparse(#[source] ParseError),
 }
 
 fn backend(error: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> MailError {
@@ -174,7 +174,7 @@ impl StoredMail {
             )
             .await;
         if let Err(error) = stored {
-            tracing::debug!(key = key.as_str(), %error, "a message file was removed, its record refused");
+            tracing::debug!(key = key.as_str(), error = %Chain(&error), "a message file was removed, its record refused");
             self.blobs.delete(&[key]).await.map_err(backend)?;
             return Err(error);
         }
@@ -208,7 +208,7 @@ impl StoredMail {
         match replaced {
             Ok(previous) => self.forget(vec![previous]).await,
             Err(error) => {
-                tracing::debug!(key = key.as_str(), %error, "a message file was removed, its record refused");
+                tracing::debug!(key = key.as_str(), error = %Chain(&error), "a message file was removed, its record refused");
                 self.blobs.delete(&[key]).await.map_err(backend)?;
                 Err(error)
             }
@@ -453,7 +453,7 @@ impl Mail for StoredMail {
         let (stored, key) = self.sql.mail().attachment(account, id, attachment).await?;
         let (content, _) = self.read(key).await?;
         let raw = collect(content).await.map_err(backend)?;
-        let mail = parse_mail(&raw).map_err(|_| backend(MailStoreError::Reparse))?;
+        let mail = parse_mail(&raw).map_err(|error| backend(MailStoreError::Reparse(error)))?;
         let bytes = attachment
             .as_str()
             .parse::<usize>()

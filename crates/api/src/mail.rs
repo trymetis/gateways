@@ -16,6 +16,7 @@ use bytes::{Bytes, BytesMut};
 use futures_util::TryStreamExt;
 use jiff::Timestamp;
 use metis_gateway_contract::address::{EmailAddress, HeaderText, Mailbox};
+use metis_gateway_contract::backend::Chain;
 use metis_gateway_contract::body::{Blob, Body, MediaType};
 use metis_gateway_contract::calendar::TimeZoneName;
 use metis_gateway_contract::change::{Change, ItemChange, LocatedKind};
@@ -264,7 +265,10 @@ pub async fn collect(body: Body) -> Result<Bytes, ApiError> {
 }
 
 pub fn streamed(blob: Blob) -> Response {
-    let mut response = HttpBody::from_stream(blob.body).into_response();
+    let mut response = HttpBody::from_stream(blob.body.inspect_err(|error| {
+        tracing::error!(error = %Chain(error), "a stored file stopped partway through its download");
+    }))
+    .into_response();
     if let Ok(value) = blob.media_type.as_str().parse() {
         response.headers_mut().insert(CONTENT_TYPE, value);
     }

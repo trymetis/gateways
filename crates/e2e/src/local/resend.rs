@@ -16,6 +16,7 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use bytes::Bytes;
 use jiff::Timestamp;
+use metis_gateway_contract::backend::Chain;
 use reqwest::Client;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -338,7 +339,7 @@ fn keep(state: &mut State, email: SentEmail, raw: Bytes, key: Option<String>) {
 impl Fake {
     async fn post_logged(&self, payload: Value) {
         if let Err(error) = self.poster.post(&payload).await {
-            tracing::error!(%error, "a webhook was not delivered");
+            tracing::error!(error = %Chain(&error), "a webhook was not delivered");
         }
     }
 

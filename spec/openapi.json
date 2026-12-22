@@ -2346,7 +2346,7 @@
             }
           },
           "409": {
-            "description": "Parts are missing or their tags do not match",
+            "description": "The file or its parts are missing or do not match what was declared",
             "content": {
               "application/json": {
                 "schema": {

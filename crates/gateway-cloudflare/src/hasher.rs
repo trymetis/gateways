@@ -20,8 +20,8 @@ const HASH_BITS: u32 = 256;
 pub enum HashError {
     #[error("Web Crypto cannot derive the hash: {0}")]
     Crypto(String),
-    #[error("no random salt is available: {0}")]
-    Salt(String),
+    #[error("no random salt is available")]
+    Salt(#[source] getrandom::Error),
     #[error("the stored hash is not a pbkdf2-sha256 string")]
     Format,
 }
@@ -116,8 +116,7 @@ pub struct Pbkdf2Hasher;
 impl PasswordHasher for Pbkdf2Hasher {
     async fn hash(&self, password: &Password) -> Result<PasswordHash, BackendError> {
         let mut salt = vec![0_u8; SALT_BYTES];
-        getrandom::fill(&mut salt)
-            .map_err(|error| BackendError::new(HashError::Salt(error.to_string())))?;
+        getrandom::fill(&mut salt).map_err(|error| BackendError::new(HashError::Salt(error)))?;
         let password = password.expose().as_bytes().to_vec();
         let hash = derive(password, salt.clone(), ITERATIONS).await?;
         Ok(PasswordHash::new(format!(

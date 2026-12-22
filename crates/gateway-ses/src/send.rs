@@ -1,11 +1,12 @@
 use async_trait::async_trait;
 use aws_sdk_sesv2::Client;
+use aws_sdk_sesv2::error::BuildError;
 use aws_sdk_sesv2::primitives::Blob;
 use aws_sdk_sesv2::types::{Destination, EmailContent, MessageTag, RawMessage};
 use bytes::Bytes;
 use metis_gateway_contract::backend::BackendError;
 use metis_gateway_contract::id::AccountId;
-use metis_gateway_contract::mail::{MessageIdHeader, ParsedMail, parse_mail};
+use metis_gateway_contract::mail::{MessageIdHeader, ParseError, ParsedMail, parse_mail};
 use metis_gateway_stores::{Receipt, SendError, Sender};
 
 const ACCOUNT_TAG: &str = "account";
@@ -14,12 +15,12 @@ const FIRST_REGION: &str = "us-east-1";
 
 #[derive(Debug, thiserror::Error)]
 pub enum SendFailure {
-    #[error("the message cannot be read: {0}")]
-    Unparsed(String),
-    #[error("the SES request cannot be built: {0}")]
-    Request(String),
-    #[error("SES cannot send the message: {0}")]
-    Ses(String),
+    #[error("the message cannot be read")]
+    Unparsed(#[source] ParseError),
+    #[error("the SES request cannot be built")]
+    Request(#[source] BuildError),
+    #[error("SES cannot send the message")]
+    Ses(#[source] BackendError),
     #[error("SES returned no message id")]
     NoMessageId,
 }
@@ -90,17 +91,16 @@ fn recipients(mail: &ParsedMail) -> Vec<String> {
 #[async_trait]
 impl Sender for SesSender {
     async fn send(&self, account: &AccountId, raw: &Bytes) -> Result<Receipt, SendError> {
-        let mail =
-            parse_mail(raw).map_err(|error| backend(SendFailure::Unparsed(error.to_string())))?;
+        let mail = parse_mail(raw).map_err(|error| backend(SendFailure::Unparsed(error)))?;
         let message = RawMessage::builder()
             .data(Blob::new(without_blind_copies(raw, &mail)))
             .build()
-            .map_err(|error| backend(SendFailure::Request(error.to_string())))?;
+            .map_err(|error| backend(SendFailure::Request(error)))?;
         let tag = MessageTag::builder()
             .name(ACCOUNT_TAG)
             .value(account.as_str())
             .build()
-            .map_err(|error| backend(SendFailure::Request(error.to_string())))?;
+            .map_err(|error| backend(SendFailure::Request(error)))?;
         let sent = self
             .client
             .send_email()
@@ -123,7 +123,7 @@ impl Sender for SesSender {
                 {
                     SendError::Rejected(refused.to_string())
                 }
-                _ => backend(SendFailure::Ses(error.to_string())),
+                _ => backend(SendFailure::Ses(BackendError::new(error))),
             })?;
         let id = sent
             .message_id()

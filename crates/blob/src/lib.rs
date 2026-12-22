@@ -3,7 +3,7 @@ use std::fmt;
 
 use async_trait::async_trait;
 use jiff::Timestamp;
-use metis_gateway_contract::backend::BackendError;
+use metis_gateway_contract::backend::{BackendError, Chain};
 use metis_gateway_contract::body::Body;
 use metis_gateway_contract::drive::{CompletedPart, RequestHeader};
 use metis_gateway_contract::id::AccountId;
@@ -158,6 +158,20 @@ pub enum BlobError {
     Size { expected: u64, written: u64 },
     #[error(transparent)]
     Backend(#[from] BackendError),
+}
+
+pub fn logged<T>(
+    operation: &'static str,
+    key: &BlobKey,
+    outcome: Result<T, BlobError>,
+) -> Result<T, BlobError> {
+    match &outcome {
+        Ok(_) => tracing::debug!(operation, key = key.as_str(), "the storage answered"),
+        Err(error) => {
+            tracing::debug!(operation, key = key.as_str(), error = %Chain(error), "a storage request failed");
+        }
+    }
+    outcome
 }
 
 #[async_trait]

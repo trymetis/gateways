@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::error::Error;
 
 use aws_config::SdkConfig;
 use aws_sdk_lambda::primitives::Blob;
@@ -9,6 +10,7 @@ use aws_sdk_route53::types::{
 use aws_sdk_sesv2::types::{
     EventDestinationDefinition, EventType, FeatureStatus, SnsDestination, VdmAttributes,
 };
+use metis_gateway_contract::backend::BackendError;
 
 const FUNCTION: &str = "metis-gateway-ses";
 const ROLE: &str = "arn:aws:iam::000000000000:role/metis-gateway-ses";
@@ -24,16 +26,23 @@ const LAMBDA_URL_LABEL: &str = ".lambda-url.";
 
 #[derive(Debug, thiserror::Error)]
 pub enum ProvisionError {
-    #[error("Floci refused to {step}: {reason}")]
-    Aws { step: &'static str, reason: String },
+    #[error("Floci refused to {step}")]
+    Aws {
+        step: &'static str,
+        #[source]
+        reason: BackendError,
+    },
     #[error("Floci answered {0} without the value it should carry")]
     Missing(&'static str),
     #[error("the function URL {0} names no URL id")]
     Url(String),
 }
 
-fn aws(step: &'static str) -> impl FnOnce(String) -> ProvisionError {
-    move |reason| ProvisionError::Aws { step, reason }
+fn aws<E: Error + Send + Sync + 'static>(step: &'static str) -> impl FnOnce(E) -> ProvisionError {
+    move |error| ProvisionError::Aws {
+        step,
+        reason: BackendError::new(error),
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -60,7 +69,7 @@ async fn verify_domain(config: &SdkConfig, domain: &str) -> Result<(), Provision
         .email_identity(domain)
         .send()
         .await
-        .map_err(|error| aws("create the domain identity")(error.to_string()))?;
+        .map_err(aws("create the domain identity"))?;
     let tokens = created
         .dkim_attributes()
         .map(|attributes| attributes.tokens().to_vec())
@@ -72,7 +81,7 @@ async fn verify_domain(config: &SdkConfig, domain: &str) -> Result<(), Provision
         .caller_reference(uuid::Uuid::new_v4().to_string())
         .send()
         .await
-        .map_err(|error| aws("create the hosted zone")(error.to_string()))?;
+        .map_err(aws("create the hosted zone"))?;
     let zone_id = zone
         .hosted_zone()
         .map(|zone| zone.id().to_owned())
@@ -88,15 +97,15 @@ async fn verify_domain(config: &SdkConfig, domain: &str) -> Result<(), Provision
                     ResourceRecord::builder()
                         .value(format!("{token}.{DKIM_HOST}."))
                         .build()
-                        .map_err(|error| aws("describe a DKIM record")(error.to_string()))?,
+                        .map_err(aws("describe a DKIM record"))?,
                 )
                 .build()
-                .map_err(|error| aws("describe a DKIM record")(error.to_string()))?;
+                .map_err(aws("describe a DKIM record"))?;
             Change::builder()
                 .action(ChangeAction::Create)
                 .resource_record_set(record)
                 .build()
-                .map_err(|error| aws("describe a DKIM change")(error.to_string()))
+                .map_err(aws("describe a DKIM change"))
         })
         .collect::<Result<Vec<_>, _>>()?;
     route53
@@ -106,26 +115,21 @@ async fn verify_domain(config: &SdkConfig, domain: &str) -> Result<(), Provision
             ChangeBatch::builder()
                 .set_changes(Some(changes))
                 .build()
-                .map_err(|error| aws("describe the DKIM changes")(error.to_string()))?,
+                .map_err(aws("describe the DKIM changes"))?,
         )
         .send()
         .await
-        .map_err(|error| aws("publish the DKIM records")(error.to_string()))?;
-    ses.get_email_identity()
-        .email_identity(domain)
-        .send()
-        .await
-        .map_err(|error| aws("refresh the domain identity")(error.to_string()))?;
+        .map_err(aws("publish the DKIM records"))?;
     ses.put_account_vdm_attributes()
         .vdm_attributes(
             VdmAttributes::builder()
                 .vdm_enabled(FeatureStatus::Enabled)
                 .build()
-                .map_err(|error| aws("describe the VDM settings")(error.to_string()))?,
+                .map_err(aws("describe the VDM settings"))?,
         )
         .send()
         .await
-        .map_err(|error| aws("enable message insights")(error.to_string()))?;
+        .map_err(aws("enable message insights"))?;
     Ok(())
 }
 
@@ -136,7 +140,7 @@ async fn events(config: &SdkConfig, configuration_set: &str) -> Result<String, P
         .name(TOPIC)
         .send()
         .await
-        .map_err(|error| aws("create the event topic")(error.to_string()))?
+        .map_err(aws("create the event topic"))?
         .topic_arn()
         .map(str::to_owned)
         .ok_or(ProvisionError::Missing("the topic ARN"))?;
@@ -145,7 +149,7 @@ async fn events(config: &SdkConfig, configuration_set: &str) -> Result<String, P
         .configuration_set_name(configuration_set)
         .send()
         .await
-        .map_err(|error| aws("create the configuration set")(error.to_string()))?;
+        .map_err(aws("create the configuration set"))?;
     ses.create_configuration_set_event_destination()
         .configuration_set_name(configuration_set)
         .event_destination_name(DESTINATION)
@@ -163,13 +167,13 @@ async fn events(config: &SdkConfig, configuration_set: &str) -> Result<String, P
                     SnsDestination::builder()
                         .topic_arn(&topic_arn)
                         .build()
-                        .map_err(|error| aws("describe the SNS destination")(error.to_string()))?,
+                        .map_err(aws("describe the SNS destination"))?,
                 )
                 .build(),
         )
         .send()
         .await
-        .map_err(|error| aws("add the event destination")(error.to_string()))?;
+        .map_err(aws("add the event destination"))?;
     Ok(topic_arn)
 }
 
@@ -214,7 +218,7 @@ async fn function(
         .environment(environment(None))
         .send()
         .await
-        .map_err(|error| aws("create the function")(error.to_string()))?;
+        .map_err(aws("create the function"))?;
     let function_arn = created
         .function_arn()
         .map(str::to_owned)
@@ -226,7 +230,7 @@ async fn function(
         .invoke_mode(InvokeMode::ResponseStream)
         .send()
         .await
-        .map_err(|error| aws("create the function URL")(error.to_string()))?;
+        .map_err(aws("create the function URL"))?;
     for (statement, action, via_url) in [
         ("url-invoke", "lambda:InvokeFunctionUrl", false),
         ("url-function", "lambda:InvokeFunction", true),
@@ -245,7 +249,7 @@ async fn function(
         permission
             .send()
             .await
-            .map_err(|error| aws("open the function URL")(error.to_string()))?;
+            .map_err(aws("open the function URL"))?;
     }
     lambda
         .add_permission()
@@ -256,7 +260,7 @@ async fn function(
         .source_arn(topic_arn)
         .send()
         .await
-        .map_err(|error| aws("let SNS invoke the function")(error.to_string()))?;
+        .map_err(aws("let SNS invoke the function"))?;
     let gateway_url = format!(
         "{}{URL_PATH}{}",
         plan.floci_url.trim_end_matches('/'),
@@ -268,7 +272,7 @@ async fn function(
         .environment(environment(Some(("GATEWAY_URL", &gateway_url))))
         .send()
         .await
-        .map_err(|error| aws("give the function its URL")(error.to_string()))?;
+        .map_err(aws("give the function its URL"))?;
     Ok((function_arn, gateway_url))
 }
 
@@ -282,7 +286,7 @@ pub async fn provision(config: &SdkConfig, plan: &Plan) -> Result<Provisioned, P
     .bucket(&plan.bucket)
     .send()
     .await
-    .map_err(|error| aws("create the bucket")(error.to_string()))?;
+    .map_err(aws("create the bucket"))?;
     verify_domain(config, &plan.domain).await?;
     let topic_arn = events(config, &plan.configuration_set).await?;
     let (function_arn, gateway_url) = function(config, plan, &topic_arn).await?;
@@ -293,7 +297,7 @@ pub async fn provision(config: &SdkConfig, plan: &Plan) -> Result<Provisioned, P
         .endpoint(&function_arn)
         .send()
         .await
-        .map_err(|error| aws("subscribe the function to the event topic")(error.to_string()))?;
+        .map_err(aws("subscribe the function to the event topic"))?;
     Ok(Provisioned {
         function_arn,
         topic_arn,

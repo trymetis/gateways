@@ -13,6 +13,7 @@ use axum_extra::headers::{Authorization, HeaderMapExt};
 use metis_gateway_contract::account::{
     AccountName, AccountsError, LINK_TOKEN_PREFIX, MIN_PASSWORD_CHARS, Password, PasswordToken,
 };
+use metis_gateway_contract::backend::Chain;
 use metis_gateway_contract::id::{AccountId, ClientId};
 use metis_gateway_contract::oauth::{
     Access, Authorization as Granted, AuthorizationCode, Client, ClientAccess, ClientToken, Grant,
@@ -487,7 +488,7 @@ async fn sign_in(gateway: &Gateway, jar: CookieJar, form: &AuthorizeForm) -> Res
             return Refusal::Failed(ApiError::unavailable(&error)).into_response();
         }
         Err(error) => {
-            tracing::info!(account = %name, %error, "a sign-in was refused");
+            tracing::info!(account = %name, error = %Chain(&error), "a sign-in was refused");
             metrics::sign_in_failure();
             return sign_in_page(gateway, &request, Some(WRONG_SIGN_IN), None, typed);
         }
@@ -1111,7 +1112,7 @@ pub async fn set_password(
             Refusal::Failed(ApiError::unavailable(&error)).into_response()
         }
         Err(error) => {
-            tracing::info!(account = %account, %error, "a password change was refused");
+            tracing::info!(account = %account, error = %Chain(&error), "a password change was refused");
             refuse(StatusCode::BAD_REQUEST, wrong, None)
         }
     }

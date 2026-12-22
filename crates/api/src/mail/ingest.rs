@@ -3,6 +3,7 @@ use std::sync::Arc;
 use bytes::Bytes;
 use metis_gateway_contract::account::{AccountName, AccountsError};
 use metis_gateway_contract::address::EmailAddress;
+use metis_gateway_contract::backend::Chain;
 use metis_gateway_contract::id::{AccountId, MessageId};
 use metis_gateway_contract::mail::{Folder, MailError, Placement, parse_mail};
 
@@ -149,13 +150,13 @@ pub async fn ingest(
             .await
         {
             Ok(id) => {
-                tracing::info!(account = %account, message = %id, ?folder, "a received email was stored");
+                tracing::info!(account = %account, mail = %id, ?folder, "a received email was stored");
                 notify::record(gateway, &account, vec![created(id.clone(), folder, now)]).await?;
                 metrics::arrival("stored");
                 report.stored.push((account, id));
             }
             Err(MailError::Unparsed { id, reason }) => {
-                tracing::warn!(account = %account, message = ?id, %reason, "a received email could not be parsed");
+                tracing::warn!(account = %account, mail = ?id, reason = %Chain(&reason), "a received email could not be parsed");
                 metrics::arrival("unparsed");
                 report.unparsed.push((account, id));
             }

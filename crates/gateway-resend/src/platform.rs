@@ -43,7 +43,7 @@ impl Platform for TokioPlatform {
             if error.is_timeout() {
                 PlatformError::Timeout
             } else {
-                PlatformError::Unreachable(BackendError::new(error))
+                PlatformError::Unreachable(BackendError::new(error.without_url()))
             }
         })?;
         Ok(OutboundResponse {

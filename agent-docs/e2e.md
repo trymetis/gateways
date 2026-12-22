@@ -34,6 +34,7 @@ The gateways are described in [resend.md](resend.md), [ses.md](ses.md) and [clou
 - **The Resend local follows Resend's OpenAPI spec** for every route and payload it serves, and signs webhooks as Svix does, so the gateway runs unchanged with `RESEND_BASE_URL` pointing at it.
 - **The SES local deploys the gateway as a real Lambda into Floci** with the process executor, then plays the parts Floci lacks.
   - It verifies the domain by publishing its DKIM records in a Route 53 zone inside Floci, enables message insights to read a send's tags, and gives the function a streaming URL.
+  - It never calls `GetEmailIdentity`: the reply leaves out the MAIL FROM domain when none is set, as SES does, and the Rust SDK refuses a reply without it.
   - Floci has no inbound mail, so a delivery is the raw message in S3 plus an asynchronous invocation with the SES receipt event.
   - Floci emits only `Send` for ordinary recipients, so the local publishes the `Delivery` event for looped mail itself, with the tags message insights return.
 - **The Cloudflare local reads the Worker's sends from wrangler's Local Explorer API** and delivers mail through `/cdn-cgi/local/email`, prepending Email Routing's `Authentication-Results` header.

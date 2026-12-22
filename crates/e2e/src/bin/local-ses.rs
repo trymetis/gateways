@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::Parser;
+use metis_gateway_contract::backend::Chain;
 use metis_gateway_e2e::local::ses::{self, Settings};
 use tracing_subscriber::EnvFilter;
 
@@ -81,7 +82,7 @@ async fn main() -> ExitCode {
     match ses::run(settings).await {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            tracing::error!(%error, "the SES local stopped");
+            tracing::error!(error = %Chain(&error), "the SES local stopped");
             ExitCode::FAILURE
         }
     }

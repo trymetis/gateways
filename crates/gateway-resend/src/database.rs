@@ -2,18 +2,19 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use metis_gateway_config::SettingError;
+use metis_gateway_contract::backend::BackendError;
 use metis_gateway_db::Database;
 
 #[derive(Debug, thiserror::Error)]
 pub enum DatabaseOpenError {
     #[error(transparent)]
     Setting(#[from] SettingError),
-    #[error("the database cannot be opened: {0}")]
-    Driver(String),
+    #[error("the database cannot be opened")]
+    Driver(#[source] BackendError),
 }
 
-fn driver(error: impl std::fmt::Display) -> DatabaseOpenError {
-    DatabaseOpenError::Driver(error.to_string())
+fn driver(error: impl std::error::Error + Send + Sync + 'static) -> DatabaseOpenError {
+    DatabaseOpenError::Driver(BackendError::new(error))
 }
 
 #[cfg(feature = "db-sqlite")]

@@ -6,6 +6,7 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use hmac::{Hmac, KeyInit, Mac};
 use jiff::Timestamp;
+use metis_gateway_contract::backend::Chain;
 use reqwest::Client;
 use serde_json::{Value, json};
 use sha2::Sha256;
@@ -188,7 +189,7 @@ impl Poster {
             match answer {
                 Ok(response) if response.status().is_success() => return Ok(()),
                 Ok(response) => last = format!("status {}", response.status()),
-                Err(error) => last = error.to_string(),
+                Err(error) => last = Chain(&error).to_string(),
             }
             tracing::warn!(attempt, reason = %last, "the gateway did not take a webhook");
             tokio::time::sleep(RETRY_STEP * attempt).await;

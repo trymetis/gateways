@@ -5,6 +5,7 @@ use base64::engine::general_purpose::STANDARD;
 use bytes::Bytes;
 use ed25519_dalek::Signer;
 use jiff::{SignedDuration, Timestamp};
+use metis_gateway_contract::backend::Chain;
 use metis_gateway_contract::change::{Change, LocatedKind};
 use metis_gateway_contract::id::AccountId;
 use metis_gateway_contract::platform::OutboundRequest;
@@ -19,6 +20,10 @@ use crate::wire::{ChangeItem, ResourceName};
 
 pub const MAX_CHANGES_PER_NOTIFICATION: usize = 100;
 pub const NOTIFICATION_TIMEOUT: SignedDuration = SignedDuration::from_secs(5);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("no signing key is configured")]
+struct NoSigningKey;
 
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
@@ -147,7 +152,7 @@ async fn try_deliver(
     let now = gateway.platform.now();
     let timestamp = now.as_second();
     let Some((key_id, signature)) = signature_header(gateway, timestamp, &body) else {
-        return Err(ApiError::unavailable(&"no signing key is configured"));
+        return Err(ApiError::unavailable(&NoSigningKey));
     };
     let outcome = gateway
         .platform
@@ -186,7 +191,7 @@ async fn try_deliver(
                     tracing::warn!(subscription = %subscription.id, status = response.status, "a notification was refused");
                 }
                 Err(error) => {
-                    tracing::warn!(subscription = %subscription.id, %error, "a notification could not be sent");
+                    tracing::warn!(subscription = %subscription.id, error = %Chain(&error), "a notification could not be sent");
                 }
             }
             metrics::notification("failed");

@@ -14,6 +14,7 @@ use aws_config::BehaviorVersion;
 use lambda_runtime::service_fn;
 use metis_gateway_api::{Gateway, Settings, SettingsError, SigningKeys, TokenKey, build_router};
 use metis_gateway_config::{SettingError, exactly_one};
+use metis_gateway_contract::backend::Chain;
 use metis_gateway_contract::oauth::TokenHash;
 use metis_gateway_contract::platform::Platform;
 use metis_gateway_db::{Component, MigrateError, Sql};
@@ -191,7 +192,7 @@ async fn main() -> ExitCode {
     match outcome {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            tracing::error!(%error, "the gateway stopped");
+            tracing::error!(error = %Chain(&error), "the gateway stopped");
             ExitCode::FAILURE
         }
     }

@@ -5,7 +5,7 @@ use async_trait::async_trait;
 use futures_util::StreamExt;
 use jiff::Timestamp;
 use metis_gateway_blob::{
-    BlobError, BlobKey, BlobStore, Limits, PartsId, Presigned, Stored, ordered,
+    BlobError, BlobKey, BlobStore, Limits, PartsId, Presigned, Stored, logged, ordered,
 };
 use metis_gateway_contract::backend::BackendError;
 use metis_gateway_contract::body::{Body, BodyError};
@@ -87,6 +87,49 @@ async fn write(path: &Path, mut body: Body, size: u64) -> Result<(), BlobError> 
     fs::rename(&partial, path).await.map_err(failure)
 }
 
+async fn open(path: &Path) -> Result<Stored, BlobError> {
+    let file = File::open(path).await.map_err(missing)?;
+    let size = file.metadata().await.map_err(failure)?.len();
+    let body: Body = Box::pin(ReaderStream::new(file).map(|chunk| chunk.map_err(BodyError::new)));
+    Ok(Stored { body, size })
+}
+
+fn absent(removed: std::io::Result<()>) -> Result<(), BlobError> {
+    match removed {
+        Err(error) if error.kind() != ErrorKind::NotFound => Err(failure(error)),
+        _ => Ok(()),
+    }
+}
+
+async fn join(directory: &Path, path: &Path, completed: &[CompletedPart]) -> Result<(), BlobError> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).await.map_err(failure)?;
+    }
+    let partial = path.with_extension(PARTIAL);
+    let mut joined = File::create(&partial).await.map_err(failure)?;
+    for part in ordered(completed)? {
+        let piece = directory.join(part.number.to_string());
+        let mut file = File::open(&piece).await.map_err(|error| {
+            if error.kind() == ErrorKind::NotFound {
+                BlobError::PartsIncomplete
+            } else {
+                failure(error)
+            }
+        })?;
+        let size = file.metadata().await.map_err(failure)?.len();
+        if tag(part.number, size) != part.etag {
+            return Err(BlobError::PartsIncomplete);
+        }
+        tokio::io::copy(&mut file, &mut joined)
+            .await
+            .map_err(failure)?;
+    }
+    joined.flush().await.map_err(failure)?;
+    drop(joined);
+    fs::rename(&partial, path).await.map_err(failure)?;
+    fs::remove_dir_all(directory).await.map_err(failure)
+}
+
 #[async_trait]
 impl BlobStore for LocalBlobs {
     fn can_presign(&self) -> bool {
@@ -102,31 +145,23 @@ impl BlobStore for LocalBlobs {
     }
 
     async fn put(&self, key: &BlobKey, body: Body, size: u64) -> Result<(), BlobError> {
-        write(&self.path(key), body, size).await
+        logged("put", key, write(&self.path(key), body, size).await)
     }
 
     async fn get(&self, key: &BlobKey) -> Result<Stored, BlobError> {
-        let file = File::open(self.path(key)).await.map_err(missing)?;
-        let size = file.metadata().await.map_err(failure)?.len();
-        let body: Body =
-            Box::pin(ReaderStream::new(file).map(|chunk| chunk.map_err(BodyError::new)));
-        Ok(Stored { body, size })
+        logged("get", key, open(&self.path(key)).await)
     }
 
     async fn delete(&self, keys: &[BlobKey]) -> Result<(), BlobError> {
         for key in keys {
-            match fs::remove_file(self.path(key)).await {
-                Err(error) if error.kind() != ErrorKind::NotFound => return Err(failure(error)),
-                _ => {}
-            }
+            logged("delete", key, absent(fs::remove_file(self.path(key)).await))?;
         }
         Ok(())
     }
 
     async fn start_parts(&self, key: &BlobKey) -> Result<PartsId, BlobError> {
-        fs::create_dir_all(self.uploads(key))
-            .await
-            .map_err(failure)?;
+        let created = fs::create_dir_all(self.uploads(key)).await;
+        logged("start parts", key, created.map_err(failure))?;
         Ok(PartsId::new(key.as_str().to_owned()))
     }
 
@@ -142,7 +177,8 @@ impl BlobStore for LocalBlobs {
         if !fs::try_exists(&directory).await.map_err(failure)? {
             return Err(BlobError::NotFound);
         }
-        write(&directory.join(number.to_string()), body, size).await?;
+        let written = write(&directory.join(number.to_string()), body, size).await;
+        logged("put part", key, written)?;
         Ok(tag(number, size))
     }
 
@@ -152,41 +188,13 @@ impl BlobStore for LocalBlobs {
         _parts: &PartsId,
         completed: &[CompletedPart],
     ) -> Result<(), BlobError> {
-        let directory = self.uploads(key);
-        let path = self.path(key);
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent).await.map_err(failure)?;
-        }
-        let partial = path.with_extension(PARTIAL);
-        let mut joined = File::create(&partial).await.map_err(failure)?;
-        for part in ordered(completed)? {
-            let piece = directory.join(part.number.to_string());
-            let mut file = File::open(&piece).await.map_err(|error| {
-                if error.kind() == ErrorKind::NotFound {
-                    BlobError::PartsIncomplete
-                } else {
-                    failure(error)
-                }
-            })?;
-            let size = file.metadata().await.map_err(failure)?.len();
-            if tag(part.number, size) != part.etag {
-                return Err(BlobError::PartsIncomplete);
-            }
-            tokio::io::copy(&mut file, &mut joined)
-                .await
-                .map_err(failure)?;
-        }
-        joined.flush().await.map_err(failure)?;
-        drop(joined);
-        fs::rename(&partial, &path).await.map_err(failure)?;
-        fs::remove_dir_all(&directory).await.map_err(failure)
+        let joined = join(&self.uploads(key), &self.path(key), completed).await;
+        logged("complete parts", key, joined)
     }
 
     async fn abort_parts(&self, key: &BlobKey, _parts: &PartsId) -> Result<(), BlobError> {
-        match fs::remove_dir_all(self.uploads(key)).await {
-            Err(error) if error.kind() != ErrorKind::NotFound => Err(failure(error)),
-            _ => Ok(()),
-        }
+        let removed = fs::remove_dir_all(self.uploads(key)).await;
+        logged("abort parts", key, absent(removed))
     }
 
     fn presign_get(

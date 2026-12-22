@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use metis_gateway_contract::backend::BackendError;
+use metis_gateway_contract::backend::{BackendError, Chain};
 use metis_gateway_db::{Database, DatabaseError, Row, Statement, Statements, Value};
 use rusqlite::types::Value as SqliteValue;
 use rusqlite::{Connection, ErrorCode, OpenFlags, TransactionBehavior, params_from_iter};
@@ -77,6 +77,7 @@ impl SqliteDatabase {
             })
             .collect::<Result<Vec<_>, rusqlite::Error>>()
             .map_err(SqliteError::Open)?;
+        tracing::debug!(path = %path.display(), readers = readers.len(), "the database file was opened");
         let free = Arc::new(Semaphore::new(readers.len()));
         Ok(Self {
             pool: Arc::new(Pool {
@@ -230,8 +231,14 @@ fn from_sqlite(value: SqliteValue) -> Value {
 
 fn database_error(error: rusqlite::Error) -> DatabaseError {
     match error.sqlite_error_code() {
-        Some(ErrorCode::ConstraintViolation) => DatabaseError::Constraint,
-        Some(ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked) => DatabaseError::Busy,
+        Some(ErrorCode::ConstraintViolation) => {
+            tracing::debug!(error = %Chain(&error), "a statement met a constraint");
+            DatabaseError::Constraint
+        }
+        Some(ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked) => {
+            tracing::debug!(error = %Chain(&error), "the database was busy");
+            DatabaseError::Busy
+        }
         _ => failure(SqliteError::Sqlite(error)),
     }
 }

@@ -17,5 +17,6 @@ metis-gateway-contract.workspace = true
 metis-gateway-macros.workspace = true
 rusty-s3 = { workspace = true, features = ["rustcrypto"] }
 thiserror.workspace = true
+tracing.workspace = true
 url.workspace = true
 worker.workspace = true

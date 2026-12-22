@@ -9,8 +9,8 @@ pub enum BlobOpenError {
     #[error(transparent)]
     Setting(#[from] SettingError),
     #[cfg(feature = "blob-s3")]
-    #[error("the blob store cannot be opened: {0}")]
-    Driver(String),
+    #[error("the blob store cannot be opened")]
+    Driver(#[source] metis_gateway_blob_s3::S3Error),
 }
 
 #[cfg(feature = "blob-local")]
@@ -67,7 +67,7 @@ mod blob_store {
             session_token: None,
             path_style: settings.path_style,
         })
-        .map_err(|error| BlobOpenError::Driver(error.to_string()))?;
+        .map_err(BlobOpenError::Driver)?;
         Ok(Arc::new(blobs))
     }
 }

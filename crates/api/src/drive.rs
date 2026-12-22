@@ -553,7 +553,7 @@ pub struct CompleteRequest {
     responses(
         (status = 201, description = "The new entry", body = EntryView),
         (status = 404, description = "No upload has that id", body = ErrorBody),
-        (status = 409, description = "Parts are missing or their tags do not match", body = ErrorBody),
+        (status = 409, description = "The file or its parts are missing or do not match what was declared", body = ErrorBody),
     ),
     security(("account" = [])),
     tag = "drive"

@@ -4,7 +4,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use jiff::Timestamp;
 use metis_gateway_blob::{BlobError, BlobKey, BlobStore, Limits, PartsId};
-use metis_gateway_contract::backend::BackendError;
+use metis_gateway_contract::backend::{BackendError, Chain};
 use metis_gateway_contract::body::{Blob, Body, MediaType};
 use metis_gateway_contract::drive::{
     CompletedPart, DownloadTarget, Drive, DriveError, DriveTerm, Entry, EntryLocation, EntryName,
@@ -62,6 +62,14 @@ fn parts(size: u64, wanted: u64, limits: Limits) -> Result<(u64, u32), DriveErro
     let count = size.div_ceil(part_size).max(1);
     let count = u32::try_from(count).map_err(|_| backend(DriveStoreError::PartCount(count)))?;
     Ok((part_size, count))
+}
+
+async fn arrived(blobs: &dyn BlobStore, key: &BlobKey, size: u64) -> Result<(), DriveError> {
+    match blobs.get(key).await {
+        Ok(found) if found.size == size => Ok(()),
+        Ok(_) | Err(BlobError::NotFound) => Err(DriveError::UploadIncomplete),
+        Err(error) => Err(blob(error)),
+    }
 }
 
 #[derive(Clone, DebugCustom)]
@@ -317,7 +325,7 @@ impl Drive for StoredDrive {
                 })
             }
             (Err(error), Some(parts)) => {
-                tracing::debug!(key = key.as_str(), %error, "an upload's parts were aborted, its record refused");
+                tracing::debug!(key = key.as_str(), error = %Chain(&error), "an upload's parts were aborted, its record refused");
                 self.blobs.abort_parts(&key, &parts).await.map_err(blob)?;
                 Err(error)
             }
@@ -367,11 +375,14 @@ impl Drive for StoredDrive {
         parts: Vec<CompletedPart>,
     ) -> Result<Entry, DriveError> {
         let stored = self.sql.drive().upload(account, upload).await?;
-        if let Some(parts_id) = stored.parts_id {
-            self.blobs
-                .complete_parts(&key(stored.blob_key)?, &PartsId::new(parts_id), &parts)
+        let blob_key = key(stored.blob_key)?;
+        match stored.parts_id {
+            Some(parts_id) => self
+                .blobs
+                .complete_parts(&blob_key, &PartsId::new(parts_id), &parts)
                 .await
-                .map_err(blob)?;
+                .map_err(blob)?,
+            None => arrived(self.blobs.as_ref(), &blob_key, stored.size).await?,
         }
         let entry = EntryId::try_from(self.uuid()?).map_err(backend)?;
         let file = self.uuid()?;

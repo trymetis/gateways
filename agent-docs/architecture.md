@@ -52,9 +52,13 @@ The `/v2` contract is in [contract.md](contract.md), the `Sql*` structs and migr
   - A blank variable counts as unset, so a default or `None` applies.
 - **Every crate logs through `tracing`, and `api`'s `metrics` feature records OpenTelemetry instruments** (`crates/api/src/metrics.rs`); a gateway installs the subscriber and the exporter.
 - **A gateway's subscriber logs every crate and library at the level `GATEWAY_LOG_LEVEL` names** (`stores`' `LogSettings`, default `info`), read before every other setting so a bad setting is logged.
-  - `error` is a request or event the gateway cannot serve, with its cause; `warn` a refusal worth an operator's look, such as a throttled sign-in, a wrong client secret, a failed notification or a refused webhook.
+  - An error is logged as `error = %Chain(&error)` (`crates/contract/src/backend.rs`), which prints every cause under it, because `%error` prints only the outermost message.
+  - An error keeps the one that caused it as its `#[source]`, never as text; a JavaScript error in the Worker is the exception, because it cannot leave its thread.
+  - A cause never carries a secret: a `reqwest` error loses its address first, which may be signed, and the Postgres address error has no cause, which could quote the address.
+  - A Postgres parameter prints as `Param` (`crates/db-postgres/src/lib.rs`), because `tokio-postgres` logs every parameter at `debug`.
+  - `error` is a request or event the gateway cannot serve, with every cause; `warn` a refusal worth an operator's look, such as a throttled sign-in, a wrong client secret, a failed notification or a refused webhook.
   - `info` is one line per request and per change of state: an account, client or subscription, an email sent or received, a delivery status, a migration.
-  - `debug` adds each SQL statement with its parameter count but never its values, each file read or written, each webhook or event, and each refusal answered with a `4xx`.
+  - `debug` adds each SQL statement with its parameter count but never its values, each database opened and Postgres connection taken, each storage request with its result, each webhook or event, and each refusal answered with a `4xx`.
   - The Worker has no standard output, so `crates/gateway-cloudflare/src/console.rs` writes each line to the console method of its level.
 - **A gateway is one `Gateway` value built from `Arc<dyn …>` trait objects, and no function is generic over the gateway.**
   - Every trait method returns a boxed `Send` future through `async-trait`, so every trait is usable as `dyn`.

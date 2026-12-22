@@ -10,6 +10,7 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
+use metis_gateway_contract::backend::Chain;
 use reqwest::Client;
 use serde::Deserialize;
 use tokio::net::TcpListener;
@@ -35,10 +36,10 @@ pub enum LocalError {
 
 #[derive(Debug, thiserror::Error)]
 enum ControlError {
-    #[error("wrangler's captured sends cannot be read: {0}")]
-    Explorer(String),
-    #[error("wrangler did not take the received message: {0}")]
-    Routing(String),
+    #[error("wrangler's captured sends cannot be read")]
+    Explorer(#[source] reqwest::Error),
+    #[error("wrangler did not take the received message")]
+    Routing(#[source] reqwest::Error),
     #[error("raw is not base64")]
     Raw,
     #[error("no received message has the id {0}")]
@@ -57,7 +58,7 @@ impl IntoResponse for ControlError {
             Self::NoEvents => StatusCode::NOT_IMPLEMENTED,
             Self::Explorer(_) | Self::Routing(_) | Self::Mime(_) => StatusCode::BAD_GATEWAY,
         };
-        (status, self.to_string()).into_response()
+        (status, Chain(&self).to_string()).into_response()
     }
 }
 
@@ -198,10 +199,10 @@ impl Local {
             .send()
             .await
             .and_then(reqwest::Response::error_for_status)
-            .map_err(|error| ControlError::Explorer(error.to_string()))?
+            .map_err(ControlError::Explorer)?
             .json()
             .await
-            .map_err(|error| ControlError::Explorer(error.to_string()))
+            .map_err(ControlError::Explorer)
     }
 
     async fn sent(&self) -> Result<Vec<SentItem>, ControlError> {
@@ -225,10 +226,10 @@ impl Local {
             .send()
             .await
             .and_then(reqwest::Response::error_for_status)
-            .map_err(|error| ControlError::Explorer(error.to_string()))?
+            .map_err(ControlError::Explorer)?
             .json()
             .await
-            .map_err(|error| ControlError::Explorer(error.to_string()))?;
+            .map_err(ControlError::Explorer)?;
         Ok(response.result)
     }
 
@@ -241,7 +242,7 @@ impl Local {
                 .send()
                 .await
                 .and_then(reqwest::Response::error_for_status)
-                .map_err(|error| ControlError::Routing(error.to_string()))?;
+                .map_err(ControlError::Routing)?;
         }
         Ok(())
     }
@@ -287,11 +288,13 @@ impl Local {
                         if seen.insert(item.message_id.clone())
                             && let Err(error) = self.loop_back(&item).await
                         {
-                            tracing::error!(%error, "a sent message was not looped back");
+                            tracing::error!(error = %Chain(&error), "a sent message was not looped back");
                         }
                     }
                 }
-                Err(error) => tracing::warn!(%error, "the captured sends cannot be read"),
+                Err(error) => {
+                    tracing::warn!(error = %Chain(&error), "the captured sends cannot be read");
+                }
             }
             tokio::time::sleep(POLL).await;
         }

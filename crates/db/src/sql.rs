@@ -3,7 +3,7 @@ use std::fmt;
 use std::sync::{Arc, OnceLock};
 
 use metis_gateway_contract::account::AccountsError;
-use metis_gateway_contract::backend::BackendError;
+use metis_gateway_contract::backend::{BackendError, Chain};
 use metis_gateway_contract::calendar::CalendarError;
 use metis_gateway_contract::change::ChangeLogError;
 use metis_gateway_contract::contacts::ContactsError;
@@ -71,7 +71,7 @@ impl Sql {
                 Ok(rows)
             }
             Err(error) => {
-                tracing::debug!(sql = %Compact(&sql), params, %error, "a query failed");
+                tracing::debug!(sql = %Compact(&sql), params, error = %Chain(&error), "a query failed");
                 Err(error)
             }
         }
@@ -89,7 +89,7 @@ impl Sql {
                 Ok(changed)
             }
             Err(error) => {
-                tracing::debug!(sql = %Compact(sql), params = count, %error, "a statement failed");
+                tracing::debug!(sql = %Compact(sql), params = count, error = %Chain(&error), "a statement failed");
                 Err(error)
             }
         }
@@ -109,7 +109,7 @@ impl Sql {
                 Ok(changed)
             }
             Err(error) => {
-                tracing::debug!(sql = %Batch(&sql), %error, "a batch failed");
+                tracing::debug!(sql = %Batch(&sql), error = %Chain(&error), "a batch failed");
                 Err(error)
             }
         }
