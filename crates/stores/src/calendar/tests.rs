@@ -3,6 +3,7 @@ use metis_gateway_contract::calendar::{
 };
 
 use metis_gateway_contract::edit::Edit;
+use metis_gateway_contract::search::parse_search;
 
 use super::*;
 use crate::studio::{Studio, account, id};
@@ -44,8 +45,9 @@ fn firing(series: Option<SeriesRef>) -> EventDraft {
 async fn a_changed_occurrence_is_found_by_its_moment_in_any_zone() {
     let studio = Studio::open().await;
     let store = StoredCalendar::new(studio.sql.clone(), studio.platform.clone());
+    let weekly = store.create(&account(), firing(None)).await.unwrap().id;
     let series = SeriesRef {
-        series: id("series-7"),
+        series: weekly.clone(),
         original_start: at("2026-03-04T09:30:00", Some("Europe/Lisbon")),
     };
     let changed = store
@@ -57,13 +59,13 @@ async fn a_changed_occurrence_is_found_by_its_moment_in_any_zone() {
             store
                 .override_of(
                     &account(),
-                    &id("series-7"),
+                    &weekly,
                     &at("2026-03-04T10:30:00+01:00", Some("Europe/Madrid"))
                 )
                 .await
                 .unwrap(),
             store
-                .overrides(&account(), &[id("series-7"), id("series-8")])
+                .overrides(&account(), &[weekly.clone(), id("series-8")])
                 .await
                 .unwrap()
         ),
@@ -246,4 +248,72 @@ async fn any_group_can_be_renamed_and_coloured_until_the_account_is_purged() {
             id("primary")
         )
     );
+}
+
+async fn titled(store: &StoredCalendar, word: &str) -> Vec<EventId> {
+    store
+        .search(
+            &account(),
+            parse_search(word, id("Europe/Lisbon")).unwrap(),
+            "2026-03-01T00:00:00Z".parse().unwrap(),
+            "2026-04-01T00:00:00Z".parse().unwrap(),
+            None,
+            Limit::default(),
+        )
+        .await
+        .unwrap()
+        .items
+        .into_iter()
+        .map(|event| event.id)
+        .collect()
+}
+
+#[tokio::test]
+async fn a_deleted_series_takes_its_changed_occurrences_out_of_the_search() {
+    let studio = Studio::open().await;
+    let store = StoredCalendar::new(studio.sql.clone(), studio.platform.clone());
+    let weekly = store.create(&account(), firing(None)).await.unwrap();
+    let changed = firing(Some(first_firing(&weekly)));
+    store.create(&account(), changed).await.unwrap();
+    let before = titled(&store, "kiln").await.len();
+    store.delete(&account(), &weekly.id).await.unwrap();
+    let left = (
+        studio.rows("calendar_events").await,
+        studio.rows("calendar_attendees").await,
+    );
+    let mut glaze = firing(None);
+    glaze.details.title = "Glaze mixing".to_owned();
+    let glaze = store.create(&account(), glaze).await.unwrap().id;
+    assert_eq!((before, left), (2, (0, 0)));
+    assert_eq!(titled(&store, "kiln").await, Vec::new());
+    assert_eq!(titled(&store, "glaze").await, vec![glaze]);
+}
+
+#[tokio::test]
+async fn a_changed_occurrence_needs_its_series() {
+    let studio = Studio::open().await;
+    let store = StoredCalendar::new(studio.sql.clone(), studio.platform.clone());
+    let orphan = SeriesRef {
+        series: id("series-7"),
+        original_start: at("2026-03-04T09:30:00Z", None),
+    };
+    assert!(
+        store
+            .create(&account(), firing(Some(orphan)))
+            .await
+            .is_err()
+    );
+    assert_eq!(studio.rows("calendar_events").await, 0);
+}
+
+#[tokio::test]
+async fn purging_a_calendar_removes_its_series_and_their_changed_occurrences() {
+    let studio = Studio::open().await;
+    let store = StoredCalendar::new(studio.sql.clone(), studio.platform.clone());
+    let weekly = store.create(&account(), firing(None)).await.unwrap();
+    let changed = firing(Some(first_firing(&weekly)));
+    store.create(&account(), changed).await.unwrap();
+    let before = studio.rows("calendar_events").await;
+    store.purge(&account()).await.unwrap();
+    assert_eq!((before, studio.rows("calendar_events").await), (2, 0));
 }

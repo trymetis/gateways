@@ -83,9 +83,16 @@ fn version_of(etag: &ETag) -> Option<i64> {
     etag.as_str().trim_matches('"').parse().ok()
 }
 
+fn grouped(error: DatabaseError) -> ContactsError {
+    match error {
+        DatabaseError::Reference => ContactsError::GroupNotFound,
+        error => error.into(),
+    }
+}
+
 fn named(error: DatabaseError) -> ContactsError {
     match error {
-        DatabaseError::Constraint => ContactsError::GroupNameTaken,
+        DatabaseError::Unique => ContactsError::GroupNameTaken,
         error => error.into(),
     }
 }
@@ -209,7 +216,7 @@ impl SqlContacts<'_> {
             params,
         )];
         batch.extend(self.children(account, id, &card, 1));
-        self.sql.batch(batch).await?;
+        self.sql.batch(batch).await.map_err(grouped)?;
         Ok(Contact {
             id: id.clone(),
             etag: stored::<ETag>("1".to_owned(), "an etag")?,
@@ -259,7 +266,7 @@ impl SqlContacts<'_> {
             Statement::new(statements.delete_members, owner),
         ];
         batch.extend(self.children(account, id, &card, next));
-        let changed = self.sql.batch(batch).await?;
+        let changed = self.sql.batch(batch).await.map_err(grouped)?;
         if changed.first().copied().unwrap_or(0) == 0 {
             return Err(ContactsError::EtagMismatch);
         }
@@ -279,27 +286,18 @@ impl SqlContacts<'_> {
     ) -> Result<(), ContactsError> {
         let statements = &self.sql.statements().contacts;
         let version = self.current(account, id, if_match).await?;
-        let gone = vec![
-            Value::from(account.as_str()),
-            Value::from(id.as_str()),
-            Value::from(0_i64),
-        ];
-        let changed = self
+        let deleted = self
             .sql
-            .batch(vec![
-                Statement::new(
-                    statements.delete,
-                    vec![
-                        Value::from(account.as_str()),
-                        Value::from(id.as_str()),
-                        Value::from(version),
-                    ],
-                ),
-                Statement::new(statements.delete_emails, gone.clone()),
-                Statement::new(statements.delete_members, gone),
-            ])
+            .execute(
+                statements.delete,
+                vec![
+                    Value::from(account.as_str()),
+                    Value::from(id.as_str()),
+                    Value::from(version),
+                ],
+            )
             .await?;
-        if changed.first().copied().unwrap_or(0) == 0 {
+        if deleted == 0 {
             return Err(ContactsError::EtagMismatch);
         }
         Ok(())
@@ -413,12 +411,11 @@ impl SqlContacts<'_> {
         let changed = self
             .sql
             .batch(vec![
-                Statement::new(statements.delete_group, group()),
                 Statement::new(statements.leave_group, leaving),
-                Statement::new(statements.clear_group, group()),
+                Statement::new(statements.delete_group, group()),
             ])
             .await?;
-        if changed.first().copied().unwrap_or(0) == 0 {
+        if changed.last().copied().unwrap_or(0) == 0 {
             return Err(ContactsError::GroupNotFound);
         }
         Ok(members)
@@ -454,20 +451,9 @@ impl SqlContacts<'_> {
 
     pub async fn purge(&self, account: &AccountId) -> Result<(), ContactsError> {
         let statements = &self.sql.statements().contacts;
-        let id = Value::from(account.as_str());
-        self.sql
-            .batch(
-                [
-                    statements.purge_emails,
-                    statements.purge_members,
-                    statements.purge_groups,
-                    statements.purge,
-                ]
-                .into_iter()
-                .map(|sql| Statement::new(sql, vec![id.clone()]))
-                .collect(),
-            )
-            .await?;
+        let batch = [statements.purge, statements.purge_groups]
+            .map(|sql| Statement::new(sql, vec![Value::from(account.as_str())]));
+        self.sql.batch(batch.to_vec()).await?;
         Ok(())
     }
 }

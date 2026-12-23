@@ -630,3 +630,15 @@ async fn a_message_is_found_by_an_address_its_headers_never_name() {
         )
     );
 }
+
+#[tokio::test]
+async fn a_delivery_event_for_a_purged_account_is_dropped() {
+    let studio = Studio::open().await;
+    let mail = mail(&studio, studio.blobs.clone());
+    let event = delivery(DeliveryStatus::Delivered, "2026-03-04T12:00:09Z");
+    let found = mail
+        .record_delivery(&id("account-odile"), "send-7", event)
+        .await
+        .unwrap();
+    assert_eq!((found, studio.rows("pending_deliveries").await), (None, 0));
+}

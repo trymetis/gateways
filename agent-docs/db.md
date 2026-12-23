@@ -24,6 +24,16 @@ The crates, how a gateway picks them and the traits it implements with these vie
 - **`db` is the database and its queries, nothing else.** It depends on `contract` only, holds no clock, randomness or crypto, and takes every id, time, hash, stamp and blob key as an argument.
 - **A gateway keeps one `Sql`, and each `Sql*` is a view borrowed from it that holds one component's queries.** No view implements a `contract` trait; `stores` calls them inside its trait implementations.
 - **A view returns `contract` types and its component's `contract` error.** A unique or reference violation becomes the component's own variant where one fits, such as `AlreadyExists` or `NameTaken`, and any other database failure becomes `Backend`.
+- **A column naming one row of one table is a foreign key, and every driver enforces them.** libSQL, D1 and Postgres enforce by default; `db-sqlite` sets `PRAGMA foreign_keys` on its writer and `db-turso` on each connection.
+  - A row that belongs to one parent goes with it by `ON DELETE CASCADE`: an account's codes, links, grants, subscriptions, changes, groups and events, a grant's tokens, a message's attachments, an event's attendees.
+  - `messages`, `drive_files`, `drive_entries` and `drive_uploads` do not cascade from the account or a folder, because their blobs are removed by key; a delete that would lose a key is refused.
+  - `changes.item` and the columns beside it are plain text, because a change outlives its item; `subscriptions.location` is too, because it holds a mail folder, a drive entry or a calendar group.
+  - A series' changed occurrences do not cascade, because Turso refuses a cascade into the FTS-indexed table being deleted from; one statement deletes the series with them.
+  - A calendar event's group does not cascade, because deleting a group returns its events to `primary` first.
+  - A root drive entry's `parent` is `NULL`, so its unique name index is on `coalesce(parent, '')`, and the statements read and bind the root as `''`.
+- **A component is migrated together with the ones its tables reference**: every component needs `Accounts`, and `Subscriptions` needs `OAuth`.
+- **An account's purge runs each resource's purge before the account row is deleted**, so its blobs are listed while their rows exist.
+- **`DatabaseError::Unique` is a repeated key, and `DatabaseError::Reference` a missing parent or a row still referenced**; any other constraint is `Backend`, because it is a fault in the gateway.
 - **`Database` offers `statements`, `query`, `execute` and an atomic `batch` that answers the rows each statement changed, and no interactive transactions.** Every write path is one batch, and a race is settled by a constraint or an `UPDATE … WHERE` inside it.
 - **`db` compiles every dialect with no features, and each driver names the dialect its database speaks**, because a workspace build turns on every driver's feature at once.
   - `db-sqlite`, `db-libsql` and `db-d1` speak SQLite, `db-turso` Turso and `db-postgres` Postgres.
@@ -63,8 +73,9 @@ The crates, how a gateway picks them and the traits it implements with these vie
 
 ## Deliberate limits
 
-- **Nothing runs `db`'s SQL in a test.**
-- **`db-d1` tells `Constraint` apart by the error's text**, because D1 reports only a message.
+- **Unit tests run only SQLite's SQL**, through the tests of `crates/stores`.
+- **`db-d1`, `db-libsql` and `db-turso` tell `Unique` and `Reference` apart by the error's text** in `DatabaseError::from_sqlite_text`, because their clients report no code for it.
+- **A folder delete that meets a file added to it at the same moment fails whole as `Backend`**, and the same request succeeds when repeated.
 - **No driver serves Turso Cloud's Turso-engine databases**: they run under MVCC, which refuses FTS indexes, so their search components cannot migrate. Turso Cloud's libSQL databases use `db-libsql`.
 - **`db-turso` pins `turso` 0.9.0-pre.10, a pre-release**, because 0.8.4's FTS does not compile on stable Rust, and Turso's FTS index sits behind an experimental flag.
 - **`db-d1` binds and reads integers as JS numbers**, so it refuses an integer more than 2^53 from zero; a microsecond time stays within that until about the year 2255.

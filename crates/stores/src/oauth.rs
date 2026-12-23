@@ -109,3 +109,6 @@ impl OAuthStore for StoredOAuth {
         self.sql.oauth().revoke_account(account).await
     }
 }
+
+#[cfg(test)]
+mod tests;

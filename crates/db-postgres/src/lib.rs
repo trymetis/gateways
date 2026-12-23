@@ -251,14 +251,18 @@ impl<'a> FromSql<'a> for Cell {
 
 fn database_error(error: tokio_postgres::Error) -> DatabaseError {
     match error.code() {
-        Some(code) if code.code().starts_with("23") => {
+        Some(code @ (&SqlState::UNIQUE_VIOLATION | &SqlState::FOREIGN_KEY_VIOLATION)) => {
             let constraint = error.as_db_error().and_then(DbError::constraint);
             tracing::debug!(
                 code = code.code(),
                 constraint,
                 "a statement met a constraint"
             );
-            DatabaseError::Constraint
+            if code == &SqlState::UNIQUE_VIOLATION {
+                DatabaseError::Unique
+            } else {
+                DatabaseError::Reference
+            }
         }
         Some(
             code @ (&SqlState::T_R_SERIALIZATION_FAILURE

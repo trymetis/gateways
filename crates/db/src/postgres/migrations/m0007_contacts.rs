@@ -7,7 +7,7 @@ pub const MIGRATION: Migration = Migration::new(
     &[
         "CREATE TABLE contacts (
             seq BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-            account TEXT NOT NULL,
+            account TEXT NOT NULL REFERENCES accounts (id) ON DELETE CASCADE,
             id TEXT NOT NULL,
             version BIGINT NOT NULL,
             display_name TEXT NOT NULL,
@@ -24,11 +24,12 @@ pub const MIGRATION: Migration = Migration::new(
             account TEXT NOT NULL,
             contact TEXT NOT NULL,
             address TEXT NOT NULL,
-            PRIMARY KEY (account, contact, address)
+            PRIMARY KEY (account, contact, address),
+            FOREIGN KEY (account, contact) REFERENCES contacts (account, id) ON DELETE CASCADE
         )",
         "CREATE INDEX contact_emails_address ON contact_emails (account, address)",
         "CREATE TABLE contact_groups (
-            account TEXT NOT NULL,
+            account TEXT NOT NULL REFERENCES accounts (id) ON DELETE CASCADE,
             id TEXT NOT NULL,
             name TEXT NOT NULL,
             PRIMARY KEY (account, id),
@@ -38,7 +39,9 @@ pub const MIGRATION: Migration = Migration::new(
             account TEXT NOT NULL,
             contact TEXT NOT NULL,
             group_id TEXT NOT NULL,
-            PRIMARY KEY (account, contact, group_id)
+            PRIMARY KEY (account, contact, group_id),
+            FOREIGN KEY (account, contact) REFERENCES contacts (account, id) ON DELETE CASCADE,
+            FOREIGN KEY (account, group_id) REFERENCES contact_groups (account, id) ON DELETE CASCADE
         )",
         "CREATE INDEX contact_group_members_group ON contact_group_members (account, group_id)",
     ],

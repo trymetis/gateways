@@ -211,7 +211,7 @@ async fn an_upload_into_a_folder_deleted_meanwhile_is_refused() {
         drive
             .complete_upload(&account(), &upload.id, vec![part])
             .await,
-        Err(DriveError::NotFound)
+        Err(DriveError::UploadNotFound)
     ));
 }
 
@@ -261,4 +261,75 @@ async fn a_part_of_another_size_than_declared_names_both_sizes() {
         }
     }
     assert_eq!(found, [(5, 4), (5, 6)]);
+}
+
+#[tokio::test]
+async fn deleting_a_folder_removes_the_uploads_into_its_subfolders() {
+    let studio = Studio::open().await;
+    let drive = drive(&studio);
+    let outer = drive
+        .create_folder(&account(), None, id("Kiln"))
+        .await
+        .unwrap();
+    let inner = drive
+        .create_folder(&account(), Some(&outer.id), id("Logs"))
+        .await
+        .unwrap();
+    started(&drive, Some(inner.id.as_str())).await;
+    let (elsewhere, part) = started(&drive, None).await;
+    let before = studio.files();
+    drive.delete(&account(), &outer.id).await.unwrap();
+    let after = studio.files();
+    let mut left = Vec::new();
+    for table in ["drive_entries", "drive_uploads", "drive_upload_parts"] {
+        left.push(studio.rows(table).await);
+    }
+    assert_eq!((before, after, left), (2, 1, vec![0, 1, 1]));
+    drive
+        .complete_upload(&account(), &elsewhere.id, vec![part])
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_file_copied_out_of_a_deleted_folder_is_kept() {
+    let studio = Studio::open().await;
+    let drive = drive(&studio);
+    let folder = drive
+        .create_folder(&account(), None, id("Kiln"))
+        .await
+        .unwrap();
+    let (upload, part) = started(&drive, Some(folder.id.as_str())).await;
+    let file = drive
+        .complete_upload(&account(), &upload.id, vec![part])
+        .await
+        .unwrap();
+    let copy = drive
+        .copy(&account(), &file.id, None, Some(id("kept.txt")))
+        .await
+        .unwrap();
+    drive.delete(&account(), &folder.id).await.unwrap();
+    let kept = (studio.rows("drive_files").await, studio.files());
+    drive.delete(&account(), &copy.id).await.unwrap();
+    let gone = (studio.rows("drive_files").await, studio.files());
+    assert_eq!((kept, gone), ((1, 1), (0, 0)));
+}
+
+#[tokio::test]
+async fn purging_a_drive_removes_its_files_and_the_parts_of_its_uploads() {
+    let studio = Studio::open().await;
+    let drive = drive(&studio);
+    let (finished, part) = started(&drive, None).await;
+    drive
+        .complete_upload(&account(), &finished.id, vec![part])
+        .await
+        .unwrap();
+    started(&drive, None).await;
+    let before = studio.files();
+    drive.purge(&account()).await.unwrap();
+    let mut left = Vec::new();
+    for table in ["drive_entries", "drive_files", "drive_uploads"] {
+        left.push(studio.rows(table).await);
+    }
+    assert_eq!((before, studio.files(), left), (2, 0, vec![0, 0, 0]));
 }

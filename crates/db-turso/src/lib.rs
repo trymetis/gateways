@@ -34,10 +34,14 @@ impl TursoDatabase {
         Ok(Self { database })
     }
 
-    fn connection(&self) -> Result<Connection, DatabaseError> {
+    async fn connection(&self) -> Result<Connection, DatabaseError> {
         let connection = self.database.connect().map_err(database_error)?;
         connection
             .busy_timeout(BUSY_TIMEOUT)
+            .map_err(database_error)?;
+        connection
+            .pragma_update("foreign_keys", "ON")
+            .await
             .map_err(database_error)?;
         Ok(connection)
     }
@@ -50,7 +54,7 @@ impl Database for TursoDatabase {
     }
 
     async fn query(&self, statement: Statement) -> Result<Vec<Row>, DatabaseError> {
-        let connection = self.connection()?;
+        let connection = self.connection().await?;
         let mut found = connection
             .query(statement.sql.as_ref(), to_turso(statement.params))
             .await
@@ -68,7 +72,8 @@ impl Database for TursoDatabase {
     }
 
     async fn execute(&self, statement: Statement) -> Result<u64, DatabaseError> {
-        self.connection()?
+        self.connection()
+            .await?
             .execute(statement.sql.as_ref(), to_turso(statement.params))
             .await
             .map_err(database_error)
@@ -79,7 +84,8 @@ impl Database for TursoDatabase {
             .into_iter()
             .map(|statement| (statement.sql.into_owned(), to_turso(statement.params)));
         let results = self
-            .connection()?
+            .connection()
+            .await?
             .transactional_batch(steps, TransactionBehavior::Immediate)
             .await
             .map_err(database_error)?;
@@ -113,9 +119,13 @@ fn from_turso(value: TursoValue) -> Value {
 fn database_error(error: Error) -> DatabaseError {
     match error {
         Error::BatchStatementFailed { error, .. } => database_error(*error),
-        error @ Error::Constraint(_) => {
-            tracing::debug!(error = %Chain(&error), "a statement met a constraint");
-            DatabaseError::Constraint
+        Error::Constraint(text) => {
+            tracing::debug!(error = text, "a statement met a constraint");
+            DatabaseError::from_sqlite_text(&text).unwrap_or_else(|| {
+                DatabaseError::Backend(BackendError::new(TursoError::Turso(Error::Constraint(
+                    text,
+                ))))
+            })
         }
         error @ (Error::Busy(_) | Error::BusySnapshot(_)) => {
             tracing::debug!(error = %Chain(&error), "the database was busy");

@@ -11,13 +11,6 @@ pub const STATEMENTS: OAuthStatements = OAuthStatements {
     update_client: "UPDATE oauth_clients
         SET name = $2, domain = $3, redirect_uri = $4, push = $5, secret = $6
         WHERE id = $1",
-    delete_client_access: "DELETE FROM oauth_access_tokens
-        WHERE grant_id IN (SELECT id FROM oauth_grants WHERE client = $1)",
-    delete_client_refresh: "DELETE FROM oauth_refresh_tokens
-        WHERE grant_id IN (SELECT id FROM oauth_grants WHERE client = $1)",
-    delete_client_codes: "DELETE FROM oauth_codes WHERE client = $1",
-    delete_client_tokens: "DELETE FROM oauth_client_tokens WHERE client = $1",
-    delete_client_grants: "DELETE FROM oauth_grants WHERE client = $1",
     delete_client: "DELETE FROM oauth_clients WHERE id = $1",
     save_code: "INSERT INTO oauth_codes (code, client, account, scopes, redirect_uri, expires_at)
         VALUES ($1, $2, $3, $4, $5, $6)",
@@ -52,13 +45,7 @@ pub const STATEMENTS: OAuthStatements = OAuthStatements {
     revoke_access: "DELETE FROM oauth_access_tokens WHERE token = $1",
     revoke_refresh: "DELETE FROM oauth_refresh_tokens WHERE token = $1",
     revoke_client_token: "DELETE FROM oauth_client_tokens WHERE token = $1",
-    revoke_grant_access: "DELETE FROM oauth_access_tokens WHERE grant_id = $1",
-    revoke_grant_refresh: "DELETE FROM oauth_refresh_tokens WHERE grant_id = $1",
     revoke_grant: "DELETE FROM oauth_grants WHERE id = $1",
-    revoke_account_access: "DELETE FROM oauth_access_tokens
-        WHERE grant_id IN (SELECT id FROM oauth_grants WHERE account = $1)",
-    revoke_account_refresh: "DELETE FROM oauth_refresh_tokens
-        WHERE grant_id IN (SELECT id FROM oauth_grants WHERE account = $1)",
     revoke_account_codes: "DELETE FROM oauth_codes WHERE account = $1",
     revoke_account_grants: "DELETE FROM oauth_grants WHERE account = $1",
 };

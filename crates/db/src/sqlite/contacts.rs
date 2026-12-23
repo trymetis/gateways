@@ -47,10 +47,7 @@ pub const STATEMENTS: ContactStatements = ContactStatements {
         WHERE account = ?1 AND id IN (
             SELECT contact FROM contact_group_members WHERE account = ?1 AND group_id = ?2
         )",
-    clear_group: "DELETE FROM contact_group_members WHERE account = ?1 AND group_id = ?2",
     delete_group: "DELETE FROM contact_groups WHERE account = ?1 AND id = ?2",
-    purge_emails: "DELETE FROM contact_emails WHERE account = ?1",
-    purge_members: "DELETE FROM contact_group_members WHERE account = ?1",
     purge_groups: "DELETE FROM contact_groups WHERE account = ?1",
     purge: "DELETE FROM contacts WHERE account = ?1",
 };

@@ -32,8 +32,6 @@ pub const STATEMENTS: AccountStatements = AccountStatements {
         SELECT id, ?2, ?3 FROM accounts WHERE name = ?1 AND deleted = 0",
     delete: "UPDATE accounts SET deleted = 1, stamp = ?2
         WHERE name = ?1 AND deleted = 0 RETURNING id",
-    purge_codes: "DELETE FROM account_recovery_codes WHERE account = ?1",
-    purge_links: "DELETE FROM account_links WHERE account = ?1",
     purge_account: "DELETE FROM accounts WHERE id = ?1 AND deleted = 1",
     profile: "SELECT id, name, display_name, avatar, stamp FROM accounts WHERE id = ?1",
     set_display_name: "UPDATE accounts SET display_name = ?2 WHERE id = ?1",

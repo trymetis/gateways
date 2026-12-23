@@ -7,8 +7,8 @@ pub const MIGRATION: Migration = Migration::new(
     &[
         "CREATE TABLE subscriptions (
             id TEXT PRIMARY KEY,
-            client TEXT NOT NULL,
-            account TEXT NOT NULL,
+            client TEXT NOT NULL REFERENCES oauth_clients (id) ON DELETE CASCADE,
+            account TEXT NOT NULL REFERENCES accounts (id) ON DELETE CASCADE,
             resource TEXT NOT NULL,
             location TEXT NOT NULL,
             url TEXT NOT NULL,

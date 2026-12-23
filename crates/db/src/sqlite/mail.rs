@@ -77,8 +77,6 @@ pub const STATEMENTS: MailStatements = MailStatements {
         WHERE account = ?1 AND id IN (SELECT value FROM json_each(?2))",
     move_to: "UPDATE messages SET folder = ?3
         WHERE account = ?1 AND id IN (SELECT value FROM json_each(?2))",
-    delete_many_attachments: "DELETE FROM message_attachments
-        WHERE account = ?1 AND message IN (SELECT value FROM json_each(?2))",
     delete_many: "DELETE FROM messages
         WHERE account = ?1 AND id IN (SELECT value FROM json_each(?2))",
     keep_markers: "INSERT INTO deleted_messages (account, thread, date, deleted_at)
@@ -104,7 +102,7 @@ pub const STATEMENTS: MailStatements = MailStatements {
             SELECT 1 FROM json_each(messages.delivered_to) WHERE lower(value) = lower(?3)
         )",
     keep_delivery: "INSERT INTO pending_deliveries (account, provider_id, at, delivery)
-        VALUES (?1, ?2, ?3, ?4)
+        SELECT id, ?2, ?3, ?4 FROM accounts WHERE id = ?1
         ON CONFLICT (account, provider_id) DO UPDATE SET at = excluded.at, delivery = excluded.delivery
         WHERE excluded.at >= pending_deliveries.at",
     apply_delivery: "UPDATE messages SET delivery = (
@@ -121,6 +119,5 @@ pub const STATEMENTS: MailStatements = MailStatements {
         )",
     purge_deliveries: "DELETE FROM pending_deliveries WHERE account = ?1",
     raw_keys: "SELECT raw_key FROM messages WHERE account = ?1",
-    purge_attachments: "DELETE FROM message_attachments WHERE account = ?1",
     purge: "DELETE FROM messages WHERE account = ?1",
 };

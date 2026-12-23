@@ -180,9 +180,9 @@ fn changes(result: &D1Result) -> Result<u64, DatabaseError> {
 
 fn database_error(error: &worker::Error) -> DatabaseError {
     let text = error.to_string();
-    if text.contains("constraint failed") {
+    if let Some(constraint) = DatabaseError::from_sqlite_text(&text) {
         tracing::debug!(error = text, "a statement met a constraint");
-        DatabaseError::Constraint
+        constraint
     } else {
         failure(D1Error::D1(text))
     }

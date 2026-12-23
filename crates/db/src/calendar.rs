@@ -255,7 +255,7 @@ fn primary() -> Result<EventGroup, DatabaseError> {
 
 fn taken(error: DatabaseError) -> CalendarError {
     match error {
-        DatabaseError::Constraint => CalendarError::GroupTaken,
+        DatabaseError::Unique => CalendarError::GroupTaken,
         error => error.into(),
     }
 }
@@ -543,16 +543,14 @@ impl SqlCalendar<'_> {
     }
 
     pub async fn delete(&self, account: &AccountId, id: &EventId) -> Result<(), CalendarError> {
-        let statements = &self.sql.statements().calendar;
-        let params = vec![Value::from(account.as_str()), Value::from(id.as_str())];
-        let changed = self
+        let deleted = self
             .sql
-            .batch(vec![
-                Statement::new(statements.delete_series_attendees, params.clone()),
-                Statement::new(statements.delete_series, params),
-            ])
+            .execute(
+                self.sql.statements().calendar.delete_event,
+                vec![Value::from(account.as_str()), Value::from(id.as_str())],
+            )
             .await?;
-        if changed.get(1).copied().unwrap_or(0) == 0 {
+        if deleted == 0 {
             return Err(CalendarError::NotFound);
         }
         Ok(())
@@ -731,11 +729,11 @@ impl SqlCalendar<'_> {
         let changed = self
             .sql
             .batch(vec![
-                Statement::new(statements.delete_group, group()),
                 Statement::new(statements.clear_group, clearing),
+                Statement::new(statements.delete_group, group()),
             ])
             .await?;
-        if changed.first().copied().unwrap_or(0) == 0 {
+        if changed.last().copied().unwrap_or(0) == 0 {
             return Err(CalendarError::GroupNotFound);
         }
         Ok(events)
@@ -743,16 +741,9 @@ impl SqlCalendar<'_> {
 
     pub async fn purge(&self, account: &AccountId) -> Result<(), CalendarError> {
         let statements = &self.sql.statements().calendar;
-        self.sql
-            .batch(vec![
-                Statement::new(
-                    statements.purge_attendees,
-                    vec![Value::from(account.as_str())],
-                ),
-                Statement::new(statements.purge_groups, vec![Value::from(account.as_str())]),
-                Statement::new(statements.purge, vec![Value::from(account.as_str())]),
-            ])
-            .await?;
+        let batch = [statements.purge, statements.purge_groups]
+            .map(|sql| Statement::new(sql, vec![Value::from(account.as_str())]));
+        self.sql.batch(batch.to_vec()).await?;
         Ok(())
     }
 }

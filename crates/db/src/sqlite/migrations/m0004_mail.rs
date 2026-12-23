@@ -7,7 +7,7 @@ pub const MIGRATION: Migration = Migration::new(
     &[
         "CREATE TABLE messages (
             seq INTEGER PRIMARY KEY,
-            account TEXT NOT NULL,
+            account TEXT NOT NULL REFERENCES accounts (id),
             id TEXT NOT NULL,
             thread TEXT NOT NULL,
             thread_key TEXT,
@@ -58,17 +58,18 @@ pub const MIGRATION: Migration = Migration::new(
             content_id TEXT,
             inline INTEGER NOT NULL,
             size INTEGER NOT NULL,
-            PRIMARY KEY (account, message, id)
+            PRIMARY KEY (account, message, id),
+            FOREIGN KEY (account, message) REFERENCES messages (account, id) ON DELETE CASCADE
         ) STRICT",
         "CREATE TABLE pending_deliveries (
-            account TEXT NOT NULL,
+            account TEXT NOT NULL REFERENCES accounts (id) ON DELETE CASCADE,
             provider_id TEXT NOT NULL,
             at INTEGER NOT NULL,
             delivery TEXT NOT NULL,
             PRIMARY KEY (account, provider_id)
         ) STRICT",
         "CREATE TABLE deleted_messages (
-            account TEXT NOT NULL,
+            account TEXT NOT NULL REFERENCES accounts (id) ON DELETE CASCADE,
             thread TEXT NOT NULL,
             date INTEGER NOT NULL,
             deleted_at INTEGER NOT NULL

@@ -216,7 +216,7 @@ Workspace rules are in [AGENTS.md](../AGENTS.md), the crates in [architecture.md
   - `single` is one PUT: `{ url, headers, expiresAt }`. A drive answers it whenever one PUT fits its storage, and `parts` with one link per part beyond that.
   - `POST /v2/drive/uploads/{id}/complete` takes every part's number and ETag, and an empty `parts` for `single`, which has none; the gateway then checks that the file arrived with the declared size and answers `409` when it did not.
   - A part whose size differs from the declared one answers `400`, and a part over the size limit `413`.
-  - An upload refused with `409` because its name is taken stays open, so completing it again works once the name is free; one whose folder was deleted answers `404`.
+  - An upload refused with `409` because its name is taken stays open, so completing it again works once the name is free; deleting a folder ends the uploads into it, which then answer `404`.
   - `relay` gives a part size and count; Metis's server sends each part to `PUT /v2/drive/uploads/{id}/parts/{n}` with the account's token.
   - Lambda takes at most 6 MB per request and a Worker request at most 100 MB, so relay parts stay under those sizes; S3 takes one PUT of up to 5 GiB.
 - **A link works without a token**, because the browser never holds the gateway's token; a relay route takes the account's token, so only Metis's server uses it.

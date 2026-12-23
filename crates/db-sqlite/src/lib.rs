@@ -7,7 +7,7 @@ use async_trait::async_trait;
 use metis_gateway_contract::backend::{BackendError, Chain};
 use metis_gateway_db::{Database, DatabaseError, Row, Statement, Statements, Value};
 use rusqlite::types::Value as SqliteValue;
-use rusqlite::{Connection, ErrorCode, OpenFlags, TransactionBehavior, params_from_iter};
+use rusqlite::{Connection, ErrorCode, OpenFlags, TransactionBehavior, ffi, params_from_iter};
 use tokio::sync::Semaphore;
 use tokio::task::JoinError;
 
@@ -65,6 +65,9 @@ impl SqliteDatabase {
         }
         writer
             .pragma_update(None, "synchronous", "NORMAL")
+            .map_err(SqliteError::Open)?;
+        writer
+            .pragma_update(None, "foreign_keys", true)
             .map_err(SqliteError::Open)?;
         let flags = OpenFlags::SQLITE_OPEN_READ_ONLY
             | OpenFlags::SQLITE_OPEN_NO_MUTEX
@@ -230,12 +233,26 @@ fn from_sqlite(value: SqliteValue) -> Value {
 }
 
 fn database_error(error: rusqlite::Error) -> DatabaseError {
-    match error.sqlite_error_code() {
-        Some(ErrorCode::ConstraintViolation) => {
-            tracing::debug!(error = %Chain(&error), "a statement met a constraint");
-            DatabaseError::Constraint
+    match (
+        error.sqlite_error_code(),
+        error.sqlite_extended_error_code(),
+    ) {
+        (
+            _,
+            Some(
+                ffi::SQLITE_CONSTRAINT_UNIQUE
+                | ffi::SQLITE_CONSTRAINT_PRIMARYKEY
+                | ffi::SQLITE_CONSTRAINT_ROWID,
+            ),
+        ) => {
+            tracing::debug!(error = %Chain(&error), "a row was already there");
+            DatabaseError::Unique
         }
-        Some(ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked) => {
+        (_, Some(ffi::SQLITE_CONSTRAINT_FOREIGNKEY)) => {
+            tracing::debug!(error = %Chain(&error), "a reference was refused");
+            DatabaseError::Reference
+        }
+        (Some(ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked), _) => {
             tracing::debug!(error = %Chain(&error), "the database was busy");
             DatabaseError::Busy
         }

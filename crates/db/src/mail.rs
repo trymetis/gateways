@@ -787,10 +787,6 @@ impl SqlMail<'_> {
                     ],
                 ),
                 Statement::new(
-                    statements.delete_many_attachments,
-                    vec![Value::from(account.as_str()), ids_param(ids)],
-                ),
-                Statement::new(
                     statements.delete_many,
                     vec![Value::from(account.as_str()), ids_param(ids)],
                 ),
@@ -901,10 +897,6 @@ impl SqlMail<'_> {
             .collect::<Result<Vec<_>, _>>()?;
         self.sql
             .batch(vec![
-                Statement::new(
-                    statements.purge_attachments,
-                    vec![Value::from(account.as_str())],
-                ),
                 Statement::new(
                     statements.purge_deliveries,
                     vec![Value::from(account.as_str())],

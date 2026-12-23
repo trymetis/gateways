@@ -7,7 +7,7 @@ pub const MIGRATION: Migration = Migration::new(
     &[
         "CREATE TABLE changes (
             seq INTEGER PRIMARY KEY,
-            account TEXT NOT NULL,
+            account TEXT NOT NULL REFERENCES accounts (id) ON DELETE CASCADE,
             resource TEXT NOT NULL,
             item TEXT NOT NULL,
             kind TEXT NOT NULL,

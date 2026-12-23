@@ -8,12 +8,14 @@ use bytes::Bytes;
 use jiff::Timestamp;
 use metis_gateway_blob::BlobStore;
 use metis_gateway_blob_local::LocalBlobs;
+use metis_gateway_contract::account::{AccountIdentity, CREDENTIAL_STAMP_BYTES, CredentialStamp};
 use metis_gateway_contract::body::Body;
 use metis_gateway_contract::id::AccountId;
+use metis_gateway_contract::oauth::{Client, TokenHash};
 use metis_gateway_contract::platform::{
     OutboundRequest, OutboundResponse, Platform, PlatformError, Task,
 };
-use metis_gateway_db::{Component, Sql};
+use metis_gateway_db::{Component, Database, NewAccount, Sql, Statement};
 use metis_gateway_db_sqlite::SqliteDatabase;
 
 static STUDIOS: AtomicU64 = AtomicU64::new(0);
@@ -72,6 +74,7 @@ impl Studio {
         sql.migrate(
             &[
                 Component::Accounts,
+                Component::OAuth,
                 Component::Subscriptions,
                 Component::Changes,
                 Component::Mail,
@@ -83,6 +86,33 @@ impl Studio {
         )
         .await
         .unwrap();
+        for name in ["ana.rivas", "bo.tanaka"] {
+            sql.accounts()
+                .create(NewAccount {
+                    identity: AccountIdentity {
+                        id: id(&format!("account-{name}")),
+                        name: id(name),
+                        display_name: None,
+                    },
+                    password: None,
+                    stamp: CredentialStamp::new([7; CREDENTIAL_STAMP_BYTES]),
+                    created_at: NOW.parse().unwrap(),
+                })
+                .await
+                .unwrap();
+        }
+        sql.oauth()
+            .create_client(Client {
+                id: id("client-metis"),
+                name: id("Metis"),
+                domain: None,
+                redirect_uri: None,
+                push: true,
+                secret: TokenHash::new([9; 32]),
+                created_at: NOW.parse().unwrap(),
+            })
+            .await
+            .unwrap();
         Self {
             blobs: Arc::new(LocalBlobs::new(folder.join("blobs"))),
             platform: Arc::new(Bench::default()),
@@ -90,6 +120,32 @@ impl Studio {
             database,
             sql,
         }
+    }
+
+    pub async fn rows(&self, table: &str) -> i64 {
+        let count = Statement {
+            sql: format!("SELECT count(*) FROM {table}").into(),
+            params: Vec::new(),
+        };
+        self.database.query(count).await.unwrap()[0]
+            .integer(0)
+            .unwrap()
+    }
+
+    pub fn files(&self) -> usize {
+        let mut folders = vec![self.folder.join("blobs")];
+        let mut files = 0;
+        while let Some(folder) = folders.pop() {
+            for entry in std::fs::read_dir(folder).into_iter().flatten() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    folders.push(path);
+                } else {
+                    files += 1;
+                }
+            }
+        }
+        files
     }
 
     pub fn full_disk(&self) -> Arc<dyn BlobStore> {

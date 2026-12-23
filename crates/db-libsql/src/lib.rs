@@ -107,9 +107,13 @@ fn from_wire(value: WireValue) -> Value {
 fn database_error(error: Error) -> DatabaseError {
     match error {
         Error::BatchStatementFailed { error, .. } => database_error(*error),
-        error @ Error::Constraint(_) => {
-            tracing::debug!(error = %Chain(&error), "a statement met a constraint");
-            DatabaseError::Constraint
+        Error::Constraint(text) => {
+            tracing::debug!(error = text, "a statement met a constraint");
+            DatabaseError::from_sqlite_text(&text).unwrap_or_else(|| {
+                DatabaseError::Backend(BackendError::new(LibsqlError::Libsql(Error::Constraint(
+                    text,
+                ))))
+            })
         }
         error @ (Error::Busy(_) | Error::BusySnapshot(_)) => {
             tracing::debug!(error = %Chain(&error), "the database was busy");

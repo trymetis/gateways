@@ -119,7 +119,7 @@ impl SqlAccounts<'_> {
         }
         match self.sql.batch(batch).await {
             Ok(_) => Ok(()),
-            Err(DatabaseError::Constraint) => Err(AccountsError::AlreadyExists),
+            Err(DatabaseError::Unique) => Err(AccountsError::AlreadyExists),
             Err(error) => Err(error.into()),
         }
     }
@@ -312,13 +312,11 @@ impl SqlAccounts<'_> {
         if !deleted {
             return Err(AccountsError::NotDeleted);
         }
-        let id = Value::from(account.as_str());
         self.sql
-            .batch(vec![
-                Statement::new(statements.purge_codes, vec![id.clone()]),
-                Statement::new(statements.purge_links, vec![id.clone()]),
-                Statement::new(statements.purge_account, vec![id]),
-            ])
+            .execute(
+                statements.purge_account,
+                vec![Value::from(account.as_str())],
+            )
             .await?;
         Ok(account)
     }

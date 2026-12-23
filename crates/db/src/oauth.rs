@@ -78,7 +78,7 @@ impl SqlOAuth<'_> {
             .await
         {
             Ok(_) => Ok(()),
-            Err(DatabaseError::Constraint) => Err(OAuthStoreError::ClientExists),
+            Err(DatabaseError::Unique) => Err(OAuthStoreError::ClientExists),
             Err(error) => Err(error.into()),
         }
     }
@@ -116,25 +116,14 @@ impl SqlOAuth<'_> {
     }
 
     pub async fn delete_client(&self, id: &ClientId) -> Result<(), OAuthStoreError> {
-        let statements = &self.sql.statements().oauth;
-        let id = Value::from(id.as_str());
-        let changed = self
+        let deleted = self
             .sql
-            .batch(
-                [
-                    statements.delete_client_access,
-                    statements.delete_client_refresh,
-                    statements.delete_client_codes,
-                    statements.delete_client_tokens,
-                    statements.delete_client_grants,
-                    statements.delete_client,
-                ]
-                .into_iter()
-                .map(|sql| Statement::new(sql, vec![id.clone()]))
-                .collect(),
+            .execute(
+                self.sql.statements().oauth.delete_client,
+                vec![Value::from(id.as_str())],
             )
             .await?;
-        if !one(&changed, 5) {
+        if deleted == 0 {
             return Err(OAuthStoreError::ClientNotFound);
         }
         Ok(())
@@ -422,18 +411,10 @@ impl SqlOAuth<'_> {
     }
 
     pub async fn revoke_grant(&self, grant: &GrantId) -> Result<(), OAuthStoreError> {
-        let statements = &self.sql.statements().oauth;
-        let id = Value::from(grant.as_str());
         self.sql
-            .batch(
-                [
-                    statements.revoke_grant_access,
-                    statements.revoke_grant_refresh,
-                    statements.revoke_grant,
-                ]
-                .into_iter()
-                .map(|sql| Statement::new(sql, vec![id.clone()]))
-                .collect(),
+            .execute(
+                self.sql.statements().oauth.revoke_grant,
+                vec![Value::from(grant.as_str())],
             )
             .await?;
         Ok(())
@@ -445,8 +426,6 @@ impl SqlOAuth<'_> {
         self.sql
             .batch(
                 [
-                    statements.revoke_account_access,
-                    statements.revoke_account_refresh,
                     statements.revoke_account_codes,
                     statements.revoke_account_grants,
                 ]

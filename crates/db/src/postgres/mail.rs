@@ -77,8 +77,6 @@ pub const STATEMENTS: MailStatements = MailStatements {
         WHERE account = $1 AND id IN (SELECT value FROM jsonb_array_elements_text($2::text::jsonb))",
     move_to: "UPDATE messages SET folder = $3
         WHERE account = $1 AND id IN (SELECT value FROM jsonb_array_elements_text($2::text::jsonb))",
-    delete_many_attachments: "DELETE FROM message_attachments
-        WHERE account = $1 AND message IN (SELECT value FROM jsonb_array_elements_text($2::text::jsonb))",
     delete_many: "DELETE FROM messages
         WHERE account = $1 AND id IN (SELECT value FROM jsonb_array_elements_text($2::text::jsonb))",
     keep_markers: "INSERT INTO deleted_messages (account, thread, date, deleted_at)
@@ -112,7 +110,7 @@ pub const STATEMENTS: MailStatements = MailStatements {
             WHERE lower(known) = lower($3::text)
         )",
     keep_delivery: "INSERT INTO pending_deliveries (account, provider_id, at, delivery)
-        VALUES ($1, $2, $3, $4)
+        SELECT id, $2::text, $3::bigint, $4::text FROM accounts WHERE id = $1
         ON CONFLICT (account, provider_id) DO UPDATE SET at = excluded.at, delivery = excluded.delivery
         WHERE excluded.at >= pending_deliveries.at",
     apply_delivery: "UPDATE messages SET delivery = (
@@ -129,6 +127,5 @@ pub const STATEMENTS: MailStatements = MailStatements {
         )",
     purge_deliveries: "DELETE FROM pending_deliveries WHERE account = $1",
     raw_keys: "SELECT raw_key FROM messages WHERE account = $1",
-    purge_attachments: "DELETE FROM message_attachments WHERE account = $1",
     purge: "DELETE FROM messages WHERE account = $1",
 };

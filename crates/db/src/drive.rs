@@ -24,9 +24,21 @@ pub struct FileRef {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnfinishedUpload {
+    pub blob_key: String,
+    pub parts_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Freed {
+    pub files: Vec<String>,
+    pub uploads: Vec<UnfinishedUpload>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeletedEntry {
     pub location: EntryLocation,
-    pub freed: Vec<String>,
+    pub freed: Freed,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -128,9 +140,17 @@ fn entry_params(
     ])
 }
 
+fn unfinished(row: &Row) -> Result<UnfinishedUpload, DatabaseError> {
+    Ok(UnfinishedUpload {
+        blob_key: row.text(0)?,
+        parts_id: row.optional_text(1)?,
+    })
+}
+
 fn written(error: DatabaseError) -> DriveError {
     match error {
-        DatabaseError::Constraint => DriveError::NameTaken,
+        DatabaseError::Unique => DriveError::NameTaken,
+        DatabaseError::Reference => DriveError::NotFound,
         error => error.into(),
     }
 }
@@ -433,16 +453,24 @@ impl SqlDrive<'_> {
                 ],
             )
             .await?;
-        let mut batch = vec![Statement::new(
-            statements.delete_entries,
-            vec![Value::from(account.as_str()), Value::from(json_list(&ids))],
-        )];
-        let mut freed = Vec::new();
+        let entries = || vec![Value::from(account.as_str()), Value::from(json_list(&ids))];
+        let uploads = self
+            .sql
+            .query(statements.folder_uploads, entries())
+            .await?
+            .iter()
+            .map(unfinished)
+            .collect::<Result<_, _>>()?;
+        let mut batch = vec![
+            Statement::new(statements.delete_folder_uploads, entries()),
+            Statement::new(statements.delete_entries, entries()),
+        ];
+        let mut files = Vec::new();
         for row in &references {
             let file = row.text(0)?;
             let dropped = released.get(&file).copied().unwrap_or(0);
             if row.integer(2)? <= dropped {
-                freed.push(row.text(1)?);
+                files.push(row.text(1)?);
                 batch.push(Statement::new(
                     statements.delete_file,
                     vec![Value::from(account.as_str()), Value::from(file)],
@@ -464,7 +492,7 @@ impl SqlDrive<'_> {
                 id: root.id,
                 parent: root.parent,
             },
-            freed,
+            freed: Freed { files, uploads },
         })
     }
 
@@ -558,7 +586,11 @@ impl SqlDrive<'_> {
                     Value::from(part.etag.as_str()),
                 ],
             )
-            .await?;
+            .await
+            .map_err(|error| match error {
+                DatabaseError::Reference => DriveError::UploadNotFound,
+                error => error.into(),
+            })?;
         Ok(())
     }
 
@@ -622,13 +654,6 @@ impl SqlDrive<'_> {
                     entry_params(account, &created, Some(file_id))?,
                 ),
                 Statement::new(
-                    statements.delete_parts,
-                    vec![
-                        Value::from(account.as_str()),
-                        Value::from(upload_id.as_str()),
-                    ],
-                ),
-                Statement::new(
                     statements.delete_upload,
                     vec![
                         Value::from(account.as_str()),
@@ -641,20 +666,26 @@ impl SqlDrive<'_> {
         Ok(created)
     }
 
-    pub async fn purge(&self, account: &AccountId) -> Result<Vec<String>, DriveError> {
+    pub async fn purge(&self, account: &AccountId) -> Result<Freed, DriveError> {
         let statements = &self.sql.statements().drive;
         let id = Value::from(account.as_str());
-        let keys = self
+        let files = self
             .sql
-            .query(statements.blob_keys, vec![id.clone()])
+            .query(statements.file_keys, vec![id.clone()])
             .await?
             .iter()
             .map(|row| row.text(0))
-            .collect::<Result<Vec<_>, _>>()?;
+            .collect::<Result<_, _>>()?;
+        let uploads = self
+            .sql
+            .query(statements.unfinished_uploads, vec![id.clone()])
+            .await?
+            .iter()
+            .map(unfinished)
+            .collect::<Result<_, _>>()?;
         self.sql
             .batch(
                 [
-                    statements.purge_parts,
                     statements.purge_uploads,
                     statements.purge_entries,
                     statements.purge_files,
@@ -664,7 +695,7 @@ impl SqlDrive<'_> {
                 .collect(),
             )
             .await?;
-        Ok(keys)
+        Ok(Freed { files, uploads })
     }
 }
 

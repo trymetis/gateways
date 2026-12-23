@@ -17,7 +17,7 @@ use metis_gateway_contract::id::{AccountId, EntryId, UploadId};
 use metis_gateway_contract::page::{Cursor, Limit, Page};
 use metis_gateway_contract::platform::Platform;
 use metis_gateway_contract::search::SearchQuery;
-use metis_gateway_db::{Sql, StoredUpload};
+use metis_gateway_db::{Freed, Sql, StoredUpload};
 
 use crate::ids;
 use crate::settings::DriveSettings;
@@ -143,8 +143,22 @@ impl StoredDrive {
             .unwrap_or(Timestamp::MAX)
     }
 
-    async fn forget(&self, keys: Vec<String>) -> Result<(), DriveError> {
-        let keys = keys.into_iter().map(key).collect::<Result<Vec<_>, _>>()?;
+    async fn forget(&self, freed: Freed) -> Result<(), DriveError> {
+        let mut keys = freed
+            .files
+            .into_iter()
+            .map(key)
+            .collect::<Result<Vec<_>, _>>()?;
+        for upload in freed.uploads {
+            let key = key(upload.blob_key)?;
+            if let Some(parts) = upload.parts_id {
+                self.blobs
+                    .abort_parts(&key, &PartsId::new(parts))
+                    .await
+                    .map_err(blob)?;
+            }
+            keys.push(key);
+        }
         self.blobs.delete(&keys).await.map_err(blob)?;
         tracing::debug!(files = keys.len(), "drive files were deleted");
         Ok(())
@@ -434,8 +448,8 @@ impl Drive for StoredDrive {
     }
 
     async fn purge(&self, account: &AccountId) -> Result<(), DriveError> {
-        let keys = self.sql.drive().purge(account).await?;
-        self.forget(keys).await
+        let freed = self.sql.drive().purge(account).await?;
+        self.forget(freed).await
     }
 }
 

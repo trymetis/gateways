@@ -18,12 +18,12 @@ pub const MIGRATION: Migration = Migration::new(
             created_at INTEGER NOT NULL
         ) STRICT",
         "CREATE TABLE account_recovery_codes (
-            account TEXT NOT NULL,
+            account TEXT NOT NULL REFERENCES accounts (id) ON DELETE CASCADE,
             hash BLOB NOT NULL,
             PRIMARY KEY (account, hash)
         ) STRICT",
         "CREATE TABLE account_links (
-            account TEXT NOT NULL,
+            account TEXT NOT NULL REFERENCES accounts (id) ON DELETE CASCADE,
             hash BLOB NOT NULL,
             expires_at INTEGER NOT NULL,
             PRIMARY KEY (account, hash)

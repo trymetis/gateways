@@ -81,8 +81,10 @@ impl Statement {
 
 #[derive(Debug, thiserror::Error)]
 pub enum DatabaseError {
-    #[error("a row conflicts with a unique key or a reference")]
-    Constraint,
+    #[error("a row conflicts with a unique key")]
+    Unique,
+    #[error("a row names one that does not exist, or is still named by another")]
+    Reference,
     #[error("the database is busy with another writer")]
     Busy,
     #[error("column {index} does not hold {expected}")]
@@ -94,6 +96,19 @@ pub enum DatabaseError {
     Stored(&'static str),
     #[error(transparent)]
     Backend(#[from] BackendError),
+}
+
+impl DatabaseError {
+    #[must_use]
+    pub fn from_sqlite_text(text: &str) -> Option<Self> {
+        if text.contains("UNIQUE constraint failed") {
+            Some(Self::Unique)
+        } else if text.contains("FOREIGN KEY constraint failed") {
+            Some(Self::Reference)
+        } else {
+            None
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]

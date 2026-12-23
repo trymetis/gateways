@@ -44,12 +44,7 @@ pub const STATEMENTS: CalendarStatements = CalendarStatements {
             group_slug = (SELECT slug FROM calendar_groups WHERE account = $1 AND slug = $21)
         WHERE account = $1 AND id = $2",
     delete_attendees: "DELETE FROM calendar_attendees WHERE account = $1 AND event = $2",
-    delete_series_attendees: "DELETE FROM calendar_attendees
-        WHERE account = $1 AND event IN (
-            SELECT id FROM calendar_events WHERE account = $1 AND (id = $2 OR series = $2)
-        )",
-    delete_series: "DELETE FROM calendar_events
-        WHERE account = $1 AND (id = $2 OR series = $2)",
+    delete_event: "DELETE FROM calendar_events WHERE account = $1 AND (id = $2 OR series = $2)",
     respond: "UPDATE calendar_attendees SET response = $4
         WHERE account = $1 AND event = $2 AND lower(email) = lower($3)",
     touch: "UPDATE calendar_events SET updated_at = $3
@@ -75,6 +70,5 @@ pub const STATEMENTS: CalendarStatements = CalendarStatements {
         WHERE account = $1 AND group_slug = $2",
     delete_group: "DELETE FROM calendar_groups WHERE account = $1 AND slug = $2",
     purge_groups: "DELETE FROM calendar_groups WHERE account = $1",
-    purge_attendees: "DELETE FROM calendar_attendees WHERE account = $1",
     purge: "DELETE FROM calendar_events WHERE account = $1",
 };
