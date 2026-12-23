@@ -1,0 +1,3 @@
+{% if let Some(wait) = wait %}<p class="flex items-start gap-1.5 text-xs text-error [&_.icon]:mt-[0.15rem] [&_.icon]:size-3.5">{% include "icons/circle-alert.svg" %}<span>Too many failed attempts. Try again <time datetime="{{ wait.at }}" data-until>{{ wait.after }}</time>.</span></p>
+{% endif %}{% if let Some(error) = error %}<p class="flex items-start gap-1.5 text-xs text-error [&_.icon]:mt-[0.15rem] [&_.icon]:size-3.5">{% include "icons/circle-alert.svg" %}<span>{{ error }}</span></p>
+{% endif %}

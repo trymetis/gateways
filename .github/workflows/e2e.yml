@@ -52,6 +52,9 @@ jobs:
       - name: Generate the gateway's keys
         run: .github/scripts/e2e-keys.sh
 
+      - name: Install Tailwind CSS
+        run: .github/scripts/tailwind.sh
+
       - name: Build the runner and the locals
         run: cargo build --locked -p metis-gateway-e2e --bins
 

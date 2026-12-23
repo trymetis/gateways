@@ -15,6 +15,7 @@
 ## 3. Toolchain and verifying
 
 - **One pinned stable toolchain in `rust-toolchain.toml`; rustup installs it on first use, and it changes only on request** ([toolchain.md](agent-docs/toolchain.md)).
+- **Building a gateway needs Tailwind CSS at a pinned version; `.github/scripts/tailwind.sh` installs it once** ([toolchain.md](agent-docs/toolchain.md)).
 - **After a change to Rust code, run these five and fix what they report**; `cargo test -p <crate>` is the fast loop. The comment gate passes when it prints nothing.
 
 ```bash

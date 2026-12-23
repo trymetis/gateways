@@ -49,3 +49,11 @@ futures-executor.workspace = true
 proptest.workspace = true
 tower = { version = "0.5.3", features = ["util"] }
 tracing-subscriber.workspace = true
+
+[build-dependencies]
+askama_parser = "0.16.1"
+oxc_allocator = "0.164.0"
+oxc_codegen = "0.164.0"
+oxc_mangler = "0.164.0"
+oxc_minifier = "0.164.0"
+oxc_parser = "0.164.0"

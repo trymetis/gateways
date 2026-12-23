@@ -1,0 +1,27 @@
+{% extends "layout.html" %}
+{% block title %}Allow access{% endblock %}
+{% block heading %}Allow {{ client_name }}?{% endblock %}
+{% block lead %}{{ client_name }} wants access to your account{% endblock %}
+{% block style %}{{ crate::pages::styles::CONSENT|safe }}{% endblock %}
+{% block body %}
+<div class="flex flex-col gap-3">
+<div class="outlined border-border rounded-xl bg-background px-5 py-4">
+<ul class="flex list-none flex-col gap-3 p-0">
+{% for item in access %}{% let icon = item.icon %}<li class="flex items-start gap-3"><span class="outlined border-border flex size-8 shrink-0 items-center justify-center rounded-lg bg-panel text-muted">{% include "partials/icon.html" %}</span><span><strong class="block text-sm strong">{{ item.title }}</strong><small class="block text-xs text-muted">{{ item.detail }}</small></span></li>
+{% endfor %}</ul>
+</div>
+<form method="post" action="/oauth/authorize">
+<input type="hidden" name="consent" value="{{ consent }}">
+<div class="flex gap-3">
+<button class="press sinks waits focus-ring action outlined border-border flex-1 bg-background text-foreground hover:bg-panel" name="action" value="deny">Deny</button>
+<button class="press sinks waits focus-ring action flex-1 outlined border-primary bg-primary text-on-primary hover:opacity-90" name="action" value="allow">Allow</button>
+</div>
+</form>
+<p class="text-xs text-muted">Either way, you go back to <span class="mono">{{ back_to }}</span>.</p>
+<form class="mt-2 flex items-center justify-between gap-3 text-xs" method="post" action="/oauth/authorize">
+{% include "partials/authorize_fields.html" %}
+<span class="text-xs text-muted">Signed in as <strong class="strong text-foreground">{{ email }}</strong></span>
+<button class="press waits focus-ring rounded-sm plain p-0 text-xs text-muted underline-offset-4 hover:text-foreground hover:underline" name="action" value="switch">Use another account</button>
+</form>
+</div>
+{% endblock %}

@@ -115,6 +115,12 @@ The `/v2` contract is in [contract.md](contract.md), the `Sql*` structs and migr
 - **Publishing a `gateway-resend` release as a full release pushes its images** (`.github/workflows/images.yml`): each `ghcr.io/<owner>/metis-gateway-resend:v<version>-<db>-<blob>` holds amd64 and arm64, built from the release's own binaries with no compiling, so nothing reaches GHCR before the release is public and no tag exists per architecture.
 - **CI runs the five checks, clippy for every resend and SES feature combination, and the wasm build on every push to `main` and every pull request** (`.github/workflows/ci.yml`).
 - **The spec comes from `ApiDoc` through the `openapi` binary**; its rules are in [contract.md](contract.md).
+- **Each page carries only its own CSS, which `crates/api/build.rs` has Tailwind CSS write into `OUT_DIR`** from the classes of the page's template and of every template it extends or includes.
+  - Every file in `crates/api/templates/pages/` is a page; `build.rs` writes a constant of that name into `pages::styles`, which the page's `style` block embeds.
+  - The build reads the templates with `askama_parser`, kept at `askama`'s version, and hands Tailwind the class names, because its own scan of a template takes words such as `block` for classes.
+  - `crates/api/templates/tailwind.css` is Tailwind's input, with the colours and the few classes of our own; a class attribute holds no template expression.
+  - Tailwind ignores a class it does not know, so a test checks that every class on a page has a rule.
+- **`build.rs` minifies `crates/api/templates/page.js` with oxc into `pages::JS`**, which every page embeds and the page policy allows by its hash.
 - **The committed `crates/api/pages/` comes from the `pages` binary, and its tests fail when a file differs from its template**, so a template change regenerates them with `cargo run -p metis-gateway-api --bin pages`.
 - **A crate takes a dependency, a workspace crate included, with the first code that uses it.** Cargo warns on an unused dependency, and the clippy check turns that output into noise.
 

@@ -13,12 +13,16 @@ use metis_gateway_contract::backend::Chain;
 use metis_gateway_contract::oauth::Scope;
 use sha2::{Digest, Sha256};
 
-pub const SCRIPT: &str = include_str!("../templates/page.js");
+pub mod styles {
+    include!(concat!(env!("OUT_DIR"), "/styles.rs"));
+}
+
+pub const JS: &str = include_str!(concat!(env!("OUT_DIR"), "/page.js"));
 
 static POLICY: LazyLock<Option<HeaderValue>> = LazyLock::new(|| {
     HeaderValue::from_str(&format!(
         "default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-{}'; font-src 'self'; frame-ancestors 'none'",
-        STANDARD.encode(Sha256::digest(SCRIPT))
+        STANDARD.encode(Sha256::digest(JS))
     ))
     .ok()
 });
@@ -116,7 +120,7 @@ impl Permission {
 }
 
 #[derive(Debug, Template)]
-#[template(path = "sign_in.html")]
+#[template(path = "pages/sign_in.html")]
 pub struct SignInPage<'a> {
     pub domain: &'a str,
     pub client_name: &'a str,
@@ -130,7 +134,7 @@ pub struct SignInPage<'a> {
 }
 
 #[derive(Debug, Template)]
-#[template(path = "consent.html")]
+#[template(path = "pages/consent.html")]
 pub struct ConsentPage<'a> {
     pub client_name: &'a str,
     pub email: &'a str,
@@ -144,7 +148,7 @@ pub struct ConsentPage<'a> {
 }
 
 #[derive(Debug, Template)]
-#[template(path = "password.html")]
+#[template(path = "pages/password.html")]
 pub struct PasswordPage<'a> {
     pub domain: &'a str,
     pub error: Option<&'a str>,
@@ -157,7 +161,7 @@ pub struct PasswordPage<'a> {
 }
 
 #[derive(Debug, Template)]
-#[template(path = "codes.html")]
+#[template(path = "pages/codes.html")]
 pub struct CodesPage<'a> {
     pub account: &'a str,
     pub codes: Vec<String>,
@@ -165,7 +169,7 @@ pub struct CodesPage<'a> {
 }
 
 #[derive(Debug, Template)]
-#[template(path = "message.html")]
+#[template(path = "pages/message.html")]
 pub struct MessagePage<'a> {
     pub icon: Icon,
     pub title: &'a str,

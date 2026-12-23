@@ -306,10 +306,9 @@ fn an_expired_consent_shows_the_clock_above_its_message() {
         (
             answer.status.as_u16(),
             html.contains("Sign-in expired"),
-            html.contains(r#"<span class="badge"><svg class="icon""#),
-            html.contains(r#"<path d="M12 6v6l4 2"/>"#),
+            html.contains("<path d=\"M12 6v6l4 2\"/></svg></span>\n<h1 "),
         ),
-        (400, true, true, true)
+        (400, true, true)
     );
 }
 

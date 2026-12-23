@@ -1,0 +1,7 @@
+{% extends "layout.html" %}
+{% block title %}{{ title }}{% endblock %}
+{% block mono_font %}{% endblock %}
+{% block style %}{{ crate::pages::styles::MESSAGE|safe }}{% endblock %}
+{% block mark %}<span class="mx-auto mb-4 flex size-12 items-center justify-center rounded-2xl bg-soft-strong text-foreground [&_.icon]:size-6">{% include "partials/icon.html" %}</span>{% endblock %}
+{% block heading %}{{ title }}{% endblock %}
+{% block lead %}{{ text }}{% endblock %}

@@ -58,6 +58,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      - name: Install Tailwind CSS
+        run: .github/scripts/tailwind.sh
+
       - name: Install musl
         run: |
           sudo apt-get update
@@ -86,6 +89,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Tailwind CSS
+        run: .github/scripts/tailwind.sh
 
       - name: Install worker-build
         run: cargo install worker-build --version 0.9.0 --locked

@@ -1,0 +1,21 @@
+{% extends "layout.html" %}
+{% block title %}Password set{% endblock %}
+{% block heading %}Your password is set{% endblock %}
+{% block lead %}Save these recovery codes. Each sets a new password once, and they are not shown again.{% endblock %}
+{% block style %}{{ crate::pages::styles::CODES|safe }}{% endblock %}
+{% block body %}
+<div class="flex flex-col gap-3">
+{% if apps_kept %}<p class="flex items-start gap-1.5 text-xs text-error [&_.icon]:mt-[0.15rem] [&_.icon]:size-3.5">{% include "icons/circle-alert.svg" %}<span>Your connected apps could not be signed out. To try again, set your password again with one of these codes.</span></p>
+{% endif %}<div class="rounded-xl outlined border-soft-border bg-soft p-4">
+<p class="text-xs [font-weight:600]">Recovery codes for {{ account }}</p>
+<ul class="mono mt-3 grid list-none grid-cols-2 gap-x-6 gap-y-1.5 p-0 text-[0.8125rem] max-[340px]:grid-cols-1 [&_code]:[font:inherit] [&_code]:[letter-spacing:0.04em]" data-codes data-account="{{ account }}">
+{% for code in codes %}<li><code>{{ code }}</code></li>
+{% endfor %}</ul>
+<div class="mt-4 flex gap-2">
+<button class="press sinks focus-ring swaps inline-flex items-center gap-1.5 rounded-lg outlined border-soft-border bg-transparent px-3 py-[0.3rem] text-[0.8rem] strong text-foreground hover:bg-soft-strong [&_.icon]:size-3.5" type="button" data-download hidden>{% include "icons/download.svg" %}Download .txt</button>
+<button class="press sinks focus-ring swaps inline-flex items-center gap-1.5 rounded-lg outlined border-soft-border bg-transparent px-3 py-[0.3rem] text-[0.8rem] strong text-foreground hover:bg-soft-strong [&_.icon]:size-3.5" type="button" data-copy hidden>{% include "icons/copy.svg" %}{% include "icons/check.svg" %}<span>Copy</span></button>
+</div>
+</div>
+<p class="text-xs text-muted">You can close this page and sign in from your app.</p>
+</div>
+{% endblock %}

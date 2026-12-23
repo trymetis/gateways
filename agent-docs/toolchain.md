@@ -10,6 +10,7 @@ The everyday commands and the dependency rules are in [AGENTS.md](../AGENTS.md).
 | Toolchain pin           | `rust-toolchain.toml` → `channel`, `components`, `targets`, `profile`                      |
 | Workspace settings      | `Cargo.toml` → `[workspace.package]`                                                       |
 | Workspace lints         | `Cargo.toml` → `[workspace.lints.rust]`, `[workspace.lints.clippy]`; each crate's `[lints]` |
+| Tailwind CSS pin        | `crates/api/tailwind-version`; installed by `.github/scripts/tailwind.sh`                 |
 | Formatting              | `rustfmt.toml`                                                                            |
 | Comment gate            | the `rg` line in [AGENTS.md](../AGENTS.md) §3                                             |
 | Licences and advisories | `deny.toml` → `[graph]`, `[advisories]`, `[licenses]`                                     |
@@ -19,6 +20,9 @@ The everyday commands and the dependency rules are in [AGENTS.md](../AGENTS.md).
 - **The toolchain is one exact stable release, never the floating `stable` channel**, with `rustfmt` and `clippy` on the minimal profile, so every machine and CI build with the same compiler and lints.
   - A toolchain update changes `channel` in `rust-toolchain.toml` and every CI toolchain step in one change, and fixes what the lints report in the same change.
 - **The toolchain carries the `wasm32-unknown-unknown` target**, which the Cloudflare Worker builds for; `deny.toml`'s `[graph]` lists it with the glibc Linux targets and the musl ones the SES release builds for.
+- **Building `crates/api`, and so every gateway, needs the Tailwind CSS command line at the version `crates/api/tailwind-version` names**; `.github/scripts/tailwind.sh` installs it into Cargo's `bin` folder as `tailwindcss-<version>` after checking its checksum, unless the `PATH` already has it.
+  - `build.rs` downloads nothing, so a build works offline and runs no program nobody installed; without the tool it stops and names the script.
+  - A version update changes `tailwind-version` and regenerates `crates/api/pages/`.
 - **Every crate takes the workspace's package fields and lints** (`edition.workspace = true` and the rest, `[lints] workspace = true`), so no crate sets its own edition, licence or lint level.
   - A library crate sets no `version`, so Cargo reads it as `0.0.0`; each gateway crate sets its own ([architecture.md](architecture.md)).
 - **`unsafe_code` is forbidden and `clippy::pedantic` and `clippy::nursery` are denied in the workspace, with these also set**:

@@ -69,3 +69,25 @@ fn the_page_policy_allows_the_script_the_page_carries() {
     );
     assert!(policy.contains(&served), "{policy}");
 }
+
+#[test]
+fn minifying_the_script_drops_none_of_its_behaviours() {
+    let dropped: Vec<&str> = [
+        "time[data-until]",
+        "setInterval",
+        "[data-reveal]",
+        "Hide password",
+        "submit",
+        "pageshow",
+        "[data-codes]",
+        "[data-download]",
+        "recovery-codes.txt",
+        "[data-copy]",
+        "writeText",
+        "Copied",
+    ]
+    .into_iter()
+    .filter(|behaviour| !super::JS.contains(behaviour))
+    .collect();
+    assert_eq!(dropped, Vec::<&str>::new());
+}

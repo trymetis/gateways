@@ -28,6 +28,9 @@ jobs:
       - name: Formatting
         run: cargo fmt --all --check
 
+      - name: Install Tailwind CSS
+        run: .github/scripts/tailwind.sh
+
       - name: Lints
         run: cargo clippy --workspace --all-targets -- -D warnings
 
@@ -56,6 +59,9 @@ jobs:
         with:
           key: ${{ matrix.gateway }}-${{ matrix.db }}-${{ matrix.blob }}
 
+      - name: Install Tailwind CSS
+        run: .github/scripts/tailwind.sh
+
       - name: Lints for ${{ matrix.gateway }} on ${{ matrix.db }} and ${{ matrix.blob }}
         run: >
           cargo clippy -p metis-gateway-${{ matrix.gateway }} --all-targets
@@ -70,6 +76,9 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: wasm
+
+      - name: Install Tailwind CSS
+        run: .github/scripts/tailwind.sh
 
       - name: Lints for the Worker
         run: cargo clippy -p metis-gateway-cloudflare --target wasm32-unknown-unknown -- -D warnings

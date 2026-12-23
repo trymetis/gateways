@@ -1,3 +1,0 @@
-{% if let Some(wait) = wait %}<p class="error">{% include "icons/circle-alert.svg" %}<span>Too many failed attempts. Try again <time datetime="{{ wait.at }}" data-until>{{ wait.after }}</time>.</span></p>
-{% endif %}{% if let Some(error) = error %}<p class="error">{% include "icons/circle-alert.svg" %}<span>{{ error }}</span></p>
-{% endif %}
