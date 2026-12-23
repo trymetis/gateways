@@ -1040,6 +1040,7 @@ fn message_of(stored: &StoredMessage) -> Result<Message, MailError> {
             })
             .collect(),
         received_at: stored.placement.received_at,
+        delivered_to: stored.placement.delivered_to.clone(),
         message_id_header: parsed.message_id_header,
         unsubscribe: parsed.unsubscribe,
         delivery: None,
@@ -1064,6 +1065,7 @@ impl FakeMail {
                     read: false,
                     starred: false,
                     received_at: None,
+                    delivered_to: Vec::new(),
                 },
                 provider_id: None,
             });
@@ -1458,6 +1460,27 @@ impl Mail for FakeMail {
             size: Some(u64::try_from(found.bytes.len()).unwrap()),
             body: body_of(found.bytes.clone()),
         })
+    }
+
+    async fn add_delivered_to(
+        &self,
+        account: &AccountId,
+        message: &MessageId,
+        address: &EmailAddress,
+    ) -> Result<(), MailError> {
+        self.with(|state| {
+            let known = state
+                .messages
+                .iter_mut()
+                .find(|stored| &stored.account == account && &stored.id == message)
+                .map(|stored| &mut stored.placement.delivered_to);
+            if let Some(known) = known
+                && !known.iter().any(|known| known.is_same_mailbox(address))
+            {
+                known.push(address.clone());
+            }
+        });
+        Ok(())
     }
 
     async fn record_delivery(

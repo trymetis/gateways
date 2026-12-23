@@ -6,7 +6,7 @@ use jiff::Timestamp;
 use jiff::civil::Date;
 use strum::{EnumString, IntoStaticStr};
 
-use crate::address::{HeaderText, Mailbox};
+use crate::address::{EmailAddress, HeaderText, Mailbox};
 use crate::backend::BackendError;
 use crate::body::{Blob, MediaType};
 use crate::bounded::Bounded;
@@ -185,6 +185,7 @@ pub struct Message {
     pub body: MessageBody,
     pub attachments: Vec<StoredAttachment>,
     pub received_at: Option<Timestamp>,
+    pub delivered_to: Vec<EmailAddress>,
     pub message_id_header: Option<MessageIdHeader>,
     pub unsubscribe: Option<Unsubscribe>,
     pub delivery: Option<Delivery>,
@@ -208,6 +209,7 @@ pub struct Placement {
     pub read: bool,
     pub starred: bool,
     pub received_at: Option<Timestamp>,
+    pub delivered_to: Vec<EmailAddress>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -254,6 +256,7 @@ pub enum MailTerm {
     From(SearchText),
     To(SearchText),
     Cc(SearchText),
+    DeliveredTo(SearchText),
     Subject(SearchText),
     Body(SearchText),
     Filename(SearchText),
@@ -270,6 +273,7 @@ search_rules! {
     "from" => text From,
     "to" => text To,
     "cc" => text Cc,
+    "deliveredto" => text DeliveredTo,
     "subject" => text Subject,
     "body" => text Body,
     "filename" => text Filename,
@@ -400,6 +404,12 @@ pub trait Mail: Send + Sync {
         id: &MessageId,
         attachment: &AttachmentId,
     ) -> Result<Blob, MailError>;
+    async fn add_delivered_to(
+        &self,
+        account: &AccountId,
+        id: &MessageId,
+        address: &EmailAddress,
+    ) -> Result<(), MailError>;
     async fn record_delivery(
         &self,
         account: &AccountId,

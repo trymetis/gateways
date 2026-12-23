@@ -5,7 +5,9 @@ use metis_gateway_contract::account::{AccountName, AccountsError};
 use metis_gateway_contract::address::EmailAddress;
 use metis_gateway_contract::backend::Chain;
 use metis_gateway_contract::id::{AccountId, MessageId};
-use metis_gateway_contract::mail::{Folder, MailError, Placement, parse_mail};
+use metis_gateway_contract::mail::{
+    Folder, Mail, MailError, MessageIdHeader, Placement, parse_mail,
+};
 
 use super::created;
 use crate::error::ApiError;
@@ -57,7 +59,9 @@ async fn recipient(
     {
         return Ok(None);
     }
-    let Ok(name) = address.local().parse::<AccountName>() else {
+    let local = address.local();
+    let name = local.split_once('+').map_or(local, |(name, _)| name);
+    let Ok(name) = name.parse::<AccountName>() else {
         return Ok(None);
     };
     let Some(account) = gateway.accounts.find(&name).await? else {
@@ -89,6 +93,23 @@ pub async fn unstored(
     Ok(false)
 }
 
+async fn already_stored(
+    store: &dyn Mail,
+    account: &AccountId,
+    provider_id: Option<&str>,
+    header: Option<&MessageIdHeader>,
+) -> Result<Option<MessageId>, MailError> {
+    if let Some(provider_id) = provider_id
+        && let Some(known) = store.find_by_provider_id(account, provider_id).await?
+    {
+        return Ok(Some(known));
+    }
+    match header {
+        Some(header) => store.find_received(account, header).await,
+        None => Ok(None),
+    }
+}
+
 pub async fn ingest(
     gateway: &Arc<Gateway>,
     incoming: Incoming,
@@ -102,7 +123,7 @@ pub async fn ingest(
         Verdict::Spam => Folder::Spam,
     };
     let mut report = IngestReport::default();
-    let mut seen: Vec<AccountId> = Vec::new();
+    let mut arrived: Vec<(AccountId, Vec<EmailAddress>)> = Vec::new();
     for address in incoming.recipients {
         let Some(account) = recipient(gateway, &address).await? else {
             tracing::debug!(recipient = %address, "a received email names no account here");
@@ -110,26 +131,32 @@ pub async fn ingest(
             report.dropped.push(address);
             continue;
         };
-        if seen.contains(&account) {
-            continue;
+        match arrived.iter_mut().find(|(known, _)| *known == account) {
+            Some((_, addresses)) => {
+                if !addresses
+                    .iter()
+                    .any(|known| known.is_same_mailbox(&address))
+                {
+                    addresses.push(address);
+                }
+            }
+            None => arrived.push((account, vec![address])),
         }
-        seen.push(account.clone());
-        if let Some(provider_id) = &incoming.provider_id
-            && store
-                .find_by_provider_id(&account, provider_id)
-                .await?
-                .is_some()
+    }
+    for (account, addresses) in arrived {
+        if let Some(known) = already_stored(
+            store.as_ref(),
+            &account,
+            incoming.provider_id.as_deref(),
+            header.as_ref(),
+        )
+        .await?
         {
             tracing::debug!(account = %account, "a received email was already stored");
             metrics::arrival("duplicate");
-            report.duplicates.push(account);
-            continue;
-        }
-        if let Some(header) = &header
-            && store.find_received(&account, header).await?.is_some()
-        {
-            tracing::debug!(account = %account, "a received email was already stored");
-            metrics::arrival("duplicate");
+            for address in &addresses {
+                store.add_delivered_to(&account, &known, address).await?;
+            }
             report.duplicates.push(account);
             continue;
         }
@@ -139,6 +166,7 @@ pub async fn ingest(
             read: false,
             starred: false,
             received_at: Some(now),
+            delivered_to: addresses,
         };
         match store
             .store(

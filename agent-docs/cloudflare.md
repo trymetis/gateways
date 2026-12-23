@@ -27,6 +27,7 @@ The crates it assembles and the Worker's `Send` rule are in [architecture.md](ar
   - `E_RECIPIENT_NOT_ALLOWED`, `E_RECIPIENT_PLAN_RESTRICTED` and `E_CONTENT_TOO_LARGE` refuse the send; any other failure is the backend's.
   - The binding assigns its own Message-ID and returns it, and the Sent copy is stored under that one, so replies thread.
 - **Received mail comes from Email Routing's `email` event**, stored for the envelope recipient.
+  - A catch-all rule sends the Worker every address on the domain. With a rule per address, mail to `name+tag` needs Email Routing's subaddressing setting, which keeps the tag in the envelope recipient.
   - A message goes to Spam when its first `Authentication-Results` header, which Email Routing prepends with `mx.cloudflare.net`, holds `dmarc=fail`; a header the sender wrote sits below it and never counts.
   - Email Routing rejects a DMARC failure under a `reject` policy before the Worker runs, so only failures under `none` or `quarantine` arrive.
 

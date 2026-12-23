@@ -39,6 +39,7 @@ pub const fn column(field: Field) -> &'static str {
         Field::Subject => "subject",
         Field::Body => "search_body",
         Field::Filenames => "search_filenames",
+        Field::DeliveredTo => "delivered_to",
         Field::Folder => "folder",
         Field::HasAttachments => "has_attachments",
         Field::Read => "read",

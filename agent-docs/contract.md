@@ -89,6 +89,9 @@ Workspace rules are in [AGENTS.md](../AGENTS.md), the crates in [architecture.md
 - **A send, of a draft or a new message, needs a recipient in `to`, `cc` or `bcc`**; without one it answers `400`.
 - **A message the provider delivered but whose Sent copy could not be stored answers `200` with `{ "id": null }`**, because an error there makes the client send it again.
 - **Mail arrives only for accounts that exist**; a recipient with no account is dropped, because some providers deliver every address on the domain.
+  - Mail to `name+anything@domain` arrives for `name`, and the message keeps the address it was sent to. An account name cannot hold a `+`, so a tag never reaches another account.
+- **A received message's `deliveredTo` lists the account's addresses the provider delivered it to**, which its headers leave out for a Bcc or a mailing list; the search tag `deliveredto` matches it.
+  - The same message delivered again to another of the account's addresses adds that address and stores nothing else.
 - **The same message arriving twice is stored once per account**, matched against received messages by its Message-ID and by the provider's own id where it has one.
   - The Sent copy is not a received message, so mail to oneself is in Sent and in Inbox.
 - **An unreadable header never drops a message**: `parse_mail` refuses only what is not a message at all.

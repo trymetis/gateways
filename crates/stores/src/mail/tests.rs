@@ -1,4 +1,5 @@
 use metis_gateway_contract::mail::{DeletedMarker, DeliveryStatus};
+use metis_gateway_contract::search::parse_search;
 use metis_gateway_db::{Database, Statement};
 
 use super::*;
@@ -59,6 +60,7 @@ fn placed(folder: Folder, received_at: Option<&str>) -> Placement {
         read: folder == Folder::Sent,
         starred: false,
         received_at: received_at.map(|at| at.parse().unwrap()),
+        delivered_to: Vec::new(),
     }
 }
 
@@ -519,4 +521,112 @@ async fn messages_are_looked_up_by_id_newest_first_in_one_account() {
         read.push(mail.get(&account(), &stored[index]).await.unwrap().summary);
     }
     assert_eq!(found, read);
+}
+
+#[tokio::test]
+async fn a_message_is_found_by_the_tag_of_the_address_it_was_sent_to() {
+    let studio = Studio::open().await;
+    let mail = mail(&studio, studio.blobs.clone());
+    let tagged = Bytes::from(
+        String::from_utf8(reply(1, "Noon works.").to_vec())
+            .unwrap()
+            .replace("To: ana.rivas@", "To: ana.rivas+glaze@"),
+    );
+    let arrived = || placed(Folder::Inbox, Some("2026-03-04T12:00:00Z"));
+    let wanted = mail
+        .store(&account(), tagged, arrived(), None)
+        .await
+        .unwrap();
+    mail.store(&account(), reply(2, "Bring tiles."), arrived(), None)
+        .await
+        .unwrap();
+    let mut found = Vec::new();
+    for query in [
+        "to:ana.rivas+glaze@quillfeather.org",
+        "to:glaze",
+        "to:ana.rivas+shop@quillfeather.org",
+    ] {
+        let page = mail
+            .search(
+                &account(),
+                parse_search(query, id("Europe/Lisbon")).unwrap(),
+                None,
+                Limit::default(),
+            )
+            .await
+            .unwrap();
+        found.push(
+            page.items
+                .into_iter()
+                .map(|message| (message.id, message.head.to[0].address.to_string()))
+                .collect::<Vec<_>>(),
+        );
+    }
+    let hit = vec![(wanted, "ana.rivas+glaze@quillfeather.org".to_owned())];
+    assert_eq!(found, [hit.clone(), hit, vec![]]);
+}
+
+#[tokio::test]
+async fn a_message_is_found_by_an_address_its_headers_never_name() {
+    let studio = Studio::open().await;
+    let mail = mail(&studio, studio.blobs.clone());
+    let arrived = |address: &str| Placement {
+        delivered_to: vec![id(address)],
+        ..placed(Folder::Inbox, Some("2026-03-04T12:00:00Z"))
+    };
+    let mut stored = Vec::new();
+    for (number, address) in [
+        (1, "ana.rivas@quillfeather.org"),
+        (2, "ana.rivas+shop@quillfeather.org"),
+    ] {
+        let placement = arrived(address);
+        stored.push(
+            mail.store(&account(), reply(number, "Noon works."), placement, None)
+                .await
+                .unwrap(),
+        );
+    }
+    for address in [
+        "ana.rivas+glaze@quillfeather.org",
+        "Ana.Rivas+Glaze@quillfeather.org",
+    ] {
+        mail.add_delivered_to(&account(), &stored[0], &id(address))
+            .await
+            .unwrap();
+    }
+    let kept = mail.get(&account(), &stored[0]).await.unwrap().delivered_to;
+    let mut found = Vec::new();
+    for query in [
+        "deliveredto:ana.rivas+glaze@quillfeather.org",
+        "deliveredto:shop",
+        "to:glaze",
+        "deliveredto:kiln",
+    ] {
+        let query = parse_search(query, id("Europe/Lisbon")).unwrap();
+        let page = mail
+            .search(&account(), query, None, Limit::default())
+            .await
+            .unwrap();
+        found.push(
+            page.items
+                .into_iter()
+                .map(|message| message.id)
+                .collect::<Vec<_>>(),
+        );
+    }
+    assert_eq!(
+        (kept, found),
+        (
+            vec![
+                id("ana.rivas@quillfeather.org"),
+                id("ana.rivas+glaze@quillfeather.org"),
+            ],
+            vec![
+                vec![stored[0].clone()],
+                vec![stored[1].clone()],
+                vec![],
+                vec![]
+            ]
+        )
+    );
 }

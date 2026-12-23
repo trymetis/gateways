@@ -103,6 +103,29 @@ pub fn mailboxes_text(mailboxes: &[Mailbox]) -> String {
         .join(" ")
 }
 
+pub fn addresses(addresses: &[EmailAddress]) -> String {
+    Json::Array(
+        addresses
+            .iter()
+            .map(|address| Json::String(address.as_str().to_owned()))
+            .collect(),
+    )
+    .to_string()
+}
+
+pub fn addresses_from(text: &str) -> Result<Vec<EmailAddress>, DatabaseError> {
+    const WHAT: &str = "a list of addresses";
+    list(&parse(text, WHAT)?, WHAT)?
+        .iter()
+        .map(|address| {
+            address
+                .as_str()
+                .ok_or_else(|| bad(WHAT))
+                .and_then(|address| checked(address.to_owned(), WHAT))
+        })
+        .collect()
+}
+
 pub fn message_ids(ids: &[MessageIdHeader]) -> String {
     Json::Array(
         ids.iter()

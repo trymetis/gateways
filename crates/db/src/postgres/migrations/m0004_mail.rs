@@ -28,6 +28,7 @@ pub const MIGRATION: Migration = Migration::new(
             in_reply_to TEXT,
             refs TEXT NOT NULL,
             received_at BIGINT,
+            delivered_to TEXT NOT NULL,
             message_id_header TEXT,
             unsubscribe TEXT,
             delivery TEXT,

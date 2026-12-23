@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use jiff::Timestamp;
-use metis_gateway_contract::address::{HeaderText, Mailbox};
+use metis_gateway_contract::address::{EmailAddress, HeaderText, Mailbox};
 use metis_gateway_contract::body::MediaType;
 use metis_gateway_contract::id::{AccountId, AttachmentId, MessageId, ThreadId};
 use metis_gateway_contract::mail::{
@@ -94,6 +94,7 @@ fn message(row: &Row, attachments: Vec<StoredAttachment>) -> Result<Message, Dat
             .optional_text(22)?
             .map(|text| encode::delivery_from(&text))
             .transpose()?,
+        delivered_to: encode::addresses_from(&row.text(23)?)?,
     })
 }
 
@@ -202,6 +203,7 @@ fn message_params(
         Value::from(encode::mailboxes_text(&body.cc)),
         Value::from(search_body),
         Value::from(filenames),
+        Value::from(encode::addresses(&mail.placement.delivered_to)),
     ]
 }
 
@@ -832,6 +834,25 @@ impl SqlMail<'_> {
         };
         let (_, found) = attachment(&row)?;
         Ok((found, row.text(7)?))
+    }
+
+    pub async fn add_delivered_to(
+        &self,
+        account: &AccountId,
+        id: &MessageId,
+        address: &EmailAddress,
+    ) -> Result<(), MailError> {
+        self.sql
+            .execute(
+                self.sql.statements().mail.add_delivered_to,
+                vec![
+                    Value::from(account.as_str()),
+                    Value::from(id.as_str()),
+                    Value::from(address.as_str()),
+                ],
+            )
+            .await?;
+        Ok(())
     }
 
     fn early_delivery(self, account: &AccountId, provider_id: Option<&str>) -> Vec<Statement> {

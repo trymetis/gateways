@@ -5370,7 +5370,8 @@
               "bcc",
               "replyTo",
               "references",
-              "attachments"
+              "attachments",
+              "deliveredTo"
             ],
             "properties": {
               "attachments": {
@@ -5389,6 +5390,12 @@
                 "type": "array",
                 "items": {
                   "$ref": "#/components/schemas/MailboxView"
+                }
+              },
+              "deliveredTo": {
+                "type": "array",
+                "items": {
+                  "type": "string"
                 }
               },
               "delivery": {

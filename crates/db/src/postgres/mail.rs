@@ -18,7 +18,7 @@ pub const STATEMENTS: MailStatements = MailStatements {
         WHERE account = $1 AND folder = $2 AND read = 0",
     get: "SELECT seq, id, thread, folder, sender, recipients, subject, snippet, date, read,
             starred, has_attachments, copied, blind, reply_to, html, text, in_reply_to, refs,
-            received_at, message_id_header, unsubscribe, delivery
+            received_at, message_id_header, unsubscribe, delivery, delivered_to
         FROM messages WHERE account = $1 AND id = $2",
     thread_page: "SELECT thread, max(date) AS latest, max(seq) AS last FROM messages
         WHERE account = $1 AND folder = $2
@@ -34,7 +34,7 @@ pub const STATEMENTS: MailStatements = MailStatements {
         ORDER BY date, seq",
     thread_messages: "SELECT seq, id, thread, folder, sender, recipients, subject, snippet, date,
             read, starred, has_attachments, copied, blind, reply_to, html, text, in_reply_to, refs,
-            received_at, message_id_header, unsubscribe, delivery
+            received_at, message_id_header, unsubscribe, delivery, delivered_to
         FROM messages WHERE account = $1 AND thread = $2 ORDER BY date, seq",
     attachments: "SELECT message, id, filename, media_type, content_id, inline, size
         FROM message_attachments WHERE account = $1 AND message = $2 ORDER BY position",
@@ -54,9 +54,9 @@ pub const STATEMENTS: MailStatements = MailStatements {
             subject, snippet, date, read, starred, has_attachments, copied, blind, reply_to, html,
             text, in_reply_to, refs, received_at, message_id_header, unsubscribe, delivery,
             header_block, raw_key, provider_id, search_from, search_to, search_cc, search_body,
-            search_filenames)
+            search_filenames, delivered_to)
         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18,
-            $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32)",
+            $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33)",
     insert_attachment: "INSERT INTO message_attachments
             (account, message, id, position, filename, media_type, content_id, inline, size)
         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
@@ -67,7 +67,8 @@ pub const STATEMENTS: MailStatements = MailStatements {
             text = $18, in_reply_to = $19, refs = $20, received_at = $21,
             message_id_header = $22, unsubscribe = $23, delivery = $24, header_block = $25,
             raw_key = $26, provider_id = $27, search_from = $28, search_to = $29,
-            search_cc = $30, search_body = $31, search_filenames = $32
+            search_cc = $30, search_body = $31, search_filenames = $32,
+            delivered_to = $33
         WHERE account = $1 AND id = $2",
     delete_attachments: "DELETE FROM message_attachments WHERE account = $1 AND message = $2",
     set_flags: "UPDATE messages SET read = coalesce($3, read), starred = coalesce($4, starred)
@@ -105,6 +106,11 @@ pub const STATEMENTS: MailStatements = MailStatements {
         FROM message_attachments a
         JOIN messages m ON m.account = a.account AND m.id = a.message
         WHERE a.account = $1 AND a.message = $2 AND a.id = $3",
+    add_delivered_to: "UPDATE messages SET delivered_to = (delivered_to::jsonb || to_jsonb($3::text))::text
+        WHERE account = $1 AND id = $2 AND NOT EXISTS (
+            SELECT 1 FROM jsonb_array_elements_text(delivered_to::jsonb) known
+            WHERE lower(known) = lower($3::text)
+        )",
     keep_delivery: "INSERT INTO pending_deliveries (account, provider_id, at, delivery)
         VALUES ($1, $2, $3, $4)
         ON CONFLICT (account, provider_id) DO UPDATE SET at = excluded.at, delivery = excluded.delivery

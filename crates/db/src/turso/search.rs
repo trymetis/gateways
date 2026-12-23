@@ -12,7 +12,7 @@ fn fts(writer: &mut Writer, target: Target, field: Field, text: &SearchText) {
     let (table, columns) = match target {
         Target::Messages => (
             "messages",
-            "search_from, search_to, search_cc, subject, search_body, search_filenames",
+            "search_from, search_to, search_cc, subject, search_body, search_filenames, delivered_to",
         ),
         Target::Entries => ("drive_entries", "name, media_type"),
         Target::Events => (

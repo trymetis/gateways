@@ -137,6 +137,7 @@ pub struct MessageView {
     pub attachments: Vec<AttachmentView>,
     #[schema(value_type = Option<String>, format = DateTime)]
     pub received_at: Option<Timestamp>,
+    pub delivered_to: Vec<String>,
     pub message_id_header: Option<String>,
     pub unsubscribe: Option<UnsubscribeView>,
     pub delivery: Option<DeliveryView>,
@@ -167,6 +168,11 @@ impl From<&Message> for MessageView {
                 })
                 .collect(),
             received_at: message.received_at,
+            delivered_to: message
+                .delivered_to
+                .iter()
+                .map(ToString::to_string)
+                .collect(),
             message_id_header: message.message_id_header.as_ref().map(ToString::to_string),
             unsubscribe: message
                 .unsubscribe
@@ -1034,6 +1040,7 @@ const fn draft_placement() -> Placement {
         read: true,
         starred: false,
         received_at: None,
+        delivered_to: Vec::new(),
     }
 }
 
@@ -1043,6 +1050,7 @@ const fn sent_placement() -> Placement {
         read: true,
         starred: false,
         received_at: None,
+        delivered_to: Vec::new(),
     }
 }
 

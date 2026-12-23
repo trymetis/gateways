@@ -218,6 +218,23 @@ async fn to_oneself(context: &Context) -> Result<(), Failure> {
     )
 }
 
+async fn to_a_tagged_address(context: &Context) -> Result<(), Failure> {
+    let (ana, bo) = (&context.world.accounts[0], &context.world.accounts[1]);
+    let topic = subject(context, "Newsletter");
+    let tagged = bo.email.replacen('@', "+kiln@", 1);
+    send(
+        ana,
+        &json!({ "to": [{ "address": tagged }], "subject": topic, "text": "Kiln news." }),
+    )
+    .await?;
+    let received = context.message(&bo.api, "inbox", &topic).await?;
+    equal(
+        "the address the message was sent to",
+        &received["to"][0]["address"],
+        &json!(tagged),
+    )
+}
+
 async fn to_nobody(context: &Context) -> Result<(), Failure> {
     let ana = &context.world.accounts[0];
     let topic = subject(context, "Unaddressed");
@@ -865,6 +882,66 @@ async fn received_with_broken_headers(context: &Context) -> Result<(), Failure> 
     )
 }
 
+async fn delivered_to_a_hidden_address(context: &Context) -> Result<(), Failure> {
+    let bo = &context.world.accounts[1];
+    let control = context
+        .control
+        .as_ref()
+        .ok_or_else(|| Failure::new("no control API"))?;
+    let topic = subject(context, "Guild digest");
+    let raw = format!(
+        "From: Odile Marchetti <{OUTSIDE}>\r\n\
+         To: guild@lanternworks.test\r\n\
+         Subject: {topic}\r\n\
+         Date: {}\r\n\
+         Message-ID: <guild-{}@lanternworks.test>\r\n\
+         \r\n\
+         Four kilns for sale.\r\n",
+        jiff::Timestamp::now().strftime("%a, %d %b %Y %H:%M:%S +0000"),
+        context.world.run,
+    );
+    let hidden = bo.email.replacen('@', "+guild@", 1);
+    control
+        .inbound(&Inbound {
+            raw: STANDARD.encode(raw),
+            from: OUTSIDE.to_owned(),
+            recipients: vec![hidden.clone()],
+            verdict: Verdict::Clean,
+        })
+        .await?;
+    let received = context.message(&bo.api, "inbox", &topic).await?;
+    let id = view::string(&received, "/id")?;
+    let message: Value = bo
+        .api
+        .get(&format!("/v2/mail/messages/{id}"))
+        .await?
+        .expect(StatusCode::OK)?
+        .json()?;
+    equal(
+        "the address the message was delivered to",
+        &message["deliveredTo"],
+        &json!([hidden]),
+    )?;
+    let found: Value = bo
+        .api
+        .post(
+            "/v2/mail/search",
+            &json!({ "query": format!("deliveredto:{hidden}"), "timeZone": TIME_ZONE }),
+        )
+        .await?
+        .expect(StatusCode::OK)?
+        .json()?;
+    let found: Vec<Value> = view::items(&found)?
+        .iter()
+        .map(|message| message["id"].clone())
+        .collect();
+    equal(
+        "the messages found by that address",
+        &found,
+        &vec![json!(id)],
+    )
+}
+
 fn inbound_raw(to: &Account, topic: &str, message_id: &str) -> String {
     let raw = format!(
         "From: Odile Marchetti <odile@lanternworks.test>\r\n\
@@ -965,6 +1042,10 @@ pub async fn run(context: &Context, report: &mut Report) {
         to_oneself(context).await,
     );
     report.record(
+        "mail: a tagged address reaches its account",
+        to_a_tagged_address(context).await,
+    );
+    report.record(
         "mail: a message to nobody is refused",
         to_nobody(context).await,
     );
@@ -972,6 +1053,7 @@ pub async fn run(context: &Context, report: &mut Report) {
         for name in [
             "attachments to and from outside",
             "broken headers",
+            "delivery to a hidden address",
             "delivery events",
             "spam verdict",
             "redelivery",
@@ -987,6 +1069,10 @@ pub async fn run(context: &Context, report: &mut Report) {
     report.record(
         "mail: an attachment from outside arrives whole",
         received_from_outside(context).await,
+    );
+    report.record(
+        "mail: a message is found by the hidden address it was delivered to",
+        delivered_to_a_hidden_address(context).await,
     );
     report.record(
         "mail: a message with broken headers arrives",

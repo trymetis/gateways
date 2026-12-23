@@ -5,6 +5,7 @@ use async_trait::async_trait;
 use bytes::{Bytes, BytesMut};
 use futures_util::StreamExt;
 use metis_gateway_blob::{BlobKey, BlobStore};
+use metis_gateway_contract::address::EmailAddress;
 use metis_gateway_contract::backend::{BackendError, Chain};
 use metis_gateway_contract::body::{Blob, Body, BodyError, MediaType};
 use metis_gateway_contract::id::{AccountId, AttachmentId, MessageId, ThreadId};
@@ -503,6 +504,15 @@ impl Mail for StoredMail {
             size: Some(size(&bytes)),
             body: body(bytes),
         })
+    }
+
+    async fn add_delivered_to(
+        &self,
+        account: &AccountId,
+        id: &MessageId,
+        address: &EmailAddress,
+    ) -> Result<(), MailError> {
+        self.sql.mail().add_delivered_to(account, id, address).await
     }
 
     async fn record_delivery(

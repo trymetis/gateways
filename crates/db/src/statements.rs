@@ -151,6 +151,7 @@ pub struct MailStatements {
     pub drop_markers: &'static str,
     pub purge_markers: &'static str,
     pub attachment: &'static str,
+    pub add_delivered_to: &'static str,
     pub keep_delivery: &'static str,
     pub apply_delivery: &'static str,
     pub drop_delivery: &'static str,
