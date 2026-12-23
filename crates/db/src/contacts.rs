@@ -1,7 +1,7 @@
 use jiff::Timestamp;
 use metis_gateway_contract::address::EmailAddress;
 use metis_gateway_contract::contacts::{
-    Contact, ContactCard, ContactTerm, ContactsError, ETag, Group, LookupEmails,
+    Contact, ContactCard, ContactTerm, ContactsError, ETag, Group, GroupName, LookupEmails,
 };
 use metis_gateway_contract::id::{AccountId, ContactId, GroupId};
 use metis_gateway_contract::page::{Cursor, Limit, Page};
@@ -80,6 +80,13 @@ fn card_params(card: &ContactCard, updated_at: Timestamp) -> Vec<Value> {
 
 fn version_of(etag: &ETag) -> Option<i64> {
     etag.as_str().trim_matches('"').parse().ok()
+}
+
+fn named(error: DatabaseError) -> ContactsError {
+    match error {
+        DatabaseError::Constraint => ContactsError::GroupNameTaken,
+        error => error.into(),
+    }
 }
 
 impl SqlContacts<'_> {
@@ -329,10 +336,91 @@ impl SqlContacts<'_> {
             .map(|row| {
                 Ok(Group {
                     id: stored(row.text(0)?, "a group id")?,
-                    name: row.text(1)?,
+                    name: stored(row.text(1)?, "a group name")?,
                 })
             })
             .collect::<Result<_, DatabaseError>>()?)
+    }
+
+    pub async fn create_group(
+        &self,
+        account: &AccountId,
+        id: &GroupId,
+        name: GroupName,
+    ) -> Result<Group, ContactsError> {
+        self.sql
+            .execute(
+                self.sql.statements().contacts.insert_group,
+                vec![
+                    Value::from(account.as_str()),
+                    Value::from(id.as_str()),
+                    Value::from(name.as_str()),
+                ],
+            )
+            .await
+            .map_err(named)?;
+        Ok(Group {
+            id: id.clone(),
+            name,
+        })
+    }
+
+    pub async fn rename_group(
+        &self,
+        account: &AccountId,
+        id: &GroupId,
+        name: GroupName,
+    ) -> Result<Group, ContactsError> {
+        let renamed = self
+            .sql
+            .execute(
+                self.sql.statements().contacts.rename_group,
+                vec![
+                    Value::from(account.as_str()),
+                    Value::from(id.as_str()),
+                    Value::from(name.as_str()),
+                ],
+            )
+            .await
+            .map_err(named)?;
+        if renamed == 0 {
+            return Err(ContactsError::GroupNotFound);
+        }
+        Ok(Group {
+            id: id.clone(),
+            name,
+        })
+    }
+
+    pub async fn delete_group(
+        &self,
+        account: &AccountId,
+        id: &GroupId,
+        now: Timestamp,
+    ) -> Result<Vec<ContactId>, ContactsError> {
+        let statements = &self.sql.statements().contacts;
+        let group = || vec![Value::from(account.as_str()), Value::from(id.as_str())];
+        let members = self
+            .sql
+            .query(statements.members, group())
+            .await?
+            .iter()
+            .map(|row| stored(row.text(0)?, "a contact id"))
+            .collect::<Result<_, DatabaseError>>()?;
+        let mut leaving = group();
+        leaving.push(Value::from(now));
+        let changed = self
+            .sql
+            .batch(vec![
+                Statement::new(statements.delete_group, group()),
+                Statement::new(statements.leave_group, leaving),
+                Statement::new(statements.clear_group, group()),
+            ])
+            .await?;
+        if changed.first().copied().unwrap_or(0) == 0 {
+            return Err(ContactsError::GroupNotFound);
+        }
+        Ok(members)
     }
 
     pub async fn search(

@@ -1,3 +1,4 @@
+use metis_gateway_contract::change::Change;
 use serde_json::json;
 
 use crate::fakes::{ACCOUNT_TOKEN, call, gateway, json_request, signed_in_account};
@@ -112,4 +113,98 @@ fn a_replace_with_any_version_succeeds() {
 #[test]
 fn a_replace_without_if_match_is_refused() {
     assert_eq!(put(None).0, 400);
+}
+
+fn answer(
+    gateway: &std::sync::Arc<crate::gateway::Gateway>,
+    method: &str,
+    uri: &str,
+    body: Option<&serde_json::Value>,
+) -> crate::fakes::Answer {
+    call(
+        gateway,
+        json_request(method, uri, Some(ACCOUNT_TOKEN), body),
+    )
+}
+
+#[test]
+fn a_group_is_created_renamed_and_listed() {
+    let (gateway, fakes) = gateway();
+    signed_in_account(&fakes);
+    let created = answer(
+        &gateway,
+        "POST",
+        "/v2/contacts/groups",
+        Some(&json!({"name": "Kiln crew"})),
+    );
+    let id = created.json()["id"].clone();
+    let path = format!("/v2/contacts/groups/{}", id.as_str().unwrap());
+    let renamed = answer(&gateway, "PATCH", &path, Some(&json!({"name": "Potters"})));
+    let listed = answer(&gateway, "GET", "/v2/contacts/groups", None).json();
+    assert_eq!(
+        (created.status.as_u16(), renamed.json(), listed),
+        (
+            201,
+            json!({"id": id, "name": "Potters"}),
+            json!({"items": [{"id": id, "name": "Potters"}], "next": null})
+        )
+    );
+}
+
+#[test]
+fn a_refused_group_says_why() {
+    let (gateway, fakes) = gateway();
+    signed_in_account(&fakes);
+    let post = |name: &str| {
+        let body = json!({ "name": name });
+        answer(&gateway, "POST", "/v2/contacts/groups", Some(&body))
+            .status
+            .as_u16()
+    };
+    let missing = "/v2/contacts/groups/group-404";
+    let statuses = [
+        post("Kiln crew"),
+        post("Kiln crew"),
+        post(" "),
+        answer(&gateway, "PATCH", missing, Some(&json!({"name": "Guild"})))
+            .status
+            .as_u16(),
+        answer(&gateway, "DELETE", missing, None).status.as_u16(),
+    ];
+    assert_eq!(statuses, [201, 409, 400, 404, 404]);
+}
+
+#[test]
+fn deleting_a_group_records_a_change_to_each_of_its_contacts() {
+    let (gateway, fakes) = gateway();
+    signed_in_account(&fakes);
+    let name = json!({"name": "Kiln crew"});
+    let group = answer(&gateway, "POST", "/v2/contacts/groups", Some(&name)).json();
+    let mut member = card();
+    member["groups"] = json!([group["id"]]);
+    let member = answer(&gateway, "POST", "/v2/contacts/cards", Some(&member)).json();
+    answer(&gateway, "POST", "/v2/contacts/cards", Some(&card()));
+    let before = fakes.changes.all().len();
+    let path = format!("/v2/contacts/groups/{}", group["id"].as_str().unwrap());
+    let deleted = answer(&gateway, "DELETE", &path, None).status.as_u16();
+    let kept = format!("/v2/contacts/cards/{}", member["id"].as_str().unwrap());
+    let kept = answer(&gateway, "GET", &kept, None).json();
+    let changes: Vec<String> = fakes
+        .changes
+        .all()
+        .into_iter()
+        .skip(before)
+        .map(|change| match change {
+            Change::Contacts(change) => format!("{} {:?}", change.id, change.kind),
+            other => format!("{other:?}"),
+        })
+        .collect();
+    assert_eq!(
+        (deleted, kept["groups"].clone(), changes),
+        (
+            204,
+            json!([]),
+            vec![format!("{} Updated", member["id"].as_str().unwrap())]
+        )
+    );
 }

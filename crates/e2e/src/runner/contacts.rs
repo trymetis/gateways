@@ -4,6 +4,7 @@ use serde_json::{Value, json};
 use super::check::{Failure, Report, equal, holds};
 use super::context::Context;
 use super::http::Body;
+use super::setup::Account;
 use super::view;
 
 const TIME_ZONE: &str = "UTC";
@@ -109,17 +110,6 @@ async fn cards(context: &Context) -> Result<(), Failure> {
         "the search finds the card",
         view::find(&view::items(&found)?, "id", &id).is_some(),
     )?;
-    let groups: Value = ana
-        .api
-        .get("/v2/contacts/groups")
-        .await?
-        .expect(StatusCode::OK)?
-        .json()?;
-    equal(
-        "the groups of a new account",
-        &view::items(&groups)?,
-        &Vec::new(),
-    )?;
     let current = view::string(&updated, "/etag")?;
     ana.api
         .send(
@@ -146,9 +136,94 @@ async fn cards(context: &Context) -> Result<(), Failure> {
     )
 }
 
+async fn listed_groups(account: &Account) -> Result<Vec<Value>, Failure> {
+    let listed: Value = account
+        .api
+        .get("/v2/contacts/groups")
+        .await?
+        .expect(StatusCode::OK)?
+        .json()?;
+    view::items(&listed)
+}
+
+async fn groups(context: &Context) -> Result<(), Failure> {
+    let ana = &context.world.accounts[0];
+    let run = &context.world.run;
+    equal(
+        "the groups of a new account",
+        &listed_groups(ana).await?,
+        &Vec::new(),
+    )?;
+    let group: Value = ana
+        .api
+        .post("/v2/contacts/groups", &json!({ "name": "Kiln crew" }))
+        .await?
+        .expect(StatusCode::CREATED)?
+        .json()?;
+    let id = view::string(&group, "/id")?;
+    let path = format!("/v2/contacts/groups/{id}");
+    ana.api
+        .post("/v2/contacts/groups", &json!({ "name": "Kiln crew" }))
+        .await?
+        .expect(StatusCode::CONFLICT)?;
+    ana.api
+        .patch(&path, &json!({ "name": "Potters" }))
+        .await?
+        .expect(StatusCode::OK)?;
+    equal(
+        "the groups after a rename",
+        &listed_groups(ana).await?,
+        &vec![json!({ "id": id, "name": "Potters" })],
+    )?;
+    let mut member = card(run, "Lantern Works");
+    member["groups"] = json!([id]);
+    let member: Value = ana
+        .api
+        .post("/v2/contacts/cards", &member)
+        .await?
+        .expect(StatusCode::CREATED)?
+        .json()?;
+    let contact = view::string(&member, "/id")?;
+    let found: Value = ana
+        .api
+        .post(
+            "/v2/contacts/search",
+            &json!({ "query": format!("group:{id}"), "timeZone": TIME_ZONE }),
+        )
+        .await?
+        .expect(StatusCode::OK)?
+        .json()?;
+    let found: Vec<Value> = view::items(&found)?
+        .iter()
+        .map(|item| item["id"].clone())
+        .collect();
+    equal("the contacts in the group", &found, &vec![json!(contact)])?;
+    ana.api
+        .delete(&path)
+        .await?
+        .expect(StatusCode::NO_CONTENT)?;
+    equal(
+        "the groups after the only one is deleted",
+        &listed_groups(ana).await?,
+        &Vec::new(),
+    )?;
+    let kept: Value = ana
+        .api
+        .get(&format!("/v2/contacts/cards/{contact}"))
+        .await?
+        .expect(StatusCode::OK)?
+        .json()?;
+    equal("the contact's groups", &kept["groups"], &json!([]))?;
+    holds("the contact has a new ETag", kept["etag"] != member["etag"])
+}
+
 pub async fn run(context: &Context, report: &mut Report) {
     report.record(
         "contacts: a card is created, updated, found and deleted",
         cards(context).await,
+    );
+    report.record(
+        "contacts: a group is created, renamed, filled and deleted",
+        groups(context).await,
     );
 }

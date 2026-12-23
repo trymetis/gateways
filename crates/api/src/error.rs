@@ -218,6 +218,7 @@ impl From<ContactsError> for ApiError {
     fn from(error: ContactsError) -> Self {
         match error {
             ContactsError::NotFound | ContactsError::GroupNotFound => Self::not_found(error),
+            ContactsError::GroupNameTaken => Self::conflict(error),
             ContactsError::EtagMismatch => Self::precondition_failed(error),
             ContactsError::Backend(_) => Self::unavailable(&error),
         }

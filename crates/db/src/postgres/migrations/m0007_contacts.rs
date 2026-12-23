@@ -31,7 +31,8 @@ pub const MIGRATION: Migration = Migration::new(
             account TEXT NOT NULL,
             id TEXT NOT NULL,
             name TEXT NOT NULL,
-            PRIMARY KEY (account, id)
+            PRIMARY KEY (account, id),
+            UNIQUE (account, name)
         )",
         "CREATE TABLE contact_group_members (
             account TEXT NOT NULL,

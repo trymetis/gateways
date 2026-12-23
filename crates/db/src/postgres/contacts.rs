@@ -37,6 +37,17 @@ pub const STATEMENTS: ContactStatements = ContactStatements {
         )
         ORDER BY display_name, seq",
     groups: "SELECT id, name FROM contact_groups WHERE account = $1 ORDER BY name, id",
+    insert_group: "INSERT INTO contact_groups (account, id, name) VALUES ($1, $2, $3)",
+    rename_group: "UPDATE contact_groups SET name = $3 WHERE account = $1 AND id = $2",
+    members: "SELECT contact FROM contact_group_members
+        WHERE account = $1 AND group_id = $2 ORDER BY contact",
+    leave_group: "UPDATE contacts SET version = version + 1, updated_at = $3,
+            card = jsonb_set(card::jsonb, '{groups}', (card::jsonb -> 'groups') - $2::text)::text
+        WHERE account = $1 AND id IN (
+            SELECT contact FROM contact_group_members WHERE account = $1 AND group_id = $2
+        )",
+    clear_group: "DELETE FROM contact_group_members WHERE account = $1 AND group_id = $2",
+    delete_group: "DELETE FROM contact_groups WHERE account = $1 AND id = $2",
     purge_emails: "DELETE FROM contact_emails WHERE account = $1",
     purge_members: "DELETE FROM contact_group_members WHERE account = $1",
     purge_groups: "DELETE FROM contact_groups WHERE account = $1",

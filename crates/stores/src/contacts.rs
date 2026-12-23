@@ -4,9 +4,10 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use metis_gateway_contract::backend::BackendError;
 use metis_gateway_contract::contacts::{
-    Contact, ContactCard, ContactTerm, Contacts, ContactsError, ETag, Group, LookupEmails,
+    Contact, ContactCard, ContactTerm, Contacts, ContactsError, ETag, Group, GroupName,
+    LookupEmails,
 };
-use metis_gateway_contract::id::{AccountId, ContactId};
+use metis_gateway_contract::id::{AccountId, ContactId, GroupId};
 use metis_gateway_contract::page::{Cursor, Limit, Page};
 use metis_gateway_contract::platform::Platform;
 use metis_gateway_contract::search::SearchQuery;
@@ -92,6 +93,36 @@ impl Contacts for StoredContacts {
 
     async fn groups(&self, account: &AccountId) -> Result<Vec<Group>, ContactsError> {
         self.sql.contacts().groups(account).await
+    }
+
+    async fn create_group(
+        &self,
+        account: &AccountId,
+        name: GroupName,
+    ) -> Result<Group, ContactsError> {
+        let id = ids::uuid(self.platform.as_ref()).map_err(BackendError::new)?;
+        let id = GroupId::try_from(id).map_err(BackendError::new)?;
+        self.sql.contacts().create_group(account, &id, name).await
+    }
+
+    async fn rename_group(
+        &self,
+        account: &AccountId,
+        id: &GroupId,
+        name: GroupName,
+    ) -> Result<Group, ContactsError> {
+        self.sql.contacts().rename_group(account, id, name).await
+    }
+
+    async fn delete_group(
+        &self,
+        account: &AccountId,
+        id: &GroupId,
+    ) -> Result<Vec<ContactId>, ContactsError> {
+        self.sql
+            .contacts()
+            .delete_group(account, id, self.platform.now())
+            .await
     }
 
     async fn search(

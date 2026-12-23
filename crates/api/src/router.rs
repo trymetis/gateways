@@ -220,7 +220,14 @@ fn contacts_routes() -> Router<ContactsState> {
                 .delete(contacts::delete_card),
         )
         .route("/v2/contacts/lookup", post(contacts::lookup))
-        .route("/v2/contacts/groups", get(contacts::groups))
+        .route(
+            "/v2/contacts/groups",
+            get(contacts::groups).post(contacts::create_group),
+        )
+        .route(
+            "/v2/contacts/groups/{id}",
+            patch(contacts::rename_group).delete(contacts::delete_group),
+        )
         .route("/v2/contacts/search", post(contacts::search))
         .route("/v2/contacts/changes", get(changes::contacts_changes))
 }

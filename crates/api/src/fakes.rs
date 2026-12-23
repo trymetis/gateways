@@ -23,7 +23,8 @@ use metis_gateway_contract::calendar::{
 };
 use metis_gateway_contract::change::{Change, ChangeLog, ChangeLogError, ItemChange, LocatedKind};
 use metis_gateway_contract::contacts::{
-    Contact, ContactCard, ContactTerm, Contacts, ContactsError, ETag, Group, LookupEmails,
+    Contact, ContactCard, ContactTerm, Contacts, ContactsError, ETag, Group, GroupName,
+    LookupEmails,
 };
 use metis_gateway_contract::drive::{
     CompletedPart, DownloadTarget, Drive, DriveError, DriveTerm, Entry, EntryKind, EntryLocation,
@@ -31,7 +32,7 @@ use metis_gateway_contract::drive::{
 };
 use metis_gateway_contract::edit::Edit;
 use metis_gateway_contract::id::{
-    AccountId, AttachmentId, ClientId, ContactId, EntryId, EventId, GrantId, MessageId,
+    AccountId, AttachmentId, ClientId, ContactId, EntryId, EventId, GrantId, GroupId, MessageId,
     SubscriptionId, ThreadId, UploadId,
 };
 use metis_gateway_contract::mail::{
@@ -1717,6 +1718,7 @@ impl Calendar for FakeCalendar {
 #[derive(Debug, Default)]
 struct ContactsState {
     contacts: Vec<(AccountId, Contact)>,
+    groups: Vec<(AccountId, Group)>,
     next: u32,
 }
 
@@ -1852,8 +1854,78 @@ impl Contacts for FakeContacts {
         }))
     }
 
-    async fn groups(&self, _account: &AccountId) -> Result<Vec<Group>, ContactsError> {
-        Ok(Vec::new())
+    async fn groups(&self, account: &AccountId) -> Result<Vec<Group>, ContactsError> {
+        Ok(self.with(|state| {
+            state
+                .groups
+                .iter()
+                .filter(|(owner, _)| owner == account)
+                .map(|(_, group)| group.clone())
+                .collect()
+        }))
+    }
+
+    async fn create_group(
+        &self,
+        account: &AccountId,
+        name: GroupName,
+    ) -> Result<Group, ContactsError> {
+        self.with(|state| {
+            if state
+                .groups
+                .iter()
+                .any(|(owner, group)| owner == account && group.name == name)
+            {
+                return Err(ContactsError::GroupNameTaken);
+            }
+            state.next += 1;
+            let group = Group {
+                id: id(&format!("group-{}", state.next)),
+                name,
+            };
+            state.groups.push((account.clone(), group.clone()));
+            Ok(group)
+        })
+    }
+
+    async fn rename_group(
+        &self,
+        account: &AccountId,
+        wanted: &GroupId,
+        name: GroupName,
+    ) -> Result<Group, ContactsError> {
+        self.with(|state| {
+            let (_, group) = state
+                .groups
+                .iter_mut()
+                .find(|(owner, group)| owner == account && &group.id == wanted)
+                .ok_or(ContactsError::GroupNotFound)?;
+            group.name = name;
+            Ok(group.clone())
+        })
+    }
+
+    async fn delete_group(
+        &self,
+        account: &AccountId,
+        wanted: &GroupId,
+    ) -> Result<Vec<ContactId>, ContactsError> {
+        self.with(|state| {
+            let index = state
+                .groups
+                .iter()
+                .position(|(owner, group)| owner == account && &group.id == wanted)
+                .ok_or(ContactsError::GroupNotFound)?;
+            state.groups.remove(index);
+            let mut left = Vec::new();
+            for (owner, contact) in &mut state.contacts {
+                if owner == account && contact.card.groups.contains(wanted) {
+                    contact.card.groups.retain(|group| group != wanted);
+                    left.push(contact.id.clone());
+                }
+            }
+            Ok(left)
+        })
     }
 
     async fn search(

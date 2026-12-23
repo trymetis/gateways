@@ -13,8 +13,8 @@ use metis_gateway_contract::address::EmailAddress;
 use metis_gateway_contract::calendar::TimeZoneName;
 use metis_gateway_contract::change::{Change, ChangeKind, ItemChange};
 use metis_gateway_contract::contacts::{
-    Contact, ContactCard, ContactTerm, Contacts, LabeledEmail, LabeledValue, LookupEmails, Name,
-    PostalAddress,
+    Contact, ContactCard, ContactTerm, Contacts, Group, GroupName, LabeledEmail, LabeledValue,
+    LookupEmails, Name, PostalAddress,
 };
 use metis_gateway_contract::id::{AccountId, ContactId, GroupId};
 use metis_gateway_contract::search::parse_search;
@@ -276,6 +276,7 @@ pub async fn list_cards(
     responses(
         (status = 201, description = "The new contact, with its etag", body = ContactView),
         (status = 400, description = "A value is refused", body = ErrorBody),
+        (status = 404, description = "No group has one of the ids in groups", body = ErrorBody),
     ),
     security(("account" = [])),
     tag = "contacts"
@@ -345,7 +346,7 @@ async fn matched(
     request_body = CardView,
     responses(
         (status = 200, description = "The contact after the change, with its new etag", body = ContactView),
-        (status = 404, description = "No contact has that id", body = ErrorBody),
+        (status = 404, description = "No contact has that id, or no group has one of the ids in groups", body = ErrorBody),
         (status = 412, description = "The etag does not match", body = ErrorBody),
     ),
     security(("account" = [])),
@@ -437,7 +438,21 @@ pub struct GroupView {
     pub name: String,
 }
 
+impl From<Group> for GroupView {
+    fn from(group: Group) -> Self {
+        Self {
+            id: group.id.to_string(),
+            name: group.name.to_string(),
+        }
+    }
+}
+
 list!(GroupList, GroupView);
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct GroupBody {
+    name: String,
+}
 
 #[utoipa::path(
     get,
@@ -452,15 +467,91 @@ pub async fn groups(
 ) -> Result<Json<GroupList>, ApiError> {
     let groups = store.groups(&account).await?;
     Ok(Json(GroupList {
-        items: groups
-            .into_iter()
-            .map(|group| GroupView {
-                id: group.id.to_string(),
-                name: group.name,
-            })
-            .collect(),
+        items: groups.into_iter().map(GroupView::from).collect(),
         next: None,
     }))
+}
+
+#[utoipa::path(
+    post,
+    path = "/v2/contacts/groups",
+    request_body = GroupBody,
+    responses(
+        (status = 201, description = "The new group", body = GroupView),
+        (status = 400, description = "The name is refused", body = ErrorBody),
+        (status = 409, description = "A group with that name exists", body = ErrorBody),
+    ),
+    security(("account" = [])),
+    tag = "contacts"
+)]
+pub async fn create_group(
+    State(store): State<Arc<dyn Contacts>>,
+    Account(account): Account,
+    JsonBody(body): JsonBody<GroupBody>,
+) -> Result<(StatusCode, Json<GroupView>), ApiError> {
+    let name: GroupName = parsed("name", &body.name)?;
+    let group = store.create_group(&account, name).await?;
+    Ok((StatusCode::CREATED, Json(group.into())))
+}
+
+#[utoipa::path(
+    patch,
+    path = "/v2/contacts/groups/{id}",
+    params(("id" = String, Path, description = "The group's id")),
+    request_body = GroupBody,
+    responses(
+        (status = 200, description = "The renamed group", body = GroupView),
+        (status = 400, description = "The name is refused", body = ErrorBody),
+        (status = 404, description = "No group has that id", body = ErrorBody),
+        (status = 409, description = "A group with that name exists", body = ErrorBody),
+    ),
+    security(("account" = [])),
+    tag = "contacts"
+)]
+pub async fn rename_group(
+    State(store): State<Arc<dyn Contacts>>,
+    Account(account): Account,
+    Segments(id): Segments<String>,
+    JsonBody(body): JsonBody<GroupBody>,
+) -> Result<Json<GroupView>, ApiError> {
+    let id: GroupId = parsed("id", &id)?;
+    let name: GroupName = parsed("name", &body.name)?;
+    Ok(Json(store.rename_group(&account, &id, name).await?.into()))
+}
+
+#[utoipa::path(
+    delete,
+    path = "/v2/contacts/groups/{id}",
+    params(("id" = String, Path, description = "The group's id")),
+    responses(
+        (status = 204, description = "The group is deleted; its contacts stay"),
+        (status = 404, description = "No group has that id", body = ErrorBody),
+    ),
+    security(("account" = [])),
+    tag = "contacts"
+)]
+pub async fn delete_group(
+    State(gateway): State<Arc<Gateway>>,
+    State(store): State<Arc<dyn Contacts>>,
+    Account(account): Account,
+    Segments(id): Segments<String>,
+) -> Result<StatusCode, ApiError> {
+    let id: GroupId = parsed("id", &id)?;
+    let at = gateway.platform.now();
+    let left = store
+        .delete_group(&account, &id)
+        .await?
+        .into_iter()
+        .map(|id| {
+            Change::Contacts(ItemChange {
+                id,
+                kind: ChangeKind::Updated,
+                at,
+            })
+        })
+        .collect();
+    notify::record(&gateway, &account, left).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[utoipa::path(

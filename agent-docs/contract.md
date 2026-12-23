@@ -227,6 +227,8 @@ Workspace rules are in [AGENTS.md](../AGENTS.md), the crates in [architecture.md
 - **A contact carries an `etag`; `PUT` and `DELETE` on it need `If-Match` with that value, and a mismatch answers `412`**, so two edits never overwrite each other.
   - The `etag` is the quoted entity tag the `ETag` header carries, so a client sends it as it reads it.
   - `If-Match: *` matches whatever version is stored, as HTTP defines it (RFC 9110).
+- **A group is an id and a name no other group of the account has; a contact lists its groups' ids, and changing them is a `PUT` on the contact.**
+  - Deleting a group keeps its contacts. Each one loses the id, gets a new `etag` and is in the change log as updated; renaming a group changes no contact.
 
 ### Calendar
 
