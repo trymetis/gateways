@@ -9,6 +9,7 @@ use metis_gateway_contract::calendar::{
 use metis_gateway_contract::contacts::{
     ContactCard, LabeledEmail, LabeledValue, Name, PostalAddress,
 };
+use metis_gateway_contract::drive::EntryName;
 use metis_gateway_contract::id::GroupId;
 use metis_gateway_contract::mail::{
     Delivery, HeaderBlock, HeaderName, MessageHeader, MessageIdHeader, Unsubscribe,
@@ -288,6 +289,23 @@ pub fn event_time_from(text: &str) -> Result<EventTime, DatabaseError> {
     DateTimeAt::new(moment, zone)
         .map(EventTime::At)
         .map_err(|_| bad(WHAT))
+}
+
+pub fn path(names: &[EntryName]) -> String {
+    let names = names.iter().map(|name| Json::from(name.as_str()));
+    Json::Array(names.collect()).to_string()
+}
+
+pub fn path_from(text: &str) -> Result<Vec<EntryName>, DatabaseError> {
+    const WHAT: &str = "a folder's path";
+    list(&parse(text, WHAT)?, WHAT)?
+        .iter()
+        .map(|name| {
+            name.as_str()
+                .ok_or_else(|| bad(WHAT))
+                .and_then(|name| checked(name.to_owned(), WHAT))
+        })
+        .collect()
 }
 
 pub fn recurrence(lines: &[RecurrenceLine]) -> String {

@@ -6,10 +6,12 @@ use metis_gateway_blob::{BlobError, BlobKey, BlobStore, Limits, PartsId, Presign
 use metis_gateway_contract::backend::BackendError;
 use metis_gateway_contract::body::Body;
 use metis_gateway_contract::drive::{
-    CompletedPart, Drive, DriveError, EntryUpdate, NewUpload, Transfer, Upload,
+    CompletedPart, Drive, DriveError, Entry, EntryUpdate, NewUpload, Transfer, Upload,
 };
 use metis_gateway_contract::edit::Edit;
-use metis_gateway_contract::id::AccountId;
+use metis_gateway_contract::id::{AccountId, EntryId};
+use metis_gateway_contract::page::Limit;
+use metis_gateway_contract::search::parse_search;
 
 use super::{DriveStoreError, StoredDrive, arrived, transfer};
 use crate::settings::DriveSettings;
@@ -197,6 +199,38 @@ async fn started(drive: &StoredDrive, parent: Option<&str>) -> (Upload, Complete
     (upload, part)
 }
 
+async fn uploaded(drive: &StoredDrive, parent: Option<&str>) -> Entry {
+    let (upload, part) = started(drive, parent).await;
+    drive
+        .complete_upload(&account(), &upload.id, vec![part])
+        .await
+        .unwrap()
+}
+
+async fn folder(drive: &StoredDrive, parent: Option<&EntryId>, name: &str) -> EntryId {
+    let made = drive.create_folder(&account(), parent, id(name)).await;
+    made.unwrap().id
+}
+
+async fn listed(drive: &StoredDrive, parent: Option<&EntryId>) -> Vec<String> {
+    let page = drive.list(&account(), parent, None, Limit::default()).await;
+    let entries = page.unwrap().items.into_iter();
+    entries.map(|entry| entry.name.to_string()).collect()
+}
+
+async fn trashed(drive: &StoredDrive) -> Vec<String> {
+    let page = drive.trashed(&account(), None, Limit::default()).await;
+    let entries = page.unwrap().items.into_iter();
+    entries.map(|entry| entry.name.to_string()).collect()
+}
+
+const fn back() -> EntryUpdate {
+    EntryUpdate {
+        name: None,
+        parent: Edit::Keep,
+    }
+}
+
 #[tokio::test]
 async fn an_upload_into_a_folder_deleted_meanwhile_is_refused() {
     let studio = Studio::open().await;
@@ -216,34 +250,30 @@ async fn an_upload_into_a_folder_deleted_meanwhile_is_refused() {
 }
 
 #[tokio::test]
-async fn an_upload_refused_for_its_name_completes_once_the_name_is_free() {
+async fn an_upload_whose_name_is_taken_is_numbered() {
     let studio = Studio::open().await;
     let drive = drive(&studio);
-    let (first, part) = started(&drive, None).await;
-    let taken = drive
-        .complete_upload(&account(), &first.id, vec![part])
-        .await
-        .unwrap();
-    let (second, part) = started(&drive, None).await;
-    let refused = drive
-        .complete_upload(&account(), &second.id, vec![part.clone()])
-        .await;
-    drive
-        .update(
-            &account(),
-            &taken.id,
-            EntryUpdate {
-                name: Some(id("firing-log-1.txt")),
-                parent: Edit::Keep,
-            },
-        )
-        .await
-        .unwrap();
-    let completed = drive
-        .complete_upload(&account(), &second.id, vec![part])
-        .await;
-    assert!(matches!(refused, Err(DriveError::NameTaken)));
-    assert_eq!(completed.unwrap().name, id("firing-log.txt"));
+    let mut names = Vec::new();
+    for _ in 0..3 {
+        names.push(uploaded(&drive, None).await.name.to_string());
+    }
+    assert_eq!(
+        names,
+        ["firing-log.txt", "firing-log (1).txt", "firing-log (2).txt"]
+    );
+    assert_eq!(listed(&drive, None).await.len(), 3);
+}
+
+#[tokio::test]
+async fn an_upload_is_completed_once() {
+    let studio = Studio::open().await;
+    let drive = drive(&studio);
+    let (upload, part) = started(&drive, None).await;
+    let account = account();
+    let complete = || drive.complete_upload(&account, &upload.id, vec![part.clone()]);
+    let (one, other) = tokio::join!(complete(), complete());
+    assert_ne!(one.is_ok(), other.is_ok());
+    assert_eq!(studio.rows("drive_entries").await, 1);
 }
 
 #[tokio::test]
@@ -332,4 +362,271 @@ async fn purging_a_drive_removes_its_files_and_the_parts_of_its_uploads() {
         left.push(studio.rows(table).await);
     }
     assert_eq!((before, studio.files(), left), (2, 0, vec![0, 0, 0]));
+}
+
+#[tokio::test]
+async fn a_folder_goes_to_the_trash_and_comes_back_with_all_it_held() {
+    let studio = Studio::open().await;
+    let drive = drive(&studio);
+    let kiln = folder(&drive, None, "Kiln").await;
+    let logs = folder(&drive, Some(&kiln), "Logs").await;
+    let file = uploaded(&drive, Some(logs.as_str())).await;
+    started(&drive, Some(logs.as_str())).await;
+    let used = drive.quota(&account()).await.unwrap().used;
+    let gone = drive.trash(&account(), &kiln).await.unwrap();
+    let query = || parse_search("firing", id("Europe/Lisbon")).unwrap();
+    let search = async || {
+        drive
+            .search(&account(), query(), None, Limit::default())
+            .await
+            .unwrap()
+            .items
+            .len()
+    };
+    let hidden = (listed(&drive, None).await, search().await);
+    let inside = drive.get(&account(), &file.id).await.unwrap();
+    assert!(gone.trashed_at.is_some());
+    assert_eq!(
+        (
+            hidden,
+            trashed(&drive).await,
+            listed(&drive, Some(&logs)).await
+        ),
+        (
+            (Vec::new(), 0),
+            vec!["Kiln".to_owned()],
+            vec!["firing-log.txt".to_owned()]
+        )
+    );
+    assert_eq!(
+        (inside.trashed_at, inside.parent.as_ref()),
+        (gone.trashed_at, Some(&logs))
+    );
+    assert_eq!(
+        (
+            drive.quota(&account()).await.unwrap().used,
+            studio.rows("drive_uploads").await,
+            studio.files()
+        ),
+        (used, 0, 1)
+    );
+    let restored = drive.restore(&account(), &kiln, back()).await.unwrap();
+    assert_eq!(
+        (restored.entry.trashed_at, restored.folders, search().await),
+        (None, Vec::new(), 1)
+    );
+    assert_eq!(drive.get(&account(), &file.id).await.unwrap(), file);
+    assert_eq!(trashed(&drive).await, Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn nothing_in_the_trash_can_be_changed_or_filled() {
+    let studio = Studio::open().await;
+    let drive = drive(&studio);
+    let kiln = folder(&drive, None, "Kiln").await;
+    let logs = folder(&drive, Some(&kiln), "Logs").await;
+    let shelf = folder(&drive, None, "Shelf").await;
+    drive.trash(&account(), &kiln).await.unwrap();
+    let into = |parent: &EntryId| EntryUpdate {
+        name: None,
+        parent: Edit::Set(parent.clone()),
+    };
+    let renamed = EntryUpdate {
+        name: Some(id("Oven")),
+        parent: Edit::Keep,
+    };
+    let upload = NewUpload {
+        parent: Some(logs.clone()),
+        name: id("firing-log.txt"),
+        size: 5,
+        media_type: id("text/plain"),
+    };
+    let account = account();
+    for refused in [
+        drive.update(&account, &logs, renamed).await.map(drop),
+        drive.update(&account, &kiln, into(&shelf)).await.map(drop),
+        drive.update(&account, &shelf, into(&logs)).await.map(drop),
+        drive.copy(&account, &logs, None, None).await.map(drop),
+        drive
+            .copy(&account, &shelf, Some(&kiln), None)
+            .await
+            .map(drop),
+        drive
+            .create_folder(&account, Some(&logs), id("Old"))
+            .await
+            .map(drop),
+        drive.start_upload(&account, upload).await.map(drop),
+        drive.restore(&account, &logs, into(&kiln)).await.map(drop),
+    ] {
+        assert!(matches!(refused, Err(DriveError::Trashed)), "{refused:?}");
+    }
+}
+
+#[tokio::test]
+async fn trashing_or_restoring_twice_changes_nothing() {
+    let studio = Studio::open().await;
+    let drive = drive(&studio);
+    let kiln = folder(&drive, None, "Kiln").await;
+    let logs = folder(&drive, Some(&kiln), "Logs").await;
+    let first = drive.trash(&account(), &logs).await.unwrap();
+    let again = drive.trash(&account(), &logs).await.unwrap();
+    assert_eq!(first, again);
+    for _ in 0..2 {
+        let restored = drive.restore(&account(), &logs, back()).await.unwrap();
+        assert_eq!(restored.entry.parent.as_ref(), Some(&kiln));
+        assert_eq!(restored.folders, []);
+    }
+}
+
+#[tokio::test]
+async fn a_trashed_name_is_free_and_a_restored_one_is_numbered() {
+    let studio = Studio::open().await;
+    let drive = drive(&studio);
+    let kiln = folder(&drive, None, "Kiln").await;
+    let mut gone = Vec::new();
+    for _ in 0..3 {
+        let file = uploaded(&drive, Some(kiln.as_str())).await;
+        assert_eq!(file.name, id("firing-log.txt"));
+        drive.trash(&account(), &file.id).await.unwrap();
+        gone.push(file.id);
+    }
+    for file in &gone {
+        drive.restore(&account(), file, back()).await.unwrap();
+    }
+    assert_eq!(
+        listed(&drive, Some(&kiln)).await,
+        ["firing-log (1).txt", "firing-log (2).txt", "firing-log.txt"]
+    );
+}
+
+#[tokio::test]
+async fn an_entry_goes_back_to_its_folder_wherever_that_is() {
+    let studio = Studio::open().await;
+    let drive = drive(&studio);
+    let kiln = folder(&drive, None, "Kiln").await;
+    let shelf = folder(&drive, None, "Shelf").await;
+    let file = uploaded(&drive, Some(kiln.as_str())).await;
+    drive.trash(&account(), &file.id).await.unwrap();
+    let moved = EntryUpdate {
+        name: Some(id("Oven")),
+        parent: Edit::Set(shelf),
+    };
+    drive.update(&account(), &kiln, moved).await.unwrap();
+    let restored = drive.restore(&account(), &file.id, back()).await.unwrap();
+    assert_eq!(restored.entry, file);
+}
+
+#[tokio::test]
+async fn a_missing_folder_is_made_again_once() {
+    let studio = Studio::open().await;
+    let drive = drive(&studio);
+    let kiln = folder(&drive, None, "Kiln").await;
+    let logs = folder(&drive, Some(&kiln), "Logs").await;
+    let alone = uploaded(&drive, Some(logs.as_str())).await;
+    drive.trash(&account(), &alone.id).await.unwrap();
+    let inside = uploaded(&drive, Some(logs.as_str())).await;
+    drive.trash(&account(), &kiln).await.unwrap();
+    let first = drive.restore(&account(), &inside.id, back()).await.unwrap();
+    let made: Vec<&str> = first
+        .folders
+        .iter()
+        .map(|folder| folder.name.as_str())
+        .collect();
+    assert_eq!(made, ["Kiln", "Logs"]);
+    assert_eq!(first.folders[1].parent.as_ref(), Some(&first.folders[0].id));
+    assert_eq!(first.entry.parent.as_ref(), Some(&first.folders[1].id));
+    drive.delete(&account(), &kiln).await.unwrap();
+    let second = drive.restore(&account(), &alone.id, back()).await.unwrap();
+    assert_eq!(
+        (second.folders, second.entry.parent, second.entry.name),
+        (Vec::new(), first.entry.parent, id("firing-log (1).txt"))
+    );
+}
+
+#[tokio::test]
+async fn a_folder_made_again_steps_round_a_file_with_its_name() {
+    let studio = Studio::open().await;
+    let drive = drive(&studio);
+    let logs = folder(&drive, None, "firing-log.txt").await;
+    let file = uploaded(&drive, Some(logs.as_str())).await;
+    drive.trash(&account(), &file.id).await.unwrap();
+    drive.delete(&account(), &logs).await.unwrap();
+    uploaded(&drive, None).await;
+    drive.restore(&account(), &file.id, back()).await.unwrap();
+    assert_eq!(
+        listed(&drive, None).await,
+        ["firing-log.txt", "firing-log.txt (1)"]
+    );
+}
+
+#[tokio::test]
+async fn an_entry_is_restored_where_and_as_it_is_asked() {
+    let studio = Studio::open().await;
+    let drive = drive(&studio);
+    let kiln = folder(&drive, None, "Kiln").await;
+    let shelf = folder(&drive, None, "Shelf").await;
+    let file = uploaded(&drive, Some(kiln.as_str())).await;
+    for (parent, wanted) in [(Edit::Clear, None), (Edit::Set(shelf.clone()), Some(shelf))] {
+        drive.trash(&account(), &file.id).await.unwrap();
+        let place = EntryUpdate {
+            name: Some(id("log.txt")),
+            parent,
+        };
+        let restored = drive.restore(&account(), &file.id, place).await.unwrap();
+        assert_eq!(
+            (restored.entry.name, restored.entry.parent),
+            (id("log.txt"), wanted)
+        );
+    }
+}
+
+#[tokio::test]
+async fn emptying_the_trash_leaves_the_drive_as_it_is() {
+    let studio = Studio::open().await;
+    let drive = drive(&studio);
+    let kiln = folder(&drive, None, "Kiln").await;
+    let file = uploaded(&drive, Some(kiln.as_str())).await;
+    let copy = drive
+        .copy(&account(), &file.id, None, Some(id("kept.txt")))
+        .await
+        .unwrap();
+    uploaded(&drive, Some(kiln.as_str())).await;
+    drive.trash(&account(), &kiln).await.unwrap();
+    for number in 0..120 {
+        let folder = folder(&drive, None, &format!("Shelf {number}")).await;
+        drive.trash(&account(), &folder).await.unwrap();
+    }
+    drive.empty_trash(&account()).await.unwrap();
+    assert_eq!(
+        (
+            trashed(&drive).await,
+            studio.rows("drive_entries").await,
+            studio.rows("drive_files").await,
+            studio.files()
+        ),
+        (Vec::new(), 1, 1, 1)
+    );
+    drive.read(&account(), &copy.id).await.unwrap();
+}
+
+#[tokio::test]
+async fn the_trash_is_listed_page_by_page_newest_first() {
+    let studio = Studio::open().await;
+    let drive = drive(&studio);
+    for name in ["Kiln", "Shelf", "Glazes", "Tiles", "Logs"] {
+        let made = folder(&drive, None, name).await;
+        drive.trash(&account(), &made).await.unwrap();
+    }
+    let mut found = Vec::new();
+    let mut cursor = None;
+    loop {
+        let limit = Limit::try_from(2).unwrap();
+        let page = drive.trashed(&account(), cursor, limit).await.unwrap();
+        found.extend(page.items.into_iter().map(|entry| entry.name.to_string()));
+        cursor = page.next;
+        if cursor.is_none() {
+            break;
+        }
+    }
+    assert_eq!(found, ["Logs", "Tiles", "Glazes", "Shelf", "Kiln"]);
 }

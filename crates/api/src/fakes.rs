@@ -26,8 +26,8 @@ use metis_gateway_contract::contacts::{
     Contact, ContactCard, ContactTerm, Contacts, ContactsError, ETag, Group, LookupEmails,
 };
 use metis_gateway_contract::drive::{
-    CompletedPart, DownloadTarget, Drive, DriveError, DriveTerm, Entry, EntryKind, EntryLocation,
-    EntryName, EntryUpdate, NewUpload, Quota, Transfer, UpdatedEntry, Upload,
+    CompletedPart, DownloadTarget, Drive, DriveError, DriveTerm, Entry, EntryKind, EntryName,
+    EntryUpdate, NewUpload, Quota, RestoredEntry, Transfer, UpdatedEntry, Upload,
 };
 use metis_gateway_contract::edit::Edit;
 use metis_gateway_contract::id::{
@@ -2150,7 +2150,11 @@ impl Drive for FakeDrive {
         Ok(page(self.with(|entries| {
             entries
                 .iter()
-                .filter(|(owner, entry)| owner == account && entry.parent.as_ref() == parent)
+                .filter(|(owner, entry)| {
+                    owner == account
+                        && entry.parent.as_ref() == parent
+                        && entry.trashed_at.is_none()
+                })
                 .map(|(_, entry)| entry.clone())
                 .collect()
         })))
@@ -2199,6 +2203,7 @@ impl Drive for FakeDrive {
                 media_type: None,
                 created_at: at("2026-03-03T10:00:00Z"),
                 modified_at: at("2026-03-03T10:00:00Z"),
+                trashed_at: None,
             };
             entries.push((account.clone(), entry.clone()));
             entry
@@ -2238,22 +2243,74 @@ impl Drive for FakeDrive {
         Err(DriveError::NotFound)
     }
 
-    async fn delete(
-        &self,
-        account: &AccountId,
-        entry: &EntryId,
-    ) -> Result<EntryLocation, DriveError> {
+    async fn delete(&self, account: &AccountId, entry: &EntryId) -> Result<Entry, DriveError> {
         self.with(|entries| {
             let index = entries
                 .iter()
                 .position(|(owner, found)| owner == account && &found.id == entry)
                 .ok_or(DriveError::NotFound)?;
             let (_, gone) = entries.remove(index);
-            Ok(EntryLocation {
-                id: gone.id,
-                parent: gone.parent,
+            Ok(gone)
+        })
+    }
+
+    async fn trashed(
+        &self,
+        account: &AccountId,
+        _cursor: Option<Cursor>,
+        _limit: Limit,
+    ) -> Result<Page<Entry>, DriveError> {
+        Ok(page(self.with(|entries| {
+            entries
+                .iter()
+                .filter(|(owner, entry)| owner == account && entry.trashed_at.is_some())
+                .map(|(_, entry)| entry.clone())
+                .collect()
+        })))
+    }
+
+    async fn trash(&self, account: &AccountId, entry: &EntryId) -> Result<Entry, DriveError> {
+        self.with(|entries| {
+            let (_, found) = entries
+                .iter_mut()
+                .find(|(owner, found)| owner == account && &found.id == entry)
+                .ok_or(DriveError::NotFound)?;
+            found.parent = None;
+            found.trashed_at = Some(at("2026-03-04T12:00:00Z"));
+            Ok(found.clone())
+        })
+    }
+
+    async fn restore(
+        &self,
+        account: &AccountId,
+        entry: &EntryId,
+        place: EntryUpdate,
+    ) -> Result<RestoredEntry, DriveError> {
+        let folder = self.create_folder(account, None, id("Kiln")).await?;
+        self.with(|entries| {
+            let (_, found) = entries
+                .iter_mut()
+                .find(|(owner, found)| owner == account && &found.id == entry)
+                .ok_or(DriveError::NotFound)?;
+            found.trashed_at = None;
+            found.parent = Some(folder.id.clone());
+            if let Some(name) = place.name {
+                found.name = name;
+            }
+            apply(&mut found.parent, place.parent);
+            Ok(RestoredEntry {
+                entry: found.clone(),
+                folders: vec![folder],
             })
         })
+    }
+
+    async fn empty_trash(&self, account: &AccountId) -> Result<(), DriveError> {
+        self.with(|entries| {
+            entries.retain(|(owner, entry)| owner != account || entry.trashed_at.is_none());
+        });
+        Ok(())
     }
 
     async fn download(

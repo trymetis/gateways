@@ -210,6 +210,17 @@ Workspace rules are in [AGENTS.md](../AGENTS.md), the crates in [architecture.md
 ### Drive
 
 - **Drive ids are opaque and survive renames and moves.**
+- **A folder holds a name once, so two entries in a list are never alike.** Creating, renaming, moving or copying onto a taken name answers `409`.
+  - An upload and a restore take the next free name instead, `log (1).txt`, and answer it: refusing would come after all the bytes were sent, or leave the entry stuck in the trash.
+- **`POST /v2/drive/entries/{id}/trash` moves an entry to the trash with all it holds, and `DELETE` on an entry deletes it for good**, wherever it is. They are two requests, so repeating one never deletes a file that was only to be put away.
+  - Trashing an entry that is in the trash, or restoring one that is not, answers it unchanged and records no change.
+  - `GET /v2/drive/trash` lists what was trashed, newest first, a folder as one entry; `parent` lists what a trashed folder holds. `DELETE /v2/drive/trash` deletes all of it for good.
+  - An entry in the trash carries `trashedAt` and leaves listings, search and its name free. Its bytes count as used and it still downloads, but changing it, copying it or adding to it answers `409`.
+  - Trashing a folder ends the uploads into it.
+- **`POST /v2/drive/entries/{id}/restore` puts an entry back in the folder it left, wherever that folder is by then.** Its body is optional: `name` and `parent` ask for another place.
+  - When that folder is gone or in the trash, the entry goes to the same path, and the folders missing from it are made again, as SharePoint does.
+  - One entry of a trashed folder can be restored or deleted alone.
+- **The change log records a trashed entry as `deleted` and a restored one as `created`, with every folder made for it.** Deleting it from the trash is recorded nowhere, because it left its folder before.
 - **A copy is a new entry pointing at the same stored file**, so no bytes move and a stored file is deleted only when no entry points at it.
 - **Each file transfer answers either links the browser uses or `relay`, where Metis moves the bytes through its own server.** Which one is the drive implementation's choice.
 - **`GET /v2/drive/entries/{id}/download` answers `{ "kind": "link", "url", "expiresAt" }` or `{ "kind": "relay" }`.** With `relay`, Metis streams `GET /v2/drive/entries/{id}/content` through its server.
@@ -217,7 +228,7 @@ Workspace rules are in [AGENTS.md](../AGENTS.md), the crates in [architecture.md
   - `single` is one PUT: `{ url, headers, expiresAt }`. A drive answers it whenever one PUT fits its storage, and `parts` with one link per part beyond that.
   - `POST /v2/drive/uploads/{id}/complete` takes every part's number and ETag, and an empty `parts` for `single`, which has none; the gateway then checks that the file arrived with the declared size and answers `409` when it did not.
   - A part whose size differs from the declared one answers `400`, and a part over the size limit `413`.
-  - An upload refused with `409` because its name is taken stays open, so completing it again works once the name is free; deleting a folder ends the uploads into it, which then answer `404`.
+  - Trashing or deleting a folder ends the uploads into it, which then answer `404`.
   - `relay` gives a part size and count; Metis's server sends each part to `PUT /v2/drive/uploads/{id}/parts/{n}` with the account's token.
   - Lambda takes at most 6 MB per request and a Worker request at most 100 MB, so relay parts stay under those sizes; S3 takes one PUT of up to 5 GiB.
 - **A link works without a token**, because the browser never holds the gateway's token; a relay route takes the account's token, so only Metis's server uses it.

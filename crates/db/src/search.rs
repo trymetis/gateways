@@ -36,6 +36,7 @@ pub enum Field {
     Kind,
     Parent,
     Modified,
+    Trashed,
     Title,
     Description,
     Location,
@@ -55,6 +56,7 @@ pub enum Condition {
     Equals { field: Field, value: Value },
     AtLeast { field: Field, value: Timestamp },
     Below { field: Field, value: Timestamp },
+    Unset(Field),
     Flag { field: Field, set: bool },
     InGroup(String),
     All(Vec<Self>),
@@ -187,7 +189,7 @@ pub fn drive(
     Ok(Search {
         target: Target::Entries,
         account: account.to_owned(),
-        condition,
+        condition: Condition::All(vec![Condition::Unset(Field::Trashed), condition]),
         range: None,
         after: Keyset {
             key: Value::from(after_name),

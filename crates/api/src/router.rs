@@ -179,6 +179,12 @@ fn drive_routes() -> Router<DriveState> {
         .route("/v2/drive/entries/{id}/copy", post(drive::copy_entry))
         .route("/v2/drive/entries/{id}/download", get(drive::download))
         .route("/v2/drive/entries/{id}/content", get(drive::content))
+        .route("/v2/drive/entries/{id}/trash", post(drive::trash_entry))
+        .route("/v2/drive/entries/{id}/restore", post(drive::restore_entry))
+        .route(
+            "/v2/drive/trash",
+            get(drive::list_trash).delete(drive::empty_trash),
+        )
         .route("/v2/drive/folders", post(drive::create_folder))
         .route("/v2/drive/uploads", post(drive::start_upload))
         .route("/v2/drive/uploads/{id}/parts/{n}", put(drive::put_part))

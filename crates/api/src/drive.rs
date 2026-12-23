@@ -24,11 +24,11 @@ use utoipa::{IntoParams, ToSchema};
 
 use crate::auth::Account;
 use crate::error::{ApiError, ErrorBody};
-use crate::extract::{Field, JsonBody, Params, Segments, checked, parsed};
+use crate::extract::{Field, JsonBody, OptionalBody, Params, Segments, checked, parsed};
 use crate::gateway::Gateway;
 use crate::mail::{SearchRequest, streamed};
 use crate::notify;
-use crate::wire::{list, next, page_of};
+use crate::wire::{PageParams, list, next, page_of};
 
 #[derive(Debug, Clone, Copy, Serialize, ToSchema)]
 #[serde(rename_all = "lowercase")]
@@ -50,6 +50,8 @@ pub struct EntryView {
     pub created_at: Timestamp,
     #[schema(value_type = String, format = DateTime)]
     pub modified_at: Timestamp,
+    #[schema(value_type = Option<String>, format = DateTime)]
+    pub trashed_at: Option<Timestamp>,
 }
 
 impl From<&Entry> for EntryView {
@@ -66,6 +68,7 @@ impl From<&Entry> for EntryView {
             media_type: entry.media_type.as_ref().map(ToString::to_string),
             created_at: entry.created_at,
             modified_at: entry.modified_at,
+            trashed_at: entry.trashed_at,
         }
     }
 }
@@ -84,6 +87,17 @@ async fn record(
     notify::record(gateway, account, vec![change]).await
 }
 
+fn update_of(patch: EntryPatch) -> Result<EntryUpdate, ApiError> {
+    Ok(EntryUpdate {
+        name: patch.name.map(|name| checked("name", name)).transpose()?,
+        parent: match patch.parent {
+            Field::Missing => Edit::Keep,
+            Field::Null => Edit::Clear,
+            Field::Value(parent) => Edit::Set(parsed("parent", &parent)?),
+        },
+    })
+}
+
 fn parent_of(value: Option<String>) -> Result<Option<EntryId>, ApiError> {
     value.map(|parent| parsed("parent", &parent)).transpose()
 }
@@ -100,7 +114,7 @@ pub struct EntriesParams {
     get,
     path = "/v2/drive/entries",
     params(EntriesParams),
-    responses((status = 200, description = "One page of a folder; no parent is the root", body = EntryList)),
+    responses((status = 200, description = "One page of a folder; no parent is the root, and a folder in the trash lists what it held", body = EntryList)),
     security(("account" = [])),
     tag = "drive"
 )]
@@ -151,7 +165,7 @@ pub struct NewFolder {
     request_body = NewFolder,
     responses(
         (status = 201, description = "The new folder", body = EntryView),
-        (status = 409, description = "The name is taken or the parent is not a folder", body = ErrorBody),
+        (status = 409, description = "The name is taken, or the parent is in the trash or not a folder", body = ErrorBody),
     ),
     security(("account" = [])),
     tag = "drive"
@@ -195,7 +209,7 @@ pub struct EntryPatch {
     responses(
         (status = 200, description = "The entry after the rename or move", body = EntryView),
         (status = 404, description = "No entry has that id", body = ErrorBody),
-        (status = 409, description = "The name is taken, or the move would form a cycle", body = ErrorBody),
+        (status = 409, description = "The name is taken, the move would form a cycle, or the entry or its new parent is in the trash", body = ErrorBody),
     ),
     security(("account" = [])),
     tag = "drive"
@@ -208,14 +222,7 @@ pub async fn patch_entry(
     JsonBody(patch): JsonBody<EntryPatch>,
 ) -> Result<Json<EntryView>, ApiError> {
     let id: EntryId = parsed("id", &id)?;
-    let update = EntryUpdate {
-        name: patch.name.map(|name| checked("name", name)).transpose()?,
-        parent: match patch.parent {
-            Field::Missing => Edit::Keep,
-            Field::Null => Edit::Clear,
-            Field::Value(parent) => Edit::Set(parsed("parent", &parent)?),
-        },
-    };
+    let update = update_of(patch)?;
     let updated = store.update(&account, &id, update).await?;
     let now = gateway.platform.now();
     record(
@@ -248,6 +255,7 @@ pub struct CopyRequest {
     responses(
         (status = 201, description = "The copy, pointing at the same stored file", body = EntryView),
         (status = 404, description = "No entry has that id", body = ErrorBody),
+        (status = 409, description = "The name is taken, or the entry or the parent is in the trash", body = ErrorBody),
     ),
     security(("account" = [])),
     tag = "drive"
@@ -282,7 +290,7 @@ pub async fn copy_entry(
     path = "/v2/drive/entries/{id}",
     params(("id" = String, Path, description = "The entry's id")),
     responses(
-        (status = 204, description = "The entry is deleted"),
+        (status = 204, description = "The entry is deleted for good, whether or not it was in the trash"),
         (status = 404, description = "No entry has that id", body = ErrorBody),
     ),
     security(("account" = [])),
@@ -295,14 +303,119 @@ pub async fn delete_entry(
     Segments(id): Segments<String>,
 ) -> Result<StatusCode, ApiError> {
     let id: EntryId = parsed("id", &id)?;
-    let location = store.delete(&account, &id).await?;
+    let entry = store.delete(&account, &id).await?;
+    if entry.trashed_at.is_none() {
+        let now = gateway.platform.now();
+        let change = entry_change(entry.id, LocatedKind::Deleted(entry.parent), now);
+        record(&gateway, &account, change).await?;
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[utoipa::path(
+    post,
+    path = "/v2/drive/entries/{id}/trash",
+    params(("id" = String, Path, description = "The entry's id")),
+    responses(
+        (status = 200, description = "The entry, in the trash with all it holds; one already there is unchanged", body = EntryView),
+        (status = 404, description = "No entry has that id", body = ErrorBody),
+    ),
+    security(("account" = [])),
+    tag = "drive"
+)]
+pub async fn trash_entry(
+    State(gateway): State<Arc<Gateway>>,
+    State(store): State<Arc<dyn Drive>>,
+    Account(account): Account,
+    Segments(id): Segments<String>,
+) -> Result<Json<EntryView>, ApiError> {
+    let id: EntryId = parsed("id", &id)?;
+    let current = store.get(&account, &id).await?;
+    if current.trashed_at.is_some() {
+        return Ok(Json(EntryView::from(&current)));
+    }
+    let entry = store.trash(&account, &id).await?;
     let now = gateway.platform.now();
-    record(
-        &gateway,
-        &account,
-        entry_change(location.id, LocatedKind::Deleted(location.parent), now),
-    )
-    .await?;
+    let change = entry_change(id, LocatedKind::Deleted(current.parent), now);
+    record(&gateway, &account, change).await?;
+    Ok(Json(EntryView::from(&entry)))
+}
+
+#[utoipa::path(
+    post,
+    path = "/v2/drive/entries/{id}/restore",
+    params(("id" = String, Path, description = "The entry's id")),
+    request_body(content = Option<EntryPatch>, description = "Another name or parent than it had; without one it goes back to its folder, made again if it is gone"),
+    responses(
+        (status = 200, description = "The entry where it is now, numbered when its name was taken; one outside the trash is unchanged", body = EntryView),
+        (status = 404, description = "No entry has that id", body = ErrorBody),
+        (status = 409, description = "The parent is in the trash or not a folder", body = ErrorBody),
+    ),
+    security(("account" = [])),
+    tag = "drive"
+)]
+pub async fn restore_entry(
+    State(gateway): State<Arc<Gateway>>,
+    State(store): State<Arc<dyn Drive>>,
+    Account(account): Account,
+    Segments(id): Segments<String>,
+    OptionalBody(place): OptionalBody<EntryPatch>,
+) -> Result<Json<EntryView>, ApiError> {
+    let id: EntryId = parsed("id", &id)?;
+    let place = update_of(place)?;
+    let current = store.get(&account, &id).await?;
+    if current.trashed_at.is_none() {
+        return Ok(Json(EntryView::from(&current)));
+    }
+    let restored = store.restore(&account, &id, place).await?;
+    let now = gateway.platform.now();
+    let changes = restored
+        .folders
+        .iter()
+        .chain([&restored.entry])
+        .map(|entry| {
+            let kind = LocatedKind::Created(entry.parent.clone());
+            entry_change(entry.id.clone(), kind, now)
+        })
+        .collect();
+    notify::record(&gateway, &account, changes).await?;
+    Ok(Json(EntryView::from(&restored.entry)))
+}
+
+#[utoipa::path(
+    get,
+    path = "/v2/drive/trash",
+    params(PageParams),
+    responses((status = 200, description = "One page of what was moved to the trash, newest first; a folder is one entry", body = EntryList)),
+    security(("account" = [])),
+    tag = "drive"
+)]
+pub async fn list_trash(
+    State(store): State<Arc<dyn Drive>>,
+    Account(account): Account,
+    Params(params): Params<PageParams>,
+) -> Result<Json<EntryList>, ApiError> {
+    let (cursor, limit) = params.read()?;
+    let page = store.trashed(&account, cursor, limit).await?;
+    Ok(Json(EntryList {
+        items: page.items.iter().map(EntryView::from).collect(),
+        next: next(page.next),
+    }))
+}
+
+#[utoipa::path(
+    delete,
+    path = "/v2/drive/trash",
+    responses((status = 204, description = "Everything in the trash is deleted for good")),
+    security(("account" = [])),
+    tag = "drive"
+)]
+pub async fn empty_trash(
+    State(store): State<Arc<dyn Drive>>,
+    Account(account): Account,
+) -> Result<StatusCode, ApiError> {
+    store.empty_trash(&account).await?;
+    tracing::info!(account = %account, "a drive's trash was emptied");
     Ok(StatusCode::NO_CONTENT)
 }
 

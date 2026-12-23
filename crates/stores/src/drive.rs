@@ -10,8 +10,8 @@ use metis_gateway_blob::{BlobError, BlobKey, BlobStore, Limits, PartsId};
 use metis_gateway_contract::backend::{BackendError, Chain};
 use metis_gateway_contract::body::{Blob, Body, MediaType};
 use metis_gateway_contract::drive::{
-    CompletedPart, DownloadTarget, Drive, DriveError, DriveTerm, Entry, EntryLocation, EntryName,
-    EntryUpdate, NewUpload, PresignedPart, Quota, Transfer, UpdatedEntry, Upload, UploadTarget,
+    CompletedPart, DownloadTarget, Drive, DriveError, DriveTerm, Entry, EntryName, EntryUpdate,
+    NewUpload, PresignedPart, Quota, RestoredEntry, Transfer, UpdatedEntry, Upload, UploadTarget,
 };
 use metis_gateway_contract::id::{AccountId, EntryId, UploadId};
 use metis_gateway_contract::page::{Cursor, Limit, Page};
@@ -279,10 +279,60 @@ impl Drive for StoredDrive {
             .await
     }
 
-    async fn delete(&self, account: &AccountId, id: &EntryId) -> Result<EntryLocation, DriveError> {
+    async fn delete(&self, account: &AccountId, id: &EntryId) -> Result<Entry, DriveError> {
         let deleted = self.sql.drive().delete(account, id).await?;
         self.forget(deleted.freed).await?;
-        Ok(deleted.location)
+        Ok(deleted.entry)
+    }
+
+    async fn trashed(
+        &self,
+        account: &AccountId,
+        cursor: Option<Cursor>,
+        limit: Limit,
+    ) -> Result<Page<Entry>, DriveError> {
+        self.sql.drive().trashed(account, cursor, limit).await
+    }
+
+    async fn trash(&self, account: &AccountId, id: &EntryId) -> Result<Entry, DriveError> {
+        let (entry, uploads) = self
+            .sql
+            .drive()
+            .trash(account, id, self.platform.now())
+            .await?;
+        self.forget(Freed {
+            files: Vec::new(),
+            uploads,
+        })
+        .await?;
+        Ok(entry)
+    }
+
+    async fn restore(
+        &self,
+        account: &AccountId,
+        id: &EntryId,
+        place: EntryUpdate,
+    ) -> Result<RestoredEntry, DriveError> {
+        let mut next = ids::sequence(self.platform.as_ref()).map_err(backend)?;
+        self.sql
+            .drive()
+            .restore(account, id, &place, self.platform.now(), || {
+                EntryId::try_from(next()).map_err(backend)
+            })
+            .await
+    }
+
+    async fn empty_trash(&self, account: &AccountId) -> Result<(), DriveError> {
+        while let Some(freed) = self
+            .sql
+            .drive()
+            .delete_trashed(account, Limit::default())
+            .await?
+        {
+            self.forget(freed).await?;
+        }
+        Ok(())
     }
 
     async fn download(

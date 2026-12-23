@@ -210,23 +210,18 @@ async fn interrupted(context: &Context) -> Result<(), Failure> {
     let shelf = folder(ana, &format!("Shelf plans {run}")).await?;
     let started = begin(ana, "shelf.txt", &shelf).await?;
     let parts = fill(context, ana, &started).await?;
-    let rival = upload(context, ana, "shelf.txt", &shelf).await?;
-    finish(ana, &started, &parts)
-        .await?
-        .expect(StatusCode::CONFLICT)?;
-    ana.api
-        .delete(&format!(
-            "/v2/drive/entries/{}",
-            view::string(&rival, "/id")?
-        ))
-        .await?
-        .expect(StatusCode::NO_CONTENT)?;
+    upload(context, ana, "shelf.txt", &shelf).await?;
     let file: Value = finish(ana, &started, &parts)
         .await?
         .expect(StatusCode::CREATED)?
         .json()?;
     equal(
-        "the bytes of the upload finished at the second try",
+        "the name of the second upload",
+        &view::string(&file, "/name")?,
+        &"shelf (1).txt".to_owned(),
+    )?;
+    equal(
+        "the bytes of the second upload",
         &download(context, ana, &view::string(&file, "/id")?).await?,
         &CONTENT.to_vec(),
     )?;
@@ -344,13 +339,80 @@ async fn files(context: &Context) -> Result<(), Failure> {
     )
 }
 
+async fn trash_names(account: &Account) -> Result<Vec<Value>, Failure> {
+    let listed: Value = account
+        .api
+        .get("/v2/drive/trash?limit=100")
+        .await?
+        .expect(StatusCode::OK)?
+        .json()?;
+    view::items(&listed)
+}
+
+async fn trash(context: &Context) -> Result<(), Failure> {
+    let ana = &context.world.accounts[0];
+    let kiln = folder(ana, &format!("Kiln {}", context.world.run)).await?;
+    let file = upload(context, ana, "glaze.txt", &kiln).await?;
+    let file = view::string(&file, "/id")?;
+    let after = used(ana).await?;
+    let act = async |id: &str, action: &str| {
+        let path = format!("/v2/drive/entries/{id}/{action}");
+        let answer = ana.api.send(Method::POST, &path, Body::None, &[]).await?;
+        answer.expect(StatusCode::OK)?.json::<Value>()
+    };
+    act(&kiln, "trash").await?;
+    holds(
+        "the trash lists the folder and not what it holds",
+        view::find(&trash_names(ana).await?, "id", &kiln).is_some()
+            && view::find(&trash_names(ana).await?, "id", &file).is_none(),
+    )?;
+    equal(
+        "the bytes used with a full trash",
+        &used(ana).await?,
+        &after,
+    )?;
+    equal(
+        "the bytes of a file in the trash",
+        &download(context, ana, &file).await?,
+        &CONTENT.to_vec(),
+    )?;
+    let restored = act(&file, "restore").await?;
+    let made = view::string(&restored, "/parent")?;
+    holds("the file's folder is made again", made != kiln)?;
+    let whole = act(&kiln, "restore").await?;
+    equal(
+        "the name of the folder restored beside it",
+        &view::string(&whole, "/name")?,
+        &format!("Kiln {} (1)", context.world.run),
+    )?;
+    act(&made, "trash").await?;
+    ana.api
+        .delete("/v2/drive/trash")
+        .await?
+        .expect(StatusCode::NO_CONTENT)?;
+    equal("the emptied trash", &trash_names(ana).await?, &Vec::new())?;
+    ana.api
+        .get(&format!("/v2/drive/entries/{file}"))
+        .await?
+        .expect(StatusCode::NOT_FOUND)?;
+    ana.api
+        .get(&format!("/v2/drive/entries/{kiln}"))
+        .await?
+        .expect(StatusCode::OK)
+        .map(|_| ())
+}
+
 pub async fn run(context: &Context, report: &mut Report) {
+    report.record(
+        "drive: the trash holds a folder, gives it back and is emptied",
+        trash(context).await,
+    );
     report.record(
         "drive: upload, download, move, copy, search and delete",
         files(context).await,
     );
     report.record(
-        "drive: an upload outlives a taken name but not its folder",
+        "drive: an upload is numbered when its name is taken and ends with its folder",
         interrupted(context).await,
     );
 }

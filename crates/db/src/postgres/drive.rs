@@ -1,16 +1,69 @@
 use crate::statements::DriveStatements;
 
 pub const STATEMENTS: DriveStatements = DriveStatements {
-    list: "SELECT seq, id, coalesce(parent, ''), name, kind, size, media_type, created_at, modified_at
+    list: "SELECT seq, id, coalesce(parent, ''), name, kind, size, media_type, created_at, modified_at,
+            trashed_at
         FROM drive_entries
-        WHERE account = $1 AND coalesce(parent, '') = $2 AND (name > $3 OR (name = $3 AND seq > $4))
+        WHERE account = $1 AND coalesce(parent, '') = $2
+            AND (parent IS NOT NULL OR trashed_at IS NULL)
+            AND (name > $3 OR (name = $3 AND seq > $4))
         ORDER BY name, seq LIMIT $5",
-    get: "SELECT seq, id, coalesce(parent, ''), name, kind, size, media_type, created_at, modified_at, file
+    get: "SELECT seq, id, coalesce(parent, ''), name, kind, size, media_type, created_at, modified_at,
+            trashed_at, file
         FROM drive_entries WHERE account = $1 AND id = $2",
+    trashed: "SELECT seq, id, '', name, kind, size, media_type, created_at, modified_at, trashed_at
+        FROM drive_entries
+        WHERE account = $1 AND parent IS NULL AND trashed_at IS NOT NULL
+            AND (trashed_at < $2 OR (trashed_at = $2 AND seq < $3))
+        ORDER BY trashed_at DESC, seq DESC LIMIT $4",
+    lineage: "WITH RECURSIVE up (id, depth) AS (
+            SELECT $2::text, 0
+            UNION ALL
+            SELECT e.parent, up.depth + 1 FROM drive_entries e JOIN up ON e.id = up.id
+            WHERE e.account = $1 AND e.parent IS NOT NULL
+        )
+        SELECT e.id, e.name, e.trashed_from, e.trashed_path
+        FROM up JOIN drive_entries e ON e.id = up.id
+        WHERE e.account = $1
+        ORDER BY up.depth",
+    child: "SELECT id, kind FROM drive_entries
+        WHERE account = $1 AND coalesce(parent, '') = $2 AND name = $3 AND trashed_at IS NULL",
+    taken_names: "SELECT name FROM drive_entries
+        WHERE account = $1 AND coalesce(parent, '') = $3 AND trashed_at IS NULL
+            AND name IN (SELECT value FROM jsonb_array_elements_text($2::text::jsonb))",
+    trash_entry: "UPDATE drive_entries
+        SET parent = NULL, trashed_at = $3, trashed_from = $4, trashed_path = $5
+        WHERE account = $1 AND id = $2 AND trashed_at IS NULL",
+    trash_contents: "UPDATE drive_entries SET trashed_at = $3
+        WHERE account = $1 AND trashed_at IS NULL AND id IN (
+            WITH RECURSIVE tree (id) AS (
+                SELECT $2::text
+                UNION ALL
+                SELECT e.id FROM drive_entries e JOIN tree ON e.parent = tree.id
+                WHERE e.account = $1
+            )
+            SELECT id FROM tree
+        )",
+    restore_entry: "UPDATE drive_entries
+        SET name = $3, parent = nullif($4::text, ''), trashed_at = NULL, trashed_from = NULL,
+            trashed_path = NULL
+        WHERE account = $1 AND id = $2 AND trashed_at IS NOT NULL",
+    restore_contents: "UPDATE drive_entries SET trashed_at = NULL
+        WHERE account = $1 AND trashed_at IS NOT NULL AND id IN (
+            WITH RECURSIVE tree (id) AS (
+                SELECT $2::text
+                UNION ALL
+                SELECT e.id FROM drive_entries e JOIN tree ON e.parent = tree.id
+                WHERE e.account = $1
+            )
+            SELECT id FROM tree
+        )",
     quota: "SELECT coalesce(sum(size), 0)::bigint FROM drive_files WHERE account = $1",
     insert_entry: "INSERT INTO drive_entries
-            (account, id, parent, name, kind, file, size, media_type, created_at, modified_at)
-        VALUES ($1, $2, nullif($3::text, ''), $4, $5, $6, $7, $8, $9, $10)",
+            (account, id, parent, name, kind, file, size, media_type, created_at, modified_at,
+                trashed_at)
+        VALUES ($1, $2, nullif($3::text, ''), $4, $5, $6, $7, $8, $9, $10,
+            (SELECT trashed_at FROM drive_entries WHERE account = $1 AND id = $3))",
     ancestors: "WITH RECURSIVE up (id) AS (
             SELECT $2::text
             UNION ALL
@@ -21,13 +74,13 @@ pub const STATEMENTS: DriveStatements = DriveStatements {
     update_entry: "UPDATE drive_entries SET name = $3, parent = nullif($4::text, ''), modified_at = $5
         WHERE account = $1 AND id = $2",
     subtree: "WITH RECURSIVE tree (id, depth) AS (
-            SELECT $2::text, 0
+            SELECT value, 0 FROM jsonb_array_elements_text($2::text::jsonb)
             UNION ALL
             SELECT e.id, tree.depth + 1 FROM drive_entries e JOIN tree ON e.parent = tree.id
             WHERE e.account = $1
         )
         SELECT e.seq, e.id, coalesce(e.parent, ''), e.name, e.kind, e.size, e.media_type, e.created_at,
-            e.modified_at, e.file
+            e.modified_at, e.trashed_at, e.file
         FROM drive_entries e JOIN tree ON e.id = tree.id
         WHERE e.account = $1
         ORDER BY tree.depth, e.seq",

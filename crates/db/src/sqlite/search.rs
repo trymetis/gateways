@@ -50,6 +50,7 @@ pub const fn column(field: Field) -> &'static str {
         Field::Kind => "kind",
         Field::Parent => "parent",
         Field::Modified => "modified_at",
+        Field::Trashed => "trashed_at",
         Field::Title => "title",
         Field::Description => "description",
         Field::Location => "location",
@@ -78,7 +79,8 @@ pub fn render_with(search: &Search, text: Text) -> Statement {
             true,
         ),
         Target::Entries => (
-            "seq, id, coalesce(parent, ''), name, kind, size, media_type, created_at, modified_at",
+            "seq, id, coalesce(parent, ''), name, kind, size, media_type, created_at, modified_at,
+                trashed_at",
             "drive_entries",
             "name",
             false,
@@ -152,6 +154,7 @@ fn condition(writer: &mut Writer, search: &Search, condition: &Condition, text: 
             writer.push(&format!("{} < ", column(*field)));
             writer.bind(*value);
         }
+        Condition::Unset(field) => writer.push(&format!("{} IS NULL", column(*field))),
         Condition::Flag { field, set } => {
             writer.push(&format!("{} = {}", column(*field), u8::from(*set)));
         }

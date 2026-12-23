@@ -1,6 +1,10 @@
-use serde_json::json;
+use std::sync::Arc;
 
-use crate::fakes::{ACCOUNT_TOKEN, call, gateway, json_request, signed_in_account};
+use axum::http::StatusCode;
+use serde_json::{Value, json};
+
+use crate::fakes::{ACCOUNT_TOKEN, Answer, call, gateway, json_request, signed_in_account};
+use crate::gateway::Gateway;
 
 #[test]
 fn moving_an_entry_records_its_old_and_new_parent() {
@@ -113,4 +117,107 @@ fn a_part_that_grows_over_the_limit_answers_413() {
         )))
         .unwrap();
     assert_eq!(call(&gateway, request).status.as_u16(), 413);
+}
+
+fn answer(gateway: &Arc<Gateway>, method: &str, path: &str, body: Option<&Value>) -> Answer {
+    let path = format!("/v2/drive{path}");
+    call(
+        gateway,
+        json_request(method, &path, Some(ACCOUNT_TOKEN), body),
+    )
+}
+
+fn folder(gateway: &Arc<Gateway>, parent: &Value, name: &str) -> String {
+    let body = json!({ "parent": parent, "name": name });
+    let made = answer(gateway, "POST", "/folders", Some(&body)).json();
+    made["id"].as_str().unwrap().to_owned()
+}
+
+fn recorded(gateway: &Arc<Gateway>) -> Vec<Value> {
+    let path = "/changes?since=2026-03-04T12:00:00Z";
+    let changes = answer(gateway, "GET", path, None).json();
+    changes["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| json!([item["id"], item["kind"], item["parent"]]))
+        .collect()
+}
+
+#[test]
+fn an_entry_leaves_its_folder_once_and_returns_with_the_folders_made_for_it() {
+    let (gateway, fakes) = gateway();
+    signed_in_account(&fakes);
+    let shelf = folder(&gateway, &Value::Null, "Shelf");
+    let logs = folder(&gateway, &json!(shelf), "Logs");
+    let path = |action: &str| format!("/entries/{logs}{action}");
+    let trashed = [(); 2].map(|()| answer(&gateway, "POST", &path("/trash"), None).json());
+    let restored = [(); 2].map(|()| answer(&gateway, "POST", &path("/restore"), None).json());
+    let made = &restored[0]["parent"];
+    assert_eq!(trashed[0], trashed[1]);
+    assert_eq!(restored[0], restored[1]);
+    assert_eq!(
+        (&trashed[0]["trashedAt"], &restored[0]["trashedAt"]),
+        (&json!("2026-03-04T12:00:00Z"), &Value::Null)
+    );
+    assert_eq!(
+        recorded(&gateway)[2..],
+        [
+            json!([logs, "deleted", shelf]),
+            json!([made, "created", null]),
+            json!([logs, "created", made]),
+        ]
+    );
+}
+
+#[test]
+fn a_deletion_is_recorded_only_for_what_was_not_in_the_trash() {
+    let (gateway, fakes) = gateway();
+    signed_in_account(&fakes);
+    let [kept, gone] = ["Kept", "Gone"].map(|name| folder(&gateway, &Value::Null, name));
+    answer(&gateway, "POST", &format!("/entries/{gone}/trash"), None);
+    for entry in [&gone, &kept] {
+        let deleted = answer(&gateway, "DELETE", &format!("/entries/{entry}"), None);
+        assert_eq!(deleted.status, StatusCode::NO_CONTENT);
+    }
+    assert_eq!(
+        recorded(&gateway)[2..],
+        [
+            json!([gone, "deleted", null]),
+            json!([kept, "deleted", null])
+        ]
+    );
+}
+
+#[test]
+fn a_restore_reads_where_the_entry_should_go() {
+    let (gateway, fakes) = gateway();
+    signed_in_account(&fakes);
+    let logs = folder(&gateway, &Value::Null, "Logs");
+    let path = format!("/entries/{logs}/restore");
+    answer(&gateway, "POST", &format!("/entries/{logs}/trash"), None);
+    let refused = answer(&gateway, "POST", &path, Some(&json!({ "name": "a/b" })));
+    let place = json!({ "name": "Old logs", "parent": null });
+    let restored = answer(&gateway, "POST", &path, Some(&place)).json();
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        (&restored["name"], &restored["parent"]),
+        (&json!("Old logs"), &Value::Null)
+    );
+}
+
+#[test]
+fn the_trash_is_listed_and_emptied() {
+    let (gateway, fakes) = gateway();
+    signed_in_account(&fakes);
+    let [_, gone] = ["Kept", "Gone"].map(|name| folder(&gateway, &Value::Null, name));
+    answer(&gateway, "POST", &format!("/entries/{gone}/trash"), None);
+    let count = |path: &str| {
+        let listed = answer(&gateway, "GET", path, None).json();
+        listed["items"].as_array().unwrap().len()
+    };
+    let before = (count("/trash"), count("/entries"));
+    let emptied = answer(&gateway, "DELETE", "/trash", None);
+    assert_eq!(emptied.status, StatusCode::NO_CONTENT);
+    assert_eq!((before, count("/trash"), count("/entries")), ((1, 1), 0, 1));
 }

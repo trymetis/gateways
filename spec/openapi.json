@@ -2634,7 +2634,7 @@
         ],
         "responses": {
           "200": {
-            "description": "One page of a folder; no parent is the root",
+            "description": "One page of a folder; no parent is the root, and a folder in the trash lists what it held",
             "content": {
               "application/json": {
                 "schema": {
@@ -2714,7 +2714,7 @@
         ],
         "responses": {
           "204": {
-            "description": "The entry is deleted"
+            "description": "The entry is deleted for good, whether or not it was in the trash"
           },
           "404": {
             "description": "No entry has that id",
@@ -2781,7 +2781,7 @@
             }
           },
           "409": {
-            "description": "The name is taken, or the move would form a cycle",
+            "description": "The name is taken, the move would form a cycle, or the entry or its new parent is in the trash",
             "content": {
               "application/json": {
                 "schema": {
@@ -2884,6 +2884,16 @@
                 }
               }
             }
+          },
+          "409": {
+            "description": "The name is taken, or the entry or the parent is in the trash",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -2939,6 +2949,125 @@
         ]
       }
     },
+    "/v2/drive/entries/{id}/restore": {
+      "post": {
+        "tags": [
+          "drive"
+        ],
+        "operationId": "restore_entry",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The entry's id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "Another name or parent than it had; without one it goes back to its folder, made again if it is gone",
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/EntryPatch"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The entry where it is now, numbered when its name was taken; one outside the trash is unchanged",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EntryView"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No entry has that id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The parent is in the trash or not a folder",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "account": []
+          }
+        ]
+      }
+    },
+    "/v2/drive/entries/{id}/trash": {
+      "post": {
+        "tags": [
+          "drive"
+        ],
+        "operationId": "trash_entry",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The entry's id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The entry, in the trash with all it holds; one already there is unchanged",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EntryView"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No entry has that id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "account": []
+          }
+        ]
+      }
+    },
     "/v2/drive/folders": {
       "post": {
         "tags": [
@@ -2967,7 +3096,7 @@
             }
           },
           "409": {
-            "description": "The name is taken or the parent is not a folder",
+            "description": "The name is taken, or the parent is in the trash or not a folder",
             "content": {
               "application/json": {
                 "schema": {
@@ -3045,6 +3174,67 @@
                 }
               }
             }
+          }
+        },
+        "security": [
+          {
+            "account": []
+          }
+        ]
+      }
+    },
+    "/v2/drive/trash": {
+      "get": {
+        "tags": [
+          "drive"
+        ],
+        "operationId": "list_trash",
+        "parameters": [
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One page of what was moved to the trash, newest first; a folder is one entry",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EntryList"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "account": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "drive"
+        ],
+        "operationId": "empty_trash",
+        "responses": {
+          "204": {
+            "description": "Everything in the trash is deleted for good"
           }
         },
         "security": [
@@ -5549,6 +5739,13 @@
             ],
             "format": "int64",
             "minimum": 0
+          },
+          "trashedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
           }
         }
       },

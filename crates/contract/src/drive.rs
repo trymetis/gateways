@@ -12,6 +12,7 @@ use crate::page::{Cursor, Limit, Page};
 use crate::search::{SearchQuery, SearchText, search_rules};
 
 pub const MAX_ENTRY_NAME_BYTES: usize = 255;
+const MAX_EXTENSION_BYTES: usize = 32;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum EntryNameError {
@@ -43,6 +44,27 @@ fn check_entry_name(value: String) -> Result<String, EntryNameError> {
 
 checked_string!(EntryName, EntryNameError, check_entry_name);
 
+impl EntryName {
+    #[must_use]
+    pub fn numbered(&self, kind: EntryKind, number: u32) -> Self {
+        let name = self.as_str();
+        let (stem, extension) = name
+            .rfind('.')
+            .filter(|_| kind == EntryKind::File)
+            .and_then(|dot| name.split_at_checked(dot))
+            .filter(|(stem, extension)| !stem.is_empty() && extension.len() <= MAX_EXTENSION_BYTES)
+            .unwrap_or((name, ""));
+        let ending = format!(" ({number}){extension}");
+        let room = MAX_ENTRY_NAME_BYTES.saturating_sub(ending.len());
+        let kept: String = stem
+            .char_indices()
+            .take_while(|(start, c)| start + c.len_utf8() <= room)
+            .map(|(_, c)| c)
+            .collect();
+        Self(kept + &ending)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, IntoStaticStr, EnumString)]
 #[strum(serialize_all = "snake_case", ascii_case_insensitive)]
 pub enum EntryKind {
@@ -60,6 +82,7 @@ pub struct Entry {
     pub media_type: Option<MediaType>,
     pub created_at: Timestamp,
     pub modified_at: Timestamp,
+    pub trashed_at: Option<Timestamp>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -69,9 +92,9 @@ pub struct UpdatedEntry {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct EntryLocation {
-    pub id: EntryId,
-    pub parent: Option<EntryId>,
+pub struct RestoredEntry {
+    pub entry: Entry,
+    pub folders: Vec<Entry>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, IntoStaticStr, EnumString)]
@@ -177,6 +200,8 @@ pub enum DriveError {
     UploadNotFound,
     #[error("the folder already holds an entry with that name")]
     NameTaken,
+    #[error("the entry or its folder is in the trash")]
+    Trashed,
     #[error("the parent is not a folder")]
     NotAFolder,
     #[error("a folder cannot move into itself or its own subfolders")]
@@ -229,7 +254,21 @@ pub trait Drive: Send + Sync {
         parent: Option<&EntryId>,
         name: Option<EntryName>,
     ) -> Result<Entry, DriveError>;
-    async fn delete(&self, account: &AccountId, id: &EntryId) -> Result<EntryLocation, DriveError>;
+    async fn delete(&self, account: &AccountId, id: &EntryId) -> Result<Entry, DriveError>;
+    async fn trashed(
+        &self,
+        account: &AccountId,
+        cursor: Option<Cursor>,
+        limit: Limit,
+    ) -> Result<Page<Entry>, DriveError>;
+    async fn trash(&self, account: &AccountId, id: &EntryId) -> Result<Entry, DriveError>;
+    async fn restore(
+        &self,
+        account: &AccountId,
+        id: &EntryId,
+        place: EntryUpdate,
+    ) -> Result<RestoredEntry, DriveError>;
+    async fn empty_trash(&self, account: &AccountId) -> Result<(), DriveError>;
     async fn download(
         &self,
         account: &AccountId,

@@ -194,6 +194,7 @@ impl From<DriveError> for ApiError {
         match error {
             DriveError::NotFound | DriveError::UploadNotFound => Self::not_found(error),
             DriveError::NameTaken
+            | DriveError::Trashed
             | DriveError::NotAFolder
             | DriveError::Cycle
             | DriveError::UploadIncomplete => Self::conflict(error),
