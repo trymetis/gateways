@@ -50,6 +50,7 @@ pub struct LogSettings {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DriveSettings {
     pub transfer: Option<Transfer>,
+    pub max_bytes: Option<u64>,
     #[setting(name = "PART_BYTES", default = DEFAULT_PART_SIZE)]
     pub part_size: u64,
     #[setting(name = "LINK_SECONDS", default = Seconds(DEFAULT_DRIVE_LINK_LIFETIME))]

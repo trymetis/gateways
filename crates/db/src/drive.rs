@@ -3,8 +3,8 @@ use std::collections::{HashMap, HashSet};
 use jiff::Timestamp;
 use metis_gateway_contract::body::MediaType;
 use metis_gateway_contract::drive::{
-    CompletedPart, DriveError, DriveTerm, Entry, EntryKind, EntryName, EntryUpdate, Quota,
-    RestoredEntry, UpdatedEntry,
+    CompletedPart, DriveError, DriveTerm, Entry, EntryKind, EntryName, EntryUpdate, RestoredEntry,
+    UpdatedEntry,
 };
 use metis_gateway_contract::edit::Edit;
 use metis_gateway_contract::id::{AccountId, EntryId, UploadId};
@@ -63,6 +63,14 @@ pub struct StoredUpload {
     pub part_count: u32,
     pub parts_id: Option<String>,
     pub created_at: Timestamp,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewFile {
+    pub id: String,
+    pub entry: EntryId,
+    pub limit: Option<u64>,
+    pub now: Timestamp,
 }
 
 fn complete(
@@ -232,7 +240,7 @@ impl SqlDrive<'_> {
         Ok(entry(&self.row(account, id).await?)?)
     }
 
-    pub async fn quota(&self, account: &AccountId) -> Result<Quota, DriveError> {
+    pub async fn used(&self, account: &AccountId) -> Result<u64, DriveError> {
         let rows = self
             .sql
             .query(
@@ -241,10 +249,22 @@ impl SqlDrive<'_> {
             )
             .await?;
         let used = first(rows).map_or(Ok(0), |row| row.integer(0))?;
-        Ok(Quota {
-            used: size(used)?,
-            total: None,
-        })
+        Ok(size(used)?)
+    }
+
+    pub async fn room(
+        &self,
+        account: &AccountId,
+        size: u64,
+        limit: Option<u64>,
+    ) -> Result<(), DriveError> {
+        let Some(limit) = limit else {
+            return Ok(());
+        };
+        if self.used(account).await?.saturating_add(size) > limit {
+            return Err(DriveError::QuotaExceeded);
+        }
+        Ok(())
     }
 
     pub async fn search(
@@ -962,9 +982,7 @@ impl SqlDrive<'_> {
         account: &AccountId,
         upload_id: &UploadId,
         parts: &[CompletedPart],
-        entry_id: &EntryId,
-        file_id: &str,
-        now: Timestamp,
+        file: &NewFile,
     ) -> Result<Entry, DriveError> {
         let statements = &self.sql.statements().drive;
         let recorded: HashMap<u32, String> = self
@@ -993,8 +1011,9 @@ impl SqlDrive<'_> {
                 return Err(DriveError::UploadIncomplete);
             }
             self.folder(account, upload.parent.as_ref()).await?;
+            self.room(account, upload.size, file.limit).await?;
             let created = Entry {
-                id: entry_id.clone(),
+                id: file.entry.clone(),
                 name: self
                     .free_name(
                         account,
@@ -1007,37 +1026,49 @@ impl SqlDrive<'_> {
                 parent: upload.parent.clone(),
                 size: Some(upload.size),
                 media_type: Some(upload.media_type.clone()),
-                created_at: now,
-                modified_at: now,
+                created_at: file.now,
+                modified_at: file.now,
                 trashed_at: None,
             };
-            let stored = self
-                .sql
-                .batch(vec![
-                    Statement::new(
-                        statements.insert_file,
-                        vec![
-                            Value::from(account.as_str()),
-                            Value::from(file_id),
-                            Value::from(upload.blob_key.as_str()),
-                            Value::from(count(upload.size)?),
-                        ],
-                    ),
-                    Statement::new(
-                        statements.insert_entry,
-                        entry_params(account, &created, Some(file_id))?,
-                    ),
-                    Statement::new(
-                        statements.delete_upload,
-                        vec![
-                            Value::from(account.as_str()),
-                            Value::from(upload_id.as_str()),
-                        ],
-                    ),
-                ])
-                .await;
-            match stored {
-                Err(DatabaseError::Unique) if attempt < NAME_ATTEMPTS => attempt += 1,
+            let mut batch = Vec::new();
+            if file.limit.is_some() {
+                batch.push(Statement::new(
+                    statements.hold_account,
+                    vec![Value::from(account.as_str())],
+                ));
+            }
+            batch.extend([
+                Statement::new(
+                    statements.insert_file,
+                    vec![
+                        Value::from(account.as_str()),
+                        Value::from(file.id.as_str()),
+                        Value::from(upload.blob_key.as_str()),
+                        Value::from(count(upload.size)?),
+                        Value::from(
+                            file.limit
+                                .map(|limit| i64::try_from(limit).unwrap_or(i64::MAX)),
+                        ),
+                    ],
+                ),
+                Statement::new(
+                    statements.insert_entry,
+                    entry_params(account, &created, Some(&file.id))?,
+                ),
+                Statement::new(
+                    statements.delete_upload,
+                    vec![
+                        Value::from(account.as_str()),
+                        Value::from(upload_id.as_str()),
+                    ],
+                ),
+            ]);
+            match self.sql.batch(batch).await {
+                Err(DatabaseError::Unique | DatabaseError::Reference)
+                    if attempt < NAME_ATTEMPTS =>
+                {
+                    attempt += 1;
+                }
                 Err(error) => return Err(written(error)),
                 Ok(_) => return Ok(created),
             }

@@ -677,6 +677,7 @@ pub struct CompleteRequest {
     responses(
         (status = 201, description = "The new entry", body = EntryView),
         (status = 404, description = "No upload has that id", body = ErrorBody),
+        (status = 413, description = "The drive has no room for the file; the upload stays open", body = ErrorBody),
         (status = 409, description = "The file or its parts are missing or do not match what was declared", body = ErrorBody),
     ),
     security(("account" = [])),
@@ -749,7 +750,7 @@ pub struct QuotaView {
 #[utoipa::path(
     get,
     path = "/v2/drive/quota",
-    responses((status = 200, description = "Used and total bytes", body = QuotaView)),
+    responses((status = 200, description = "The bytes used, the trash included, and the limit, or null without one", body = QuotaView)),
     security(("account" = [])),
     tag = "drive"
 )]

@@ -170,11 +170,18 @@ fn links_are_refused_on_a_store_that_cannot_presign() {
 }
 
 fn drive(studio: &Studio) -> StoredDrive {
+    limited(studio, None)
+}
+
+fn limited(studio: &Studio, max_bytes: Option<u64>) -> StoredDrive {
     StoredDrive::new(
         studio.sql.clone(),
         studio.blobs.clone(),
         studio.platform.clone(),
-        DriveSettings::from_vars(&std::collections::HashMap::new()).unwrap(),
+        DriveSettings {
+            max_bytes,
+            ..DriveSettings::from_vars(&std::collections::HashMap::new()).unwrap()
+        },
     )
     .unwrap()
 }
@@ -629,4 +636,71 @@ async fn the_trash_is_listed_page_by_page_newest_first() {
         }
     }
     assert_eq!(found, ["Logs", "Tiles", "Glazes", "Shelf", "Kiln"]);
+}
+
+#[tokio::test]
+async fn a_drive_fills_to_its_limit_and_no_further() {
+    let studio = Studio::open().await;
+    let drive = limited(&studio, Some(12));
+    let kept = uploaded(&drive, None).await;
+    let gone = uploaded(&drive, None).await;
+    let next = |size| NewUpload {
+        parent: None,
+        name: id("glaze.txt"),
+        size,
+        media_type: id("text/plain"),
+    };
+    let account = account();
+    let start = async |size| drive.start_upload(&account, next(size)).await.map(drop);
+    let copy = drive.copy(&account, &kept.id, None, Some(id("copy.txt")));
+    copy.await.unwrap();
+    let full = start(3).await;
+    drive.trash(&account, &gone.id).await.unwrap();
+    let with_trash = start(3).await;
+    assert!(start(2).await.is_ok());
+    drive.empty_trash(&account).await.unwrap();
+    assert!(start(7).await.is_ok());
+    for refused in [full, with_trash, start(8).await] {
+        assert!(matches!(refused, Err(DriveError::QuotaExceeded)));
+    }
+    let quota = drive.quota(&account).await.unwrap();
+    assert_eq!((quota.used, quota.total), (5, Some(12)));
+}
+
+#[tokio::test]
+async fn an_upload_that_no_longer_fits_completes_once_there_is_room() {
+    let studio = Studio::open().await;
+    let drive = limited(&studio, Some(9));
+    let (late, part) = started(&drive, None).await;
+    let first = uploaded(&drive, None).await;
+    let refused = drive
+        .complete_upload(&account(), &late.id, vec![part.clone()])
+        .await;
+    drive.delete(&account(), &first.id).await.unwrap();
+    let completed = drive
+        .complete_upload(&account(), &late.id, vec![part])
+        .await;
+    assert!(matches!(refused, Err(DriveError::QuotaExceeded)));
+    assert_eq!(completed.unwrap().size, Some(5));
+}
+
+#[tokio::test]
+async fn uploads_completed_at_once_cannot_pass_the_limit_together() {
+    let studio = Studio::open().await;
+    let drive = limited(&studio, Some(12));
+    let mut uploads = Vec::new();
+    for _ in 0..6 {
+        uploads.push(started(&drive, None).await);
+    }
+    let account = account();
+    let finished = futures_util::future::join_all(uploads.into_iter().map(|(upload, part)| {
+        let (drive, account) = (&drive, &account);
+        async move { drive.complete_upload(account, &upload.id, vec![part]).await }
+    }))
+    .await;
+    let stored = finished.iter().filter(|done| done.is_ok()).count();
+    assert_eq!((stored, studio.rows("drive_files").await), (2, 2));
+    for refused in finished.into_iter().filter_map(Result::err) {
+        assert!(matches!(refused, DriveError::QuotaExceeded), "{refused:?}");
+    }
 }

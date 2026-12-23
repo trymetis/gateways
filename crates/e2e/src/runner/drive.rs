@@ -402,6 +402,33 @@ async fn trash(context: &Context) -> Result<(), Failure> {
         .map(|_| ())
 }
 
+async fn limit(account: &Account) -> Result<Option<u64>, Failure> {
+    let quota: Value = account
+        .api
+        .get("/v2/drive/quota")
+        .await?
+        .expect(StatusCode::OK)?
+        .json()?;
+    Ok(quota["total"].as_u64())
+}
+
+async fn full(account: &Account, total: u64) -> Result<(), Failure> {
+    let start = async |size: u64| {
+        let body = json!({
+            "parent": null,
+            "name": "kiln-plan.txt",
+            "size": size,
+            "contentType": MEDIA_TYPE,
+        });
+        account.api.post("/v2/drive/uploads", &body).await
+    };
+    let room = total.saturating_sub(used(account).await?);
+    start(room + 1)
+        .await?
+        .expect(StatusCode::PAYLOAD_TOO_LARGE)?;
+    start(room).await?.expect(StatusCode::CREATED).map(|_| ())
+}
+
 pub async fn run(context: &Context, report: &mut Report) {
     report.record(
         "drive: the trash holds a folder, gives it back and is emptied",
@@ -415,4 +442,11 @@ pub async fn run(context: &Context, report: &mut Report) {
         "drive: an upload is numbered when its name is taken and ends with its folder",
         interrupted(context).await,
     );
+    let ana = &context.world.accounts[0];
+    let what = "drive: an upload past the storage limit is refused";
+    match limit(ana).await {
+        Ok(Some(total)) => report.record(what, full(ana, total).await),
+        Ok(None) => report.skip(what, "the gateway sets no limit"),
+        Err(failure) => report.record(what, Err(failure)),
+    }
 }

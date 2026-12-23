@@ -23,7 +23,7 @@ pub use calendar::SqlCalendar;
 pub use changes::SqlChangeLog;
 pub use contacts::SqlContacts;
 pub use database::{Database, DatabaseError, Row, Statement, Value};
-pub use drive::{DeletedEntry, FileRef, Freed, SqlDrive, StoredUpload, UnfinishedUpload};
+pub use drive::{DeletedEntry, FileRef, Freed, NewFile, SqlDrive, StoredUpload, UnfinishedUpload};
 pub use mail::{DeletedMessage, NewMail, SqlMail};
 pub use migrate::{Component, MigrateError};
 pub use oauth::SqlOAuth;

@@ -175,6 +175,7 @@ pub struct DriveStatements {
     pub upload: &'static str,
     pub record_part: &'static str,
     pub parts: &'static str,
+    pub hold_account: &'static str,
     pub insert_file: &'static str,
     pub delete_upload: &'static str,
     pub folder_uploads: &'static str,

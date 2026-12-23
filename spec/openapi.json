@@ -3121,7 +3121,7 @@
         "operationId": "quota",
         "responses": {
           "200": {
-            "description": "Used and total bytes",
+            "description": "The bytes used, the trash included, and the limit, or null without one",
             "content": {
               "application/json": {
                 "schema": {
@@ -3339,6 +3339,16 @@
           },
           "409": {
             "description": "The file or its parts are missing or do not match what was declared",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The drive has no room for the file; the upload stays open",
             "content": {
               "application/json": {
                 "schema": {

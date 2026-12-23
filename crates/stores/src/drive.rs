@@ -17,7 +17,7 @@ use metis_gateway_contract::id::{AccountId, EntryId, UploadId};
 use metis_gateway_contract::page::{Cursor, Limit, Page};
 use metis_gateway_contract::platform::Platform;
 use metis_gateway_contract::search::SearchQuery;
-use metis_gateway_db::{Freed, Sql, StoredUpload};
+use metis_gateway_db::{Freed, NewFile, Sql, StoredUpload};
 
 use crate::ids;
 use crate::settings::DriveSettings;
@@ -222,7 +222,10 @@ impl Drive for StoredDrive {
     }
 
     async fn quota(&self, account: &AccountId) -> Result<Quota, DriveError> {
-        self.sql.drive().quota(account).await
+        Ok(Quota {
+            used: self.sql.drive().used(account).await?,
+            total: self.settings.max_bytes,
+        })
     }
 
     async fn search(
@@ -376,6 +379,10 @@ impl Drive for StoredDrive {
         account: &AccountId,
         upload: NewUpload,
     ) -> Result<Upload, DriveError> {
+        self.sql
+            .drive()
+            .room(account, upload.size, self.settings.max_bytes)
+            .await?;
         let now = self.platform.now();
         let id = UploadId::try_from(self.uuid()?).map_err(backend)?;
         let key = BlobKey::file(account, &self.uuid()?);
@@ -486,12 +493,16 @@ impl Drive for StoredDrive {
             }
             outcome => outcome?,
         }
-        let entry = EntryId::try_from(self.uuid()?).map_err(backend)?;
-        let file = self.uuid()?;
+        let file = NewFile {
+            id: self.uuid()?,
+            entry: EntryId::try_from(self.uuid()?).map_err(backend)?,
+            limit: self.settings.max_bytes,
+            now: self.platform.now(),
+        };
         let completed = self
             .sql
             .drive()
-            .complete_upload(account, upload, &parts, &entry, &file, self.platform.now())
+            .complete_upload(account, upload, &parts, &file)
             .await?;
         tracing::info!(account = %account, upload = %upload, entry = %completed.id, "an upload was completed");
         Ok(completed)

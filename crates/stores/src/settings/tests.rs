@@ -207,6 +207,7 @@ fn an_unset_drive_leaves_the_transfer_to_the_store() {
         drive(&[]).unwrap(),
         DriveSettings {
             transfer: None,
+            max_bytes: None,
             part_size: 16_777_216,
             link_lifetime: Seconds(SignedDuration::from_secs(3600)),
         }
@@ -218,12 +219,14 @@ fn the_drive_settings_can_be_set() {
     assert_eq!(
         drive(&[
             ("DRIVE_TRANSFER", "relay"),
+            ("DRIVE_MAX_BYTES", "5368709120"),
             ("DRIVE_PART_BYTES", "8388608"),
             ("DRIVE_LINK_SECONDS", "600"),
         ])
         .unwrap(),
         DriveSettings {
             transfer: Some(Transfer::Relay),
+            max_bytes: Some(5_368_709_120),
             part_size: 8_388_608,
             link_lifetime: Seconds(SignedDuration::from_secs(600)),
         }

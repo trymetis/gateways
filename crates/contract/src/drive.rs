@@ -206,7 +206,7 @@ pub enum DriveError {
     NotAFolder,
     #[error("a folder cannot move into itself or its own subfolders")]
     Cycle,
-    #[error("the drive has no room for the file")]
+    #[error("the drive has no room for the file; emptying its trash frees space")]
     QuotaExceeded,
     #[error("the upload is missing its file or parts, or they do not match what was declared")]
     UploadIncomplete,

@@ -224,6 +224,9 @@ Workspace rules are in [AGENTS.md](../AGENTS.md), the crates in [architecture.md
 - **A copy is a new entry pointing at the same stored file**, so no bytes move and a stored file is deleted only when no entry points at it.
 - **Each file transfer answers either links the browser uses or `relay`, where Metis moves the bytes through its own server.** Which one is the drive implementation's choice.
 - **`GET /v2/drive/entries/{id}/download` answers `{ "kind": "link", "url", "expiresAt" }` or `{ "kind": "relay" }`.** With `relay`, Metis streams `GET /v2/drive/entries/{id}/content` through its server.
+- **`GET /v2/drive/quota` answers the bytes used and `total`, the limit `DRIVE_MAX_BYTES` sets for every account's drive**, or `null` without one.
+  - Every stored file counts once, the trash included and its copies not; mail does not count.
+  - An upload that would pass the limit answers `413` when it starts and again when it completes, because others may have finished in between. One refused at completion stays open, so it completes once there is room.
 - **An upload's target is `single`, `parts` or `relay`.**
   - `single` is one PUT: `{ url, headers, expiresAt }`. A drive answers it whenever one PUT fits its storage, and `parts` with one link per part beyond that.
   - `POST /v2/drive/uploads/{id}/complete` takes every part's number and ETag, and an empty `parts` for `single`, which has none; the gateway then checks that the file arrived with the declared size and answers `409` when it did not.

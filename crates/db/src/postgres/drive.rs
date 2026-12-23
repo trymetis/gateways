@@ -105,8 +105,11 @@ pub const STATEMENTS: DriveStatements = DriveStatements {
         ON CONFLICT (account, upload, number) DO UPDATE SET etag = excluded.etag",
     parts: "SELECT number, etag FROM drive_upload_parts
         WHERE account = $1 AND upload = $2 ORDER BY number",
+    hold_account: "UPDATE accounts SET created_at = created_at WHERE id = $1",
     insert_file: "INSERT INTO drive_files (account, id, blob_key, size, refs)
-        VALUES ($1, $2, $3, $4, 1)",
+        SELECT $1::text, $2::text, $3::text, $4::bigint, 1
+        WHERE $5::bigint IS NULL OR $4::bigint
+            + (SELECT coalesce(sum(size), 0) FROM drive_files WHERE account = $1::text) <= $5::bigint",
     delete_upload: "DELETE FROM drive_uploads WHERE account = $1 AND id = $2",
     folder_uploads: "SELECT blob_key, parts_id FROM drive_uploads
         WHERE account = $1 AND parent IN (SELECT value FROM jsonb_array_elements_text($2::text::jsonb))",
