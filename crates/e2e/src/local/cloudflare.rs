@@ -203,7 +203,7 @@ impl SentItem {
         }
     }
 
-    fn raw(&self) -> Result<Vec<u8>, MimeError> {
+    fn raw(&self, files: &[mime::Attachment]) -> Result<Vec<u8>, MimeError> {
         let mut headers: Vec<(String, String)> = self
             .headers
             .iter()
@@ -221,7 +221,7 @@ impl SentItem {
             headers: &headers,
             text: self.text.as_deref(),
             html: self.html.as_deref(),
-            attachments: &[],
+            attachments: files,
         })
     }
 }
@@ -287,15 +287,15 @@ impl Local {
         Err(ControlError::NotSaved(stem.to_owned(), size))
     }
 
-    async fn attachments(&self, item: &SentItem) -> Result<Vec<Attachment>, ControlError> {
+    async fn attachments(&self, item: &SentItem) -> Result<Vec<mime::Attachment>, ControlError> {
         let id = item.message_id.trim_matches(['<', '>']);
         let mut attachments = Vec::with_capacity(item.attachments.len());
         for (index, file) in item.attachments.iter().enumerate() {
-            let content = self.file(&format!("{id}-{}", index + 1), file.size).await?;
-            attachments.push(Attachment {
-                filename: file.filename.clone(),
-                media_type: file.content_type.clone(),
-                content: STANDARD.encode(content),
+            attachments.push(mime::Attachment {
+                content: self.file(&format!("{id}-{}", index + 1), file.size).await?,
+                filename: Some(file.filename.clone()),
+                content_type: file.content_type.clone(),
+                content_id: None,
             });
         }
         Ok(attachments)
@@ -338,8 +338,9 @@ impl Local {
             return Ok(());
         }
         let detail = self.detail(&item.message_id).await?;
+        let files = self.attachments(&detail).await?;
         self.deliver(Delivery {
-            raw: verified(&detail.raw()?, Verdict::Clean),
+            raw: verified(&detail.raw(&files)?, Verdict::Clean),
             from: mime::address(&detail.from),
             recipients,
         })
@@ -382,7 +383,8 @@ async fn sent(Shared(local): Shared<Local>) -> Result<Json<Vec<control::Sent>>, 
     items.sort_by(|left, right| left.sent_at.cmp(&right.sent_at));
     let mut sent = Vec::with_capacity(items.len());
     for item in &items {
-        sent.push(item.sent(local.attachments(item).await?));
+        let files = local.attachments(item).await?;
+        sent.push(item.sent(files.iter().map(mime::Attachment::captured).collect()));
     }
     Ok(Json(sent))
 }

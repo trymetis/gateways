@@ -23,13 +23,13 @@ use metis_gateway_contract::change::{Change, ItemChange, LocatedKind};
 use metis_gateway_contract::id::{AccountId, AttachmentId, MessageId, ThreadId};
 use metis_gateway_contract::mail::{
     DeletedMarker, Flags, Folder, HeaderName, Mail, MailError, MailTerm, Message, MessageFolder,
-    MessageIdHeader, MessageIds, MessageSummary, Placement, Thread, ThreadSummary,
+    MessageIdHeader, MessageIds, MessageSummary, Placement, Sent, Thread, ThreadSummary,
 };
 use metis_gateway_contract::search::parse_search;
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 
-pub use compose::{Attachment, Outgoing, compose};
+pub use compose::{Attachment, Invitation, Outgoing, compose};
 pub use ingest::{Incoming, IngestError, IngestReport, Verdict, ingest, unstored};
 
 use crate::auth::Account;
@@ -1018,6 +1018,7 @@ async fn outgoing(
             .map(|id| parsed("references", id))
             .collect::<Result<_, _>>()?,
         attachments,
+        invitation: None,
         message_id: new_message_id(gateway)?,
         date: gateway.platform.now(),
     })
@@ -1032,6 +1033,26 @@ fn sendable(outgoing: &Outgoing) -> Result<Bytes, ApiError> {
 
 fn raw_of(outgoing: &Outgoing) -> Result<Bytes, ApiError> {
     compose(outgoing).map_err(|error| ApiError::unavailable(&error))
+}
+
+pub async fn deliver(
+    gateway: &Arc<Gateway>,
+    store: &dyn Mail,
+    account: &AccountId,
+    outgoing: &Outgoing,
+) -> Result<Sent, ApiError> {
+    let raw = sendable(outgoing)?;
+    let sent = store.send(account, raw, sent_placement(), None).await?;
+    if let Some(copy) = &sent.id {
+        let now = gateway.platform.now();
+        notify::record(
+            gateway,
+            account,
+            vec![created(copy.clone(), Folder::Sent, now)],
+        )
+        .await?;
+    }
+    Ok(sent)
 }
 
 const fn draft_placement() -> Placement {
@@ -1193,6 +1214,7 @@ async fn stored_draft(
         in_reply_to: message.body.in_reply_to,
         references: message.body.references,
         attachments,
+        invitation: None,
         message_id: new_message_id(gateway)?,
         date: gateway.platform.now(),
     })
@@ -1254,17 +1276,8 @@ pub async fn send(
     Account(account): Account,
     JsonBody(draft): JsonBody<Draft>,
 ) -> Result<Json<SendResult>, ApiError> {
-    let raw = sendable(&outgoing(&gateway, store.as_ref(), &account, draft).await?)?;
-    let sent = store.send(&account, raw, sent_placement(), None).await?;
-    if let Some(copy) = &sent.id {
-        let now = gateway.platform.now();
-        notify::record(
-            &gateway,
-            &account,
-            vec![created(copy.clone(), Folder::Sent, now)],
-        )
-        .await?;
-    }
+    let outgoing = outgoing(&gateway, store.as_ref(), &account, draft).await?;
+    let sent = deliver(&gateway, store.as_ref(), &account, &outgoing).await?;
     Ok(Json(SendResult {
         id: sent.id.map(String::from),
         message_id_header: sent.message_id_header.to_string(),

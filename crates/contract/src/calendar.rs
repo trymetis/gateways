@@ -1,9 +1,11 @@
 use std::fmt;
 use std::str::FromStr;
+use std::sync::LazyLock;
 
 use async_trait::async_trait;
 use jiff::Timestamp;
 use jiff::civil::{Date, DateTime};
+use jiff::tz::{TimeZone, TimeZoneDatabase};
 use strum::{EnumString, IntoStaticStr};
 
 use crate::address::EmailAddress;
@@ -18,6 +20,9 @@ use crate::slug::Slug;
 
 pub const MAX_RECURRENCE_LINE_BYTES: usize = 1024;
 pub const PRIMARY_GROUP: &str = "primary";
+pub const MAX_UID_BYTES: usize = 1024;
+
+static ZONES: LazyLock<TimeZoneDatabase> = LazyLock::new(TimeZoneDatabase::bundled);
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum CalendarValueError {
@@ -31,16 +36,35 @@ pub enum CalendarValueError {
     DateTime,
     #[error("a local time needs a time zone")]
     LocalTimeNeedsZone,
+    #[error("an event's shared id is 1 to {MAX_UID_BYTES} bytes on one line")]
+    Uid,
 }
 
+fn check_uid(value: String) -> Result<String, CalendarValueError> {
+    if value.is_empty() || value.len() > MAX_UID_BYTES || value.chars().any(char::is_control) {
+        return Err(CalendarValueError::Uid);
+    }
+    Ok(value)
+}
+
+checked_string!(EventUid, CalendarValueError, check_uid);
+
 fn check_time_zone(value: String) -> Result<String, CalendarValueError> {
-    let zone = jiff::tz::db()
+    let zone = ZONES
         .get(&value)
         .map_err(|_| CalendarValueError::TimeZone)?;
     Ok(zone.iana_name().map_or(value, str::to_owned))
 }
 
 checked_string!(TimeZoneName, CalendarValueError, check_time_zone);
+
+impl TimeZoneName {
+    pub fn zone(&self) -> Result<TimeZone, CalendarValueError> {
+        ZONES
+            .get(self.as_str())
+            .map_err(|_| CalendarValueError::TimeZone)
+    }
+}
 
 fn check_recurrence_line(value: String) -> Result<String, CalendarValueError> {
     let known = ["RRULE:", "EXDATE", "RDATE"]
@@ -140,6 +164,16 @@ pub enum Reply {
     Tentative,
 }
 
+impl From<Reply> for AttendeeResponse {
+    fn from(reply: Reply) -> Self {
+        match reply {
+            Reply::Accepted => Self::Accepted,
+            Reply::Declined => Self::Declined,
+            Reply::Tentative => Self::Tentative,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Invitee {
     pub email: EmailAddress,
@@ -151,6 +185,7 @@ pub struct Invitee {
 pub struct Attendee {
     pub invitee: Invitee,
     pub response: AttendeeResponse,
+    pub response_at: Option<Timestamp>,
     pub organizer: bool,
 }
 
@@ -159,6 +194,7 @@ impl From<Invitee> for Attendee {
         Self {
             invitee,
             response: AttendeeResponse::NeedsAction,
+            response_at: None,
             organizer: false,
         }
     }
@@ -201,9 +237,83 @@ pub struct EventDetails {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Scheduling {
+    pub uid: EventUid,
+    pub sequence: u32,
+    pub stamped_at: Option<Timestamp>,
+    pub occurrence: Option<EventTime>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EventDraft {
     pub details: EventDetails,
+    pub organizer: Option<Attendee>,
     pub attendees: Vec<Attendee>,
+    pub scheduling: Scheduling,
+}
+
+fn edited<T>(slot: &mut Option<T>, edit: Edit<T>) {
+    match edit {
+        Edit::Keep => {}
+        Edit::Clear => *slot = None,
+        Edit::Set(value) => *slot = Some(value),
+    }
+}
+
+impl EventDraft {
+    pub fn apply(&mut self, patch: EventPatch) {
+        let details = &mut self.details;
+        if let Some(title) = patch.title {
+            details.title = title;
+        }
+        edited(&mut details.description, patch.description);
+        edited(&mut details.location, patch.location);
+        edited(&mut details.conference, patch.conference);
+        if let Some(group) = patch.group {
+            details.group = group;
+        }
+        if let Some(start) = patch.start {
+            details.start = start;
+        }
+        if let Some(end) = patch.end {
+            details.end = end;
+        }
+        if let Some(status) = patch.status {
+            details.status = status;
+        }
+        if let Some(recurrence) = patch.recurrence {
+            details.recurrence = recurrence;
+        }
+        if let Some(invitees) = patch.attendees {
+            self.attendees = invitees
+                .into_iter()
+                .map(|invitee| {
+                    let known = self
+                        .attendees
+                        .iter()
+                        .find(|known| known.invitee.email.is_same_mailbox(&invitee.email));
+                    Attendee {
+                        response: known
+                            .map_or(AttendeeResponse::NeedsAction, |known| known.response),
+                        response_at: known.and_then(|known| known.response_at),
+                        ..Attendee::from(invitee)
+                    }
+                })
+                .collect();
+        }
+        if patch.revised {
+            self.scheduling.sequence = self.scheduling.sequence.saturating_add(1);
+        }
+        if let Some(at) = patch.reset_at {
+            let organizer = self.organizer.as_ref().map(|person| &person.invitee.email);
+            for guest in &mut self.attendees {
+                if organizer.is_none_or(|email| !email.is_same_mailbox(&guest.invitee.email)) {
+                    guest.response = AttendeeResponse::NeedsAction;
+                    guest.response_at = Some(at);
+                }
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -212,8 +322,39 @@ pub struct Event {
     pub details: EventDetails,
     pub organizer: Option<Attendee>,
     pub attendees: Vec<Attendee>,
+    pub scheduling: Scheduling,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
+}
+
+impl Event {
+    #[must_use]
+    pub fn new(
+        id: EventId,
+        draft: EventDraft,
+        created_at: Timestamp,
+        updated_at: Timestamp,
+    ) -> Self {
+        Self {
+            id,
+            details: draft.details,
+            organizer: draft.organizer,
+            attendees: draft.attendees,
+            scheduling: draft.scheduling,
+            created_at,
+            updated_at,
+        }
+    }
+
+    #[must_use]
+    pub fn draft(&self) -> EventDraft {
+        EventDraft {
+            details: self.details.clone(),
+            organizer: self.organizer.clone(),
+            attendees: self.attendees.clone(),
+            scheduling: self.scheduling.clone(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -228,6 +369,8 @@ pub struct EventPatch {
     pub attendees: Option<Vec<Invitee>>,
     pub conference: Edit<Conference>,
     pub group: Option<Slug>,
+    pub revised: bool,
+    pub reset_at: Option<Timestamp>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -322,7 +465,18 @@ pub trait Calendar: Send + Sync {
         account: &AccountId,
         series: &[EventId],
     ) -> Result<Vec<SeriesRef>, CalendarError>;
+    async fn with_uid(
+        &self,
+        account: &AccountId,
+        uid: &EventUid,
+    ) -> Result<Vec<Event>, CalendarError>;
     async fn create(&self, account: &AccountId, draft: EventDraft) -> Result<Event, CalendarError>;
+    async fn replace(
+        &self,
+        account: &AccountId,
+        id: &EventId,
+        draft: EventDraft,
+    ) -> Result<(), CalendarError>;
     async fn update(
         &self,
         account: &AccountId,
@@ -336,6 +490,7 @@ pub trait Calendar: Send + Sync {
         id: &EventId,
         attendee: &EmailAddress,
         reply: Reply,
+        at: Timestamp,
     ) -> Result<(), CalendarError>;
     async fn search(
         &self,

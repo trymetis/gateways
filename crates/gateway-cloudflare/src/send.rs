@@ -77,7 +77,7 @@ fn attachments(mail: &ParsedMail) -> Vec<EmailAttachment> {
                 .as_ref()
                 .map_or("attachment", |name| name.as_str());
             let content = Uint8Array::from(attachment.bytes.as_ref());
-            let media_type = attachment.media_type.as_str();
+            let media_type = &attachment.sent_type();
             match (&attachment.content_id, attachment.inline) {
                 (Some(content_id), true) => EmailAttachment::new_inline_with_typed_array(
                     content_id.as_str().trim_matches(['<', '>']),

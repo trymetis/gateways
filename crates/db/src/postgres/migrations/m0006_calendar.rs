@@ -35,10 +35,17 @@ pub const MIGRATION: Migration = Migration::new(
             updated_at BIGINT NOT NULL,
             search_attendees TEXT NOT NULL,
             search_organizer TEXT NOT NULL,
+            uid TEXT NOT NULL,
+            sequence BIGINT NOT NULL,
+            stamped_at BIGINT,
             UNIQUE (account, id),
             FOREIGN KEY (account, series) REFERENCES calendar_events (account, id),
             FOREIGN KEY (account, group_slug) REFERENCES calendar_groups (account, slug)
         )",
+        "CREATE UNIQUE INDEX calendar_events_uid ON calendar_events (account, uid)
+            WHERE original_key IS NULL",
+        "CREATE UNIQUE INDEX calendar_events_occurrence
+            ON calendar_events (account, uid, original_key) WHERE original_key IS NOT NULL",
         "CREATE INDEX calendar_events_start ON calendar_events (account, start_key, seq)",
         "CREATE INDEX calendar_events_series ON calendar_events (account, series, original_key)",
         "CREATE INDEX calendar_events_group ON calendar_events (account, group_slug)",
@@ -51,6 +58,7 @@ pub const MIGRATION: Migration = Migration::new(
             optional BIGINT NOT NULL,
             response TEXT NOT NULL,
             organizer BIGINT NOT NULL,
+            response_at BIGINT,
             PRIMARY KEY (account, event, position),
             FOREIGN KEY (account, event) REFERENCES calendar_events (account, id) ON DELETE CASCADE
         )",

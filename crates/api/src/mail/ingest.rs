@@ -10,6 +10,7 @@ use metis_gateway_contract::mail::{
 };
 
 use super::created;
+use crate::calendar;
 use crate::error::ApiError;
 use crate::gateway::Gateway;
 use crate::metrics;
@@ -115,9 +116,10 @@ pub async fn ingest(
     incoming: Incoming,
 ) -> Result<IngestReport, IngestError> {
     let store = gateway.mail.as_ref().ok_or(IngestError::NotServed)?;
-    let header = parse_mail(&incoming.raw)
-        .ok()
-        .and_then(|parsed| parsed.message_id_header);
+    let parsed = parse_mail(&incoming.raw).ok();
+    let header = parsed
+        .as_ref()
+        .and_then(|parsed| parsed.message_id_header.clone());
     let folder = match incoming.verdict {
         Verdict::Clean => Folder::Inbox,
         Verdict::Spam => Folder::Spam,
@@ -159,6 +161,11 @@ pub async fn ingest(
             }
             report.duplicates.push(account);
             continue;
+        }
+        if let Some(parsed) = parsed.as_ref().filter(|_| folder == Folder::Inbox)
+            && let Err(error) = calendar::receive(gateway, &account, parsed).await
+        {
+            tracing::error!(account = %account, ?error, "a calendar file that arrived could not be used");
         }
         let now = gateway.platform.now();
         let placement = Placement {

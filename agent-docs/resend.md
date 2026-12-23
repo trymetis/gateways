@@ -21,6 +21,7 @@ The crates it assembles are in [architecture.md](architecture.md), the stores it
 - **Resend's API is reached through the official `resend-rs` SDK on the gateway's own `reqwest` client**; the SDK does not check Svix signatures, so `inbound.rs` → `verify` does.
 - **Resend's API takes JSON, not a raw message, so `ResendSender` rebuilds the message from `parse_mail`'s result.**
   - The addresses, subject, bodies and attachments go as Resend's fields, and `Message-ID`, `In-Reply-To`, `References` and the two `List-Unsubscribe` headers as custom headers; any other header of the built message is not sent.
+  - An invitation's calendar part goes as an attachment typed `text/calendar; charset=utf-8; method=…` (`ParsedAttachment::sent_type`), because the API has no field for a part beside the text.
   - The Message-ID is the idempotency key, so a retried send within Resend's 24 hours delivers once.
   - Resend's docs leave open whether it keeps the `Message-ID` sent as a custom header, so after sending the gateway reads the email back and returns its `message_id`, and the Sent copy is stored under the one Resend delivered; when the read fails, the copy keeps the built one.
   - Each message carries an `account` tag with the account's id, because a delivery event names only Resend's email id, and the account is needed to find the stored message.
@@ -47,4 +48,5 @@ The crates it assembles are in [architecture.md](architecture.md), the stores it
 
 ## Deliberate limits
 
+- **Apple Mail shows no answer buttons on an invitation sent through Resend**, because it looks for the calendar part beside the text, not among the attachments. [Resend's issue](https://github.com/resend/resend-go/issues/179) is open.
 - **A header outside the passed set is dropped from a sent message**, because Resend's API builds the message itself.

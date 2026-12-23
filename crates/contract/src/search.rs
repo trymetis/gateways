@@ -173,7 +173,8 @@ impl<T> SearchQuery<T> {
     }
 
     pub fn start_of(&self, date: Date) -> Result<Timestamp, SearchError> {
-        date.in_tz(self.zone.as_str())
+        let zone = self.zone.zone().map_err(|_| SearchError::DateRange)?;
+        date.to_zoned_datetime(zone)
             .map(|start| start.timestamp())
             .map_err(|_| SearchError::DateRange)
     }

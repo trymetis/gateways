@@ -1,4 +1,8 @@
+mod arrival;
 mod expand;
+mod ics;
+mod invite;
+mod zone;
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -25,8 +29,10 @@ use metis_gateway_contract::slug::Slug;
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 
+pub use arrival::receive;
 pub use expand::{ExpandError, Original};
 
+use self::invite::Host;
 use crate::auth::Account;
 use crate::error::{ApiError, ErrorBody};
 use crate::extract::{Field, JsonBody, Params, Segments, checked, parsed};
@@ -647,9 +653,10 @@ async fn record(
     path = "/v2/calendar/events",
     request_body = NewEvent,
     responses(
-        (status = 201, description = "The new event", body = EventView),
+        (status = 201, description = "The new event, its guests invited by email", body = EventView),
         (status = 400, description = "A value is refused", body = ErrorBody),
         (status = 404, description = "No group has that slug", body = ErrorBody),
+        (status = 502, description = "The mail provider refused the email to a guest or the organizer, and nothing changed", body = ErrorBody),
     ),
     security(("account" = [])),
     tag = "calendar"
@@ -675,18 +682,18 @@ pub async fn create_event(
     };
     checked_times(&details)?;
     checked_rules(&details)?;
-    let event = store
-        .create(
-            &account,
-            EventDraft {
-                details,
-                attendees: invitees(body.attendees)?
-                    .into_iter()
-                    .map(Attendee::from)
-                    .collect(),
-            },
-        )
-        .await?;
+    let host = Host::new(&gateway, store.as_ref(), &account).await?;
+    let draft = EventDraft {
+        details,
+        organizer: Some(host.organizer()),
+        attendees: invitees(body.attendees)?
+            .into_iter()
+            .map(Attendee::from)
+            .collect(),
+        scheduling: host.scheduling()?,
+    };
+    host.announce(&[], std::slice::from_ref(&draft)).await?;
+    let event = store.create(&account, draft).await?;
     record(&gateway, &account, vec![created(&event)]).await?;
     Ok((StatusCode::CREATED, Json(EventView::from(&event))))
 }
@@ -742,7 +749,9 @@ fn override_draft(series: &Event, original: Original) -> Result<EventDraft, ApiE
     details.recurrence = Vec::new();
     Ok(EventDraft {
         details,
+        organizer: series.organizer.clone(),
         attendees: series.attendees.clone(),
+        scheduling: series.scheduling.clone(),
     })
 }
 
@@ -759,10 +768,17 @@ impl Subject {
         }
     }
 
-    fn attendees(&self) -> &[Attendee] {
+    fn draft(&self) -> EventDraft {
         match self {
-            Self::Stored(event) => &event.attendees,
-            Self::Occurrence(draft) => &draft.attendees,
+            Self::Stored(event) => event.draft(),
+            Self::Occurrence(draft) => draft.as_ref().clone(),
+        }
+    }
+
+    async fn overrides(&self, host: &Host<'_>) -> Result<Vec<Event>, ApiError> {
+        match self {
+            Self::Stored(event) => host.overrides(event).await,
+            Self::Occurrence(_) => Ok(Vec::new()),
         }
     }
 
@@ -879,6 +895,8 @@ fn patch_of(input: EventPatchInput) -> Result<EventPatch, ApiError> {
             Field::Value(conference) => Edit::Set(conference.into()),
         },
         group: input.group.map(|slug| checked("group", slug)).transpose()?,
+        revised: false,
+        reset_at: None,
     })
 }
 
@@ -888,9 +906,10 @@ fn patch_of(input: EventPatchInput) -> Result<EventPatch, ApiError> {
     params(("id" = String, Path, description = "An event's, series' or occurrence's id")),
     request_body = EventPatchInput,
     responses(
-        (status = 200, description = "The event after the change; an occurrence becomes an override", body = EventView),
+        (status = 200, description = "The event after the change; an occurrence becomes an override, and guests of an own event hear of it by email", body = EventView),
         (status = 400, description = "A value is refused, or an occurrence is moved without its series", body = ErrorBody),
         (status = 404, description = "No event has that id, or no group has that slug", body = ErrorBody),
+        (status = 502, description = "The mail provider refused the email to a guest or the organizer, and nothing changed", body = ErrorBody),
     ),
     security(("account" = [])),
     tag = "calendar"
@@ -902,7 +921,7 @@ pub async fn patch_event(
     Segments(id): Segments<String>,
     JsonBody(input): JsonBody<EventPatchInput>,
 ) -> Result<Json<EventView>, ApiError> {
-    let patch = patch_of(input)?;
+    let mut patch = patch_of(input)?;
     let subject = subject(store.as_ref(), &account, &id).await?;
     if patch.group.is_some() && subject.details().series.is_some() {
         return Err(ApiError::invalid(
@@ -924,10 +943,32 @@ pub async fn patch_event(
         checked_times(&details)?;
         checked_rules(&details)?;
     }
+    let host = Host::new(&gateway, store.as_ref(), &account).await?;
+    let draft = subject.draft();
+    let revised = if host.organizes(&draft) {
+        let overrides = subject.overrides(&host).await?;
+        let before: Vec<EventDraft> = overrides.iter().map(Event::draft).collect();
+        let after = host.revise(&draft, &before, &mut patch).await?;
+        overrides
+            .into_iter()
+            .zip(before)
+            .zip(after)
+            .filter(|((_, before), after)| before != after)
+            .map(|((event, _), after)| (event, after))
+            .collect()
+    } else {
+        Vec::new()
+    };
     let previous = subject.details().group.clone();
     let id = subject.store(&gateway, store.as_ref(), &account).await?;
+    let mut changes = Vec::new();
+    for (event, draft) in revised {
+        store.replace(&account, &event.id, draft).await?;
+        changes.push(updated(&event, event.details.group.clone()));
+    }
     let event = store.update(&account, &id, patch).await?;
-    record(&gateway, &account, vec![updated(&event, previous)]).await?;
+    changes.insert(0, updated(&event, previous));
+    record(&gateway, &account, changes).await?;
     Ok(Json(EventView::from(&event)))
 }
 
@@ -936,8 +977,9 @@ pub async fn patch_event(
     path = "/v2/calendar/events/{id}",
     params(("id" = String, Path, description = "An event's, series' or occurrence's id")),
     responses(
-        (status = 204, description = "The event, or that one occurrence, is deleted"),
+        (status = 204, description = "The event, or that one occurrence, is deleted; its guests, or the organizer of an invited one, hear of it by email"),
         (status = 404, description = "No event has that id", body = ErrorBody),
+        (status = 502, description = "The mail provider refused the email to a guest or the organizer, and nothing changed", body = ErrorBody),
     ),
     security(("account" = [])),
     tag = "calendar"
@@ -948,6 +990,17 @@ pub async fn delete_event(
     Account(account): Account,
     Segments(id): Segments<String>,
 ) -> Result<StatusCode, ApiError> {
+    let host = Host::new(&gateway, store.as_ref(), &account).await?;
+    let subject = subject(store.as_ref(), &account, &id).await?;
+    let draft = subject.draft();
+    if host.organizes(&draft) {
+        let mut before = vec![draft];
+        let overrides = subject.overrides(&host).await?;
+        before.extend(overrides.iter().map(Event::draft));
+        host.announce(&before, &[]).await?;
+    } else {
+        host.answer(&draft, AttendeeResponse::Declined).await?;
+    }
     let changes = match target(store.as_ref(), &account, &id).await? {
         Target::Event(id) => {
             let event = store.get(&account, &id).await?;
@@ -1016,9 +1069,10 @@ pub struct RespondRequest {
     params(("id" = String, Path, description = "An event's, series' or occurrence's id; an occurrence's answers that occurrence only")),
     request_body = RespondRequest,
     responses(
-        (status = 204, description = "The answer is recorded"),
+        (status = 204, description = "The answer is recorded and emailed to the organizer"),
         (status = 404, description = "No event has that id", body = ErrorBody),
         (status = 409, description = "The account is not invited", body = ErrorBody),
+        (status = 502, description = "The mail provider refused the email to a guest or the organizer, and nothing changed", body = ErrorBody),
     ),
     security(("account" = [])),
     tag = "calendar"
@@ -1031,22 +1085,28 @@ pub async fn respond(
     JsonBody(body): JsonBody<RespondRequest>,
 ) -> Result<StatusCode, ApiError> {
     let subject = subject(store.as_ref(), &account, &id).await?;
-    let me = crate::mail::sender(&gateway, &account).await?.address;
-    if !subject
-        .attendees()
-        .iter()
-        .any(|attendee| attendee.invitee.email.is_same_mailbox(&me))
-    {
-        return Err(CalendarError::NotInvited.into());
-    }
-    let place = subject.details().group.clone();
-    let id = subject.store(&gateway, store.as_ref(), &account).await?;
+    let host = Host::new(&gateway, store.as_ref(), &account).await?;
+    let draft = subject.draft();
+    let own = host.own(&draft).ok_or(CalendarError::NotInvited)?;
     let reply = match body.response {
         ReplyName::Accepted => Reply::Accepted,
         ReplyName::Declined => Reply::Declined,
         ReplyName::Tentative => Reply::Tentative,
     };
-    store.respond(&account, &id, &me, reply).await?;
+    if !host.organizes(&draft) {
+        host.answer(&draft, reply.into()).await?;
+    }
+    let place = subject.details().group.clone();
+    let id = subject.store(&gateway, store.as_ref(), &account).await?;
+    store
+        .respond(
+            &account,
+            &id,
+            &own.invitee.email,
+            reply,
+            gateway.platform.now(),
+        )
+        .await?;
     let change = LocatedKind::Updated {
         location: place.clone(),
         previous: place,

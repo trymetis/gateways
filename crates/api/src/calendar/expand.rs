@@ -1,4 +1,4 @@
-use jiff::civil::{Date, Time};
+use jiff::civil::{Date, DateTime, Time};
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp, ZonedDateTime};
 use metis_gateway_contract::calendar::{
@@ -8,9 +8,9 @@ use rrule::RRuleSet;
 
 pub const OCCURRENCE_SEPARATOR: char = '~';
 
-const DATE_STAMP: &str = "%Y%m%d";
-const LOCAL_STAMP: &str = "%Y%m%dT%H%M%S";
-const UTC_STAMP: &str = "%Y%m%dT%H%M%SZ";
+pub const DATE_STAMP: &str = "%Y%m%d";
+pub const LOCAL_STAMP: &str = "%Y%m%dT%H%M%S";
+pub const UTC_STAMP: &str = "%Y%m%dT%H%M%SZ";
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ExpandError {
@@ -18,6 +18,8 @@ pub enum ExpandError {
     Time,
     #[error("the recurrence cannot be read: {0}")]
     Recurrence(String),
+    #[error("the calendar file cannot be written")]
+    Write,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -26,9 +28,9 @@ pub enum Original {
     Instant(Timestamp),
 }
 
-fn zone(name: Option<&TimeZoneName>) -> Result<TimeZone, ExpandError> {
+pub fn zone(name: Option<&TimeZoneName>) -> Result<TimeZone, ExpandError> {
     name.map_or(Ok(TimeZone::UTC), |name| {
-        TimeZone::get(name.as_str()).map_err(|_| ExpandError::Time)
+        name.zone().map_err(|_| ExpandError::Time)
     })
 }
 
@@ -48,32 +50,61 @@ pub fn instant(time: &EventTime) -> Result<Timestamp, ExpandError> {
     }
 }
 
-fn start_line(start: &EventTime) -> Result<String, ExpandError> {
-    Ok(match start {
-        EventTime::Date(date) => format!("DTSTART;VALUE=DATE:{}", date.strftime(DATE_STAMP)),
-        EventTime::At(at) => match (at.value(), at.zone()) {
-            (DateTimeValue::Instant(instant), None) => {
-                format!("DTSTART:{}", instant.strftime(UTC_STAMP))
+pub fn moments(name: &str, zone: &TimeZone, values: &str) -> Result<String, ExpandError> {
+    let stamps = values
+        .split(',')
+        .filter(|value| !value.is_empty())
+        .map(|value| {
+            if value.ends_with('Z') {
+                return Ok(value.to_owned());
             }
-            (DateTimeValue::Instant(instant), Some(name)) => format!(
-                "DTSTART;TZID={name}:{}",
-                zone(Some(name))?.to_datetime(instant).strftime(LOCAL_STAMP)
-            ),
-            (DateTimeValue::Local(local), Some(name)) => {
-                format!("DTSTART;TZID={name}:{}", local.strftime(LOCAL_STAMP))
-            }
-            (DateTimeValue::Local(_), None) => return Err(ExpandError::Time),
-        },
-    })
+            DateTime::strptime(LOCAL_STAMP, value)
+                .and_then(|local| local.to_zoned_datetime(zone.clone()))
+                .map(|zoned| zoned.timestamp().strftime(UTC_STAMP).to_string())
+                .map_err(|_| ExpandError::Time)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(format!("{name}:{}", stamps.join(",")))
+}
+
+pub fn placed(line: &str) -> Result<String, ExpandError> {
+    let Some((head, values)) = line.split_once(':') else {
+        return Ok(line.to_owned());
+    };
+    let mut parts = head.split(';');
+    let name = parts.next().unwrap_or_default();
+    let Some(tzid) = parts.find_map(|part| part.strip_prefix("TZID=")) else {
+        return Ok(line.to_owned());
+    };
+    let tzid: TimeZoneName = tzid
+        .trim_matches('"')
+        .parse()
+        .map_err(|_| ExpandError::Time)?;
+    moments(name, &zone(Some(&tzid))?, values)
 }
 
 pub fn rules(details: &EventDetails) -> Result<RRuleSet, ExpandError> {
-    let mut lines = vec![start_line(&details.start)?];
-    lines.extend(details.recurrence.iter().map(ToString::to_string));
-    lines
-        .join("\n")
-        .parse::<RRuleSet>()
-        .map_err(|error| ExpandError::Recurrence(error.to_string()))
+    let refused = |error: rrule::RRuleError| ExpandError::Recurrence(error.to_string());
+    let lines = details
+        .recurrence
+        .iter()
+        .map(|line| placed(line.as_str()))
+        .collect::<Result<Vec<_>, _>>()?
+        .join("\n");
+    match &details.start {
+        EventTime::Date(date) => {
+            let start = date.strftime(DATE_STAMP);
+            format!("DTSTART;VALUE=DATE:{start}\n{lines}")
+                .parse()
+                .map_err(refused)
+        }
+        EventTime::At(at) => {
+            let start = ZonedDateTime::new(instant(&details.start)?, zone(at.zone())?);
+            RRuleSet::new(start)
+                .set_from_string(&lines)
+                .map_err(refused)
+        }
+    }
 }
 
 pub fn stamp(original: Original) -> String {
@@ -87,7 +118,7 @@ pub fn read_stamp(value: &str) -> Option<Original> {
     if value.len() == 8 {
         Date::strptime(DATE_STAMP, value).ok().map(Original::Date)
     } else {
-        jiff::civil::DateTime::strptime(LOCAL_STAMP, value.strip_suffix('Z')?)
+        DateTime::strptime(LOCAL_STAMP, value.strip_suffix('Z')?)
             .ok()
             .and_then(|local| TimeZone::UTC.to_zoned_datetime(local).ok())
             .map(|zoned| Original::Instant(zoned.timestamp()))

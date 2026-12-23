@@ -102,6 +102,10 @@ The `/v2` contract is in [contract.md](contract.md), the `Sql*` structs and migr
 - **Times and dates are `jiff` types.**
   - `chrono` is never added: it carries an unmaintained advisory that `cargo deny` refuses.
   - `contract` bundles jiff's time zone database (`tzdb-bundle-always`), so every runtime checks zones against the same data.
+  - A zone is looked up with `TimeZoneName::zone`, never `TimeZone::get` or `in_tz`: `icalendar` turns on jiff's default features, and with them those read the host's zone files.
+- **Calendar files are read and written by `crates/api/src/calendar/ics.rs` over the `icalendar` crate**, and `zone.rs` beside it writes the zone definitions and reads Windows zone names through `icu_time`.
+  - `icalendar` is pinned to 0.18.0-rc.2, because 0.17 depends on `chrono`.
+  - Lines are written through `icalendar::Property`, which escapes them; the crate's `parser` types write a value as it is, so a title could add a guest.
 - **Each gateway's `Mail::send` hands the message to its provider and stores the Sent copy**: the `send_email` binding in `gateway-cloudflare`, the Resend API in `gateway-resend`, SES in `gateway-ses`.
 - **Only `db-d1`, `blob-r2` and `gateway-cloudflare` touch Worker types; each holds a binding in `worker::send::SendWrapper` and wraps every binding future in `worker::send::SendFuture`.** A Worker runs on one thread, so the wrapper is sound, and every other crate requires `Send`.
 - **`contract`, `api`, `config`, `stores`, `blob` and `db` build for `wasm32-unknown-unknown`**, because the Worker links them; none of them depends on tokio or a native-only crate.

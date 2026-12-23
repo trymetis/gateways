@@ -186,6 +186,7 @@ pub struct CalendarStatements {
     pub attendees_of_many: &'static str,
     pub override_of: &'static str,
     pub overrides: &'static str,
+    pub with_uid: &'static str,
     pub insert: &'static str,
     pub insert_attendee: &'static str,
     pub update: &'static str,

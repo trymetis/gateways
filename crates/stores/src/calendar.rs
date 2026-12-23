@@ -7,7 +7,7 @@ use metis_gateway_contract::address::EmailAddress;
 use metis_gateway_contract::backend::BackendError;
 use metis_gateway_contract::calendar::{
     Calendar, CalendarError, CalendarTerm, Color, Event, EventDraft, EventGroup, EventPatch,
-    EventTime, Reply, SeriesRef,
+    EventTime, EventUid, Reply, SeriesRef,
 };
 use metis_gateway_contract::edit::Edit;
 use metis_gateway_contract::id::{AccountId, EventId};
@@ -79,6 +79,26 @@ impl Calendar for StoredCalendar {
         self.sql.calendar().overrides(account, series).await
     }
 
+    async fn with_uid(
+        &self,
+        account: &AccountId,
+        uid: &EventUid,
+    ) -> Result<Vec<Event>, CalendarError> {
+        self.sql.calendar().with_uid(account, uid).await
+    }
+
+    async fn replace(
+        &self,
+        account: &AccountId,
+        id: &EventId,
+        draft: EventDraft,
+    ) -> Result<(), CalendarError> {
+        self.sql
+            .calendar()
+            .replace(account, id, draft, self.platform.now())
+            .await
+    }
+
     async fn create(&self, account: &AccountId, draft: EventDraft) -> Result<Event, CalendarError> {
         let id = self.new_id()?;
         self.sql
@@ -109,10 +129,11 @@ impl Calendar for StoredCalendar {
         id: &EventId,
         attendee: &EmailAddress,
         reply: Reply,
+        at: Timestamp,
     ) -> Result<(), CalendarError> {
         self.sql
             .calendar()
-            .respond(account, id, attendee, reply, self.platform.now())
+            .respond(account, id, attendee, reply, at, self.platform.now())
             .await
     }
 

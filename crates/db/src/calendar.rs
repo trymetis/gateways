@@ -1,11 +1,12 @@
 use std::collections::HashMap;
 
+use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
 use metis_gateway_contract::address::EmailAddress;
 use metis_gateway_contract::calendar::{
     Attendee, AttendeeResponse, CalendarError, CalendarTerm, Color, DateTimeValue, Event,
-    EventDetails, EventDraft, EventGroup, EventPatch, EventTime, Invitee, PRIMARY_GROUP, Reply,
-    SeriesRef,
+    EventDetails, EventDraft, EventGroup, EventPatch, EventTime, EventUid, Invitee, PRIMARY_GROUP,
+    Reply, Scheduling, SeriesRef,
 };
 use metis_gateway_contract::edit::Edit;
 use metis_gateway_contract::id::{AccountId, EventId};
@@ -33,7 +34,7 @@ fn instant(time: &EventTime) -> Result<Timestamp, DatabaseError> {
     let bad = || DatabaseError::Stored("an event time");
     match time {
         EventTime::Date(date) => date
-            .in_tz("UTC")
+            .to_zoned_datetime(TimeZone::UTC)
             .map(|zoned| zoned.timestamp())
             .map_err(|_| bad()),
         EventTime::At(at) => match at.value() {
@@ -41,7 +42,7 @@ fn instant(time: &EventTime) -> Result<Timestamp, DatabaseError> {
             DateTimeValue::Local(local) => {
                 let zone = at.zone().ok_or_else(bad)?;
                 local
-                    .in_tz(zone.as_str())
+                    .to_zoned_datetime(zone.zone().map_err(|_| bad())?)
                     .map(|zoned| zoned.timestamp())
                     .map_err(|_| bad())
             }
@@ -74,17 +75,25 @@ fn attendee(row: &Row) -> Result<(String, Attendee), DatabaseError> {
             },
             response: parsed(&row.text(4)?, "an attendee response")?,
             organizer: row.boolean(5)?,
+            response_at: row.optional_timestamp(6)?,
         },
     ))
 }
 
 fn event(row: &Row, people: Vec<Attendee>) -> Result<Event, DatabaseError> {
-    let series = match (row.optional_text(2)?, row.optional_text(3)?) {
-        (Some(series), Some(original)) => Some(SeriesRef {
-            series: stored(series, "an event id")?,
-            original_start: encode::event_time_from(&original)?,
-        }),
-        _ => None,
+    let original = row
+        .optional_text(3)?
+        .map(|original| encode::event_time_from(&original))
+        .transpose()?;
+    let (series, occurrence) = match (row.optional_text(2)?, original) {
+        (Some(series), Some(original_start)) => (
+            Some(SeriesRef {
+                series: stored(series, "an event id")?,
+                original_start,
+            }),
+            None,
+        ),
+        (_, original) => (None, original),
     };
     let (organizers, attendees): (Vec<Attendee>, Vec<Attendee>) =
         people.into_iter().partition(|person| person.organizer);
@@ -111,6 +120,13 @@ fn event(row: &Row, people: Vec<Attendee>) -> Result<Event, DatabaseError> {
         },
         organizer: organizers.into_iter().next(),
         attendees,
+        scheduling: Scheduling {
+            uid: stored(row.text(16)?, "an event's shared id")?,
+            sequence: u32::try_from(row.integer(17)?)
+                .map_err(|_| DatabaseError::Stored("an event's sequence"))?,
+            stamped_at: row.optional_timestamp(18)?,
+            occurrence,
+        },
         created_at: row.timestamp(12)?,
         updated_at: row.timestamp(13)?,
     })
@@ -128,21 +144,19 @@ fn event_params(account: &AccountId, event: &Event) -> Result<Vec<Value>, Databa
         .organizer
         .as_ref()
         .map_or_default(|person| person_text(&person.invitee));
+    let original = details
+        .series
+        .as_ref()
+        .map(|series| &series.original_start)
+        .or(event.scheduling.occurrence.as_ref());
     Ok(vec![
         Value::from(account.as_str()),
         Value::from(event.id.as_str()),
         Value::from(details.series.as_ref().map(|series| series.series.as_str())),
+        Value::from(original.map(encode::event_time)),
         Value::from(
-            details
-                .series
-                .as_ref()
-                .map(|series| encode::event_time(&series.original_start)),
-        ),
-        Value::from(
-            details
-                .series
-                .as_ref()
-                .map(|series| instant(&series.original_start).map(Timestamp::as_microsecond))
+            original
+                .map(|time| instant(time).map(Timestamp::as_microsecond))
                 .transpose()?,
         ),
         Value::from(details.title.as_str()),
@@ -165,6 +179,9 @@ fn event_params(account: &AccountId, event: &Event) -> Result<Vec<Value>, Databa
                 .filter(|slug| !EventGroup::is_primary(slug))
                 .map(Slug::as_str),
         ),
+        Value::from(event.scheduling.uid.as_str()),
+        Value::from(i64::from(event.scheduling.sequence)),
+        Value::from(event.scheduling.stamped_at),
     ])
 }
 
@@ -199,6 +216,7 @@ fn attendee_statements(
                     Value::from(person.invitee.optional),
                     Value::from(name(person.response)),
                     Value::from(person.organizer),
+                    Value::from(person.response_at),
                 ],
             ))
         })
@@ -472,14 +490,7 @@ impl SqlCalendar<'_> {
         now: Timestamp,
     ) -> Result<Event, CalendarError> {
         self.group(account, &draft.details.group).await?;
-        let created = Event {
-            id: id.clone(),
-            details: draft.details,
-            organizer: None,
-            attendees: draft.attendees,
-            created_at: now,
-            updated_at: now,
-        };
+        let created = Event::new(id.clone(), draft, now, now);
         self.write(
             account,
             &created,
@@ -497,49 +508,52 @@ impl SqlCalendar<'_> {
         patch: EventPatch,
         now: Timestamp,
     ) -> Result<Event, CalendarError> {
-        let mut event = self.get(account, id).await?;
-        let details = &mut event.details;
-        if let Some(title) = patch.title {
-            details.title = title;
-        }
-        apply(&mut details.description, patch.description);
-        apply(&mut details.location, patch.location);
-        apply(&mut details.conference, patch.conference);
-        if let Some(slug) = patch.group {
-            details.group = self.group(account, &slug).await?.slug;
-        }
-        if let Some(start) = patch.start {
-            details.start = start;
-        }
-        if let Some(end) = patch.end {
-            details.end = end;
-        }
-        if let Some(status) = patch.status {
-            details.status = status;
-        }
-        if let Some(recurrence) = patch.recurrence {
-            details.recurrence = recurrence;
-        }
-        if let Some(invitees) = patch.attendees {
-            event.attendees = invitees
-                .into_iter()
-                .map(|invitee| {
-                    let known = event
-                        .attendees
-                        .iter()
-                        .find(|known| known.invitee.email.is_same_mailbox(&invitee.email));
-                    Attendee {
-                        response: known
-                            .map_or(AttendeeResponse::NeedsAction, |known| known.response),
-                        ..Attendee::from(invitee)
-                    }
-                })
-                .collect();
-        }
-        event.updated_at = now;
-        self.write(account, &event, self.sql.statements().calendar.update, true)
+        let event = self.get(account, id).await?;
+        let mut draft = event.draft();
+        draft.apply(patch);
+        self.group(account, &draft.details.group).await?;
+        let updated = Event::new(event.id, draft, event.created_at, now);
+        self.write(
+            account,
+            &updated,
+            self.sql.statements().calendar.update,
+            true,
+        )
+        .await?;
+        Ok(updated)
+    }
+
+    pub async fn replace(
+        &self,
+        account: &AccountId,
+        id: &EventId,
+        draft: EventDraft,
+        now: Timestamp,
+    ) -> Result<(), CalendarError> {
+        let known = self.get(account, id).await?;
+        let replaced = Event::new(known.id, draft, known.created_at, now);
+        self.write(
+            account,
+            &replaced,
+            self.sql.statements().calendar.update,
+            true,
+        )
+        .await
+    }
+
+    pub async fn with_uid(
+        &self,
+        account: &AccountId,
+        uid: &EventUid,
+    ) -> Result<Vec<Event>, CalendarError> {
+        let rows = self
+            .sql
+            .query(
+                self.sql.statements().calendar.with_uid,
+                vec![Value::from(account.as_str()), Value::from(uid.as_str())],
+            )
             .await?;
-        Ok(event)
+        Ok(self.events(account, &rows).await?)
     }
 
     pub async fn delete(&self, account: &AccountId, id: &EventId) -> Result<(), CalendarError> {
@@ -562,14 +576,10 @@ impl SqlCalendar<'_> {
         id: &EventId,
         attendee_email: &EmailAddress,
         reply: Reply,
+        at: Timestamp,
         now: Timestamp,
     ) -> Result<(), CalendarError> {
         let statements = &self.sql.statements().calendar;
-        let response = match reply {
-            Reply::Accepted => AttendeeResponse::Accepted,
-            Reply::Declined => AttendeeResponse::Declined,
-            Reply::Tentative => AttendeeResponse::Tentative,
-        };
         let changed = self
             .sql
             .batch(vec![
@@ -579,7 +589,8 @@ impl SqlCalendar<'_> {
                         Value::from(account.as_str()),
                         Value::from(id.as_str()),
                         Value::from(attendee_email.as_str()),
-                        Value::from(name(response)),
+                        Value::from(name(AttendeeResponse::from(reply))),
+                        Value::from(at),
                     ],
                 ),
                 Statement::new(

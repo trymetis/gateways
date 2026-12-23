@@ -60,7 +60,7 @@ fn attachments(raw: &[u8]) -> Vec<Attachment> {
                         .filename
                         .as_ref()
                         .map_or_default(|name| name.as_str().to_owned()),
-                    media_type: attachment.media_type.as_str().to_owned(),
+                    media_type: attachment.sent_type(),
                     content: STANDARD.encode(&attachment.bytes),
                 })
                 .collect()

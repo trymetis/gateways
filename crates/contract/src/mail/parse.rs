@@ -22,7 +22,18 @@ pub struct ParsedAttachment {
     pub media_type: MediaType,
     pub content_id: Option<HeaderText>,
     pub inline: bool,
+    pub calendar_method: Option<String>,
     pub bytes: Bytes,
+}
+
+impl ParsedAttachment {
+    #[must_use]
+    pub fn sent_type(&self) -> String {
+        self.calendar_method.as_ref().map_or_else(
+            || self.media_type.to_string(),
+            |method| format!("{}; charset=utf-8; method={method}", self.media_type),
+        )
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -266,6 +277,14 @@ fn attachment(part: MessagePart<'_>) -> ParsedAttachment {
         media_type: MediaType::try_from(media_type).unwrap_or_else(|_| MediaType::unknown()),
         content_id: optional_text(part.content_id()),
         inline: part.is_inline(),
+        calendar_method: part
+            .content_type()
+            .and_then(|content_type| {
+                content_type
+                    .attribute("method")
+                    .map(str::to_ascii_uppercase)
+            })
+            .filter(|method| method.bytes().all(|byte| byte.is_ascii_uppercase())),
         bytes: Bytes::from(part.decoded().into_owned()),
     }
 }

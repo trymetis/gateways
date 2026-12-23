@@ -109,7 +109,7 @@ fn email(mail: &ParsedMail, account: &AccountId) -> CreateEmailBaseOptions {
                     .as_ref()
                     .map_or("attachment", |name| name.as_str()),
             )
-            .with_content_type(attachment.media_type.as_str());
+            .with_content_type(&attachment.sent_type());
         if attachment.inline
             && let Some(content_id) = &attachment.content_id
         {

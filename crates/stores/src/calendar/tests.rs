@@ -1,5 +1,8 @@
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use metis_gateway_contract::calendar::{
     Attendee, AttendeeResponse, DateTimeAt, DateTimeValue, EventDetails, EventStatus, Invitee,
+    Scheduling,
 };
 
 use metis_gateway_contract::edit::Edit;
@@ -7,6 +10,8 @@ use metis_gateway_contract::search::parse_search;
 
 use super::*;
 use crate::studio::{Studio, account, id};
+
+static FIRINGS: AtomicU64 = AtomicU64::new(1);
 
 fn at(value: &str, zone: Option<&str>) -> EventTime {
     let value = value.parse().map_or_else(
@@ -38,6 +43,25 @@ fn firing(series: Option<SeriesRef>) -> EventDraft {
                 optional: true,
             })
         }],
+        organizer: Some(Attendee {
+            response: AttendeeResponse::Accepted,
+            response_at: Some("2026-03-02T09:15:00Z".parse().unwrap()),
+            organizer: true,
+            ..Attendee::from(Invitee {
+                email: id("odile@lanternworks.net"),
+                name: Some("Odile Marchetti".to_owned()),
+                optional: false,
+            })
+        }),
+        scheduling: Scheduling {
+            uid: id(&format!(
+                "firing-{}@lanternworks.net",
+                FIRINGS.fetch_add(1, Ordering::Relaxed)
+            )),
+            sequence: 3,
+            stamped_at: Some("2026-03-02T10:45:00Z".parse().unwrap()),
+            occurrence: None,
+        },
     }
 }
 
@@ -84,6 +108,7 @@ async fn an_invitation_is_answered_whatever_the_case_of_its_address() {
             &event.id,
             &id("ana.rivas@quillfeather.org"),
             Reply::Declined,
+            "2026-03-04T11:20:00Z".parse().unwrap(),
         )
         .await
         .unwrap();
@@ -316,4 +341,106 @@ async fn purging_a_calendar_removes_its_series_and_their_changed_occurrences() {
     let before = studio.rows("calendar_events").await;
     store.purge(&account()).await.unwrap();
     assert_eq!((before, studio.rows("calendar_events").await), (2, 0));
+}
+
+#[tokio::test]
+async fn an_event_is_found_by_its_shared_id_with_every_field_it_was_given() {
+    let studio = Studio::open().await;
+    let store = StoredCalendar::new(studio.sql.clone(), studio.platform.clone());
+    let draft = firing(None);
+    let mut lone = firing(None);
+    lone.scheduling.uid = draft.scheduling.uid.clone();
+    lone.scheduling.occurrence = Some(at("2026-03-11T09:30:00Z", None));
+    for draft in [draft.clone(), firing(None), lone.clone()] {
+        store.create(&account(), draft).await.unwrap();
+    }
+    let found = store
+        .with_uid(&account(), &draft.scheduling.uid)
+        .await
+        .unwrap();
+    let elsewhere = store
+        .with_uid(&id("account-bo.tanaka"), &draft.scheduling.uid)
+        .await
+        .unwrap();
+    assert_eq!(
+        found.iter().map(Event::draft).collect::<Vec<_>>(),
+        [draft, lone]
+    );
+    assert_eq!(elsewhere, []);
+}
+
+#[tokio::test]
+async fn a_replaced_event_joins_a_series_and_keeps_its_id() {
+    let studio = Studio::open().await;
+    let store = StoredCalendar::new(studio.sql.clone(), studio.platform.clone());
+    let series = store.create(&account(), firing(None)).await.unwrap();
+    let mut lone = firing(None);
+    lone.scheduling.occurrence = Some(at("2026-03-11T09:30:00Z", None));
+    let event = store.create(&account(), lone.clone()).await.unwrap();
+    lone.scheduling.occurrence = None;
+    lone.scheduling.sequence = 9;
+    lone.attendees.clear();
+    lone.details.series = Some(SeriesRef {
+        series: series.id.clone(),
+        original_start: at("2026-03-11T09:30:00Z", None),
+    });
+    store
+        .replace(&account(), &event.id, lone.clone())
+        .await
+        .unwrap();
+    let found = store.get(&account(), &event.id).await.unwrap();
+    assert_eq!(found.draft(), lone);
+}
+
+#[tokio::test]
+async fn one_shared_id_names_one_event_of_an_account() {
+    let studio = Studio::open().await;
+    let store = StoredCalendar::new(studio.sql.clone(), studio.platform.clone());
+    let draft = firing(None);
+    store.create(&account(), draft.clone()).await.unwrap();
+    assert!(store.create(&account(), draft.clone()).await.is_err());
+    store.create(&id("account-bo.tanaka"), draft).await.unwrap();
+}
+
+#[tokio::test]
+async fn answering_a_series_answers_its_unanswered_occurrences_too() {
+    let studio = Studio::open().await;
+    let store = StoredCalendar::new(studio.sql.clone(), studio.platform.clone());
+    let mut draft = firing(None);
+    draft.attendees[0].response = AttendeeResponse::NeedsAction;
+    let series = store.create(&account(), draft.clone()).await.unwrap();
+    let mut answered = Vec::new();
+    for (day, response) in [
+        ("2026-03-04T09:30:00Z", AttendeeResponse::NeedsAction),
+        ("2026-03-05T09:30:00Z", AttendeeResponse::Declined),
+    ] {
+        draft.attendees[0].response = response;
+        draft.details.series = Some(SeriesRef {
+            series: series.id.clone(),
+            original_start: at(day, None),
+        });
+        answered.push(store.create(&account(), draft.clone()).await.unwrap().id);
+    }
+    let when = "2026-03-04T11:20:00Z".parse().unwrap();
+    let me = id("ana.rivas@quillfeather.org");
+    store
+        .respond(&account(), &series.id, &me, Reply::Accepted, when)
+        .await
+        .unwrap();
+    let mut found = Vec::new();
+    for event in [&series.id, &answered[0], &answered[1]] {
+        let stored = store.get(&account(), event).await.unwrap();
+        found.push((
+            stored.attendees[0].response,
+            stored.attendees[0].response_at,
+        ));
+    }
+    assert_eq!(
+        found,
+        [
+            (AttendeeResponse::Accepted, Some(when)),
+            (AttendeeResponse::Accepted, Some(when)),
+            (AttendeeResponse::Declined, None),
+        ]
+    );
 }

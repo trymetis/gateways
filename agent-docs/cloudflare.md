@@ -24,6 +24,7 @@ The crates it assembles and the Worker's `Send` rule are in [architecture.md](ar
   - Presigned drive links need all four `R2_*` settings; with none, drive relays, and a partial set refuses to start.
 - **Passwords are PBKDF2-SHA256 through Web Crypto at 100,000 iterations, the most Workers allow.** The stored PHC string names the count, so a later count still verifies older hashes.
 - **The binding's structured send rebuilds the message from `parse_mail`'s result**, as in [resend.md](resend.md): addresses, subject, bodies, attachments and the passed headers; Reply-To keeps only its first address.
+  - An invitation's calendar part goes as a typed attachment, as in [resend.md](resend.md).
   - `E_RECIPIENT_NOT_ALLOWED`, `E_RECIPIENT_PLAN_RESTRICTED` and `E_CONTENT_TOO_LARGE` refuse the send; any other failure is the backend's.
   - The binding assigns its own Message-ID and returns it, and the Sent copy is stored under that one, so replies thread.
 - **Received mail comes from Email Routing's `email` event**, stored for the envelope recipient.

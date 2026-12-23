@@ -1,8 +1,9 @@
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 
-use super::check::{Failure, Report, equal, holds};
+use super::check::{Failure, Report, equal, eventually, holds};
 use super::context::Context;
+use super::setup::Account;
 use super::view;
 
 const TIME_ZONE: &str = "UTC";
@@ -399,6 +400,137 @@ async fn groups(context: &Context) -> Result<(), Failure> {
     )
 }
 
+async fn until(
+    context: &Context,
+    account: &Account,
+    title: &str,
+    what: &str,
+    is_so: impl Fn(&Value) -> bool + Sync,
+) -> Result<Value, Failure> {
+    let range = "/v2/calendar/events?from=2031-04-01T00:00:00Z&to=2031-04-30T00:00:00Z&limit=100";
+    eventually(what, context.wait, || async {
+        let listed: Value = account
+            .api
+            .get(range)
+            .await?
+            .expect(StatusCode::OK)?
+            .json()?;
+        Ok(view::find(&view::items(&listed)?, "title", title)
+            .filter(|event| is_so(event))
+            .cloned())
+    })
+    .await
+}
+
+fn response_of(event: &Value, email: &str) -> Option<String> {
+    let guests = event["attendees"].as_array()?;
+    view::find(guests, "email", email)?["response"]
+        .as_str()
+        .map(str::to_owned)
+}
+
+async fn invitations(context: &Context) -> Result<(), Failure> {
+    let (ana, bo) = (&context.world.accounts[0], &context.world.accounts[1]);
+    let title = format!("Glaze review {}", context.world.run);
+    let created: Value = ana
+        .api
+        .post(
+            "/v2/calendar/events",
+            &json!({
+                "title": title,
+                "start": { "dateTime": "2031-04-08T09:00:00", "timeZone": "Europe/Lisbon" },
+                "end": { "dateTime": "2031-04-08T10:00:00", "timeZone": "Europe/Lisbon" },
+                "attendees": [{ "email": bo.email, "name": "Bo Tanaka" }],
+            }),
+        )
+        .await?
+        .expect(StatusCode::CREATED)?
+        .json()?;
+    let hosted = format!("/v2/calendar/events/{}", view::string(&created, "/id")?);
+    let unanswered =
+        |event: &Value| response_of(event, &bo.email).as_deref() == Some("needsAction");
+    let invited = until(
+        context,
+        bo,
+        &title,
+        "the invitation on the guest's calendar",
+        unanswered,
+    )
+    .await?;
+    equal(
+        "the invitation's organizer",
+        &view::string(&invited, "/organizer/email")?,
+        &ana.email,
+    )?;
+    if let Some(control) = &context.control {
+        let subject = format!("Invitation: {title}");
+        let sent = control.sent().await?;
+        let types: Vec<&str> = sent
+            .iter()
+            .filter(|sent| sent.subject == subject)
+            .flat_map(|sent| &sent.attachments)
+            .map(|file| file.media_type.as_str())
+            .collect();
+        equal(
+            "the type of the calendar file the provider was given",
+            &types,
+            &vec!["text/calendar; charset=utf-8; method=REQUEST"],
+        )?;
+    }
+    let guest = format!("/v2/calendar/events/{}", view::string(&invited, "/id")?);
+    bo.api
+        .post(
+            &format!("{guest}/respond"),
+            &json!({ "response": "accepted" }),
+        )
+        .await?
+        .expect(StatusCode::NO_CONTENT)?;
+    until(
+        context,
+        ana,
+        &title,
+        "the guest's answer at the organizer",
+        |event| response_of(event, &bo.email).as_deref() == Some("accepted"),
+    )
+    .await?;
+    ana.api
+        .patch(
+            &hosted,
+            &json!({
+                "start": { "dateTime": "2031-04-09T14:00:00", "timeZone": "Europe/Lisbon" },
+                "end": { "dateTime": "2031-04-09T15:00:00", "timeZone": "Europe/Lisbon" },
+            }),
+        )
+        .await?
+        .expect(StatusCode::OK)?;
+    until(
+        context,
+        bo,
+        &title,
+        "the moved event, unanswered again",
+        |event| {
+            unanswered(event)
+                && event["start"]["dateTime"]
+                    .as_str()
+                    .is_some_and(|start| start.starts_with("2031-04-09T14:00"))
+        },
+    )
+    .await?;
+    ana.api
+        .delete(&hosted)
+        .await?
+        .expect(StatusCode::NO_CONTENT)?;
+    until(context, bo, &title, "the event called off", |event| {
+        event["status"] == "cancelled"
+    })
+    .await?;
+    bo.api
+        .delete(&guest)
+        .await?
+        .expect(StatusCode::NO_CONTENT)
+        .map(|_| ())
+}
+
 pub async fn run(context: &Context, report: &mut Report) {
     report.record(
         "calendar: an event is created, answered, found and deleted",
@@ -416,4 +548,10 @@ pub async fn run(context: &Context, report: &mut Report) {
         "calendar: a group holds events and gives them back to primary",
         groups(context).await,
     );
+    if context.world.serves("mail") {
+        report.record(
+            "calendar: a guest is invited, answers, and hears of a move and a cancellation",
+            invitations(context).await,
+        );
+    }
 }

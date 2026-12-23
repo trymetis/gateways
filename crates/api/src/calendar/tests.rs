@@ -1,7 +1,7 @@
 use futures_executor::block_on;
 use metis_gateway_contract::calendar::{
     Attendee, Calendar, DateTimeAt, DateTimeValue, EventDetails, EventDraft, EventStatus,
-    EventTime, Invitee,
+    EventTime, Invitee, Scheduling,
 };
 use metis_gateway_contract::change::{Change, LocatedKind};
 use serde_json::json;
@@ -39,6 +39,13 @@ fn weekly(fakes: &Fakes, account: &metis_gateway_contract::id::AccountId) -> Str
                 name: Some("Ana Rivas".to_owned()),
                 optional: false,
             })],
+            organizer: None,
+            scheduling: Scheduling {
+                uid: id("weekly-firing@quillfeather.org"),
+                sequence: 0,
+                stamped_at: None,
+                occurrence: None,
+            },
         },
     ))
     .unwrap();

@@ -18,8 +18,8 @@ use metis_gateway_contract::address::{Domain, EmailAddress};
 use metis_gateway_contract::backend::BackendError;
 use metis_gateway_contract::body::{Blob, Body};
 use metis_gateway_contract::calendar::{
-    Attendee, AttendeeResponse, Calendar, CalendarError, CalendarTerm, Color, Event, EventDraft,
-    EventGroup, EventPatch, EventTime, PRIMARY_GROUP, Reply, SeriesRef,
+    Calendar, CalendarError, CalendarTerm, Color, Event, EventDraft, EventGroup, EventPatch,
+    EventTime, EventUid, PRIMARY_GROUP, Reply, SeriesRef,
 };
 use metis_gateway_contract::change::{Change, ChangeLog, ChangeLogError, ItemChange, LocatedKind};
 use metis_gateway_contract::contacts::{
@@ -1607,17 +1607,38 @@ impl Calendar for FakeCalendar {
             .collect())
     }
 
+    async fn with_uid(
+        &self,
+        account: &AccountId,
+        uid: &EventUid,
+    ) -> Result<Vec<Event>, CalendarError> {
+        let mut found = self.mine(account);
+        found.retain(|event| &event.scheduling.uid == uid);
+        Ok(found)
+    }
+
+    async fn replace(
+        &self,
+        account: &AccountId,
+        event: &EventId,
+        draft: EventDraft,
+    ) -> Result<(), CalendarError> {
+        self.with(|state| {
+            let (_, found) = state
+                .events
+                .iter_mut()
+                .find(|(owner, found)| owner == account && &found.id == event)
+                .ok_or(CalendarError::NotFound)?;
+            *found = Event::new(found.id.clone(), draft, found.created_at, found.updated_at);
+            Ok(())
+        })
+    }
+
     async fn create(&self, account: &AccountId, draft: EventDraft) -> Result<Event, CalendarError> {
         Ok(self.with(|state| {
             state.next += 1;
-            let event = Event {
-                id: id(&format!("event-{}", state.next)),
-                details: draft.details,
-                organizer: None,
-                attendees: draft.attendees,
-                created_at: at("2026-03-01T08:00:00Z"),
-                updated_at: at("2026-03-01T08:00:00Z"),
-            };
+            let made = at("2026-03-01T08:00:00Z");
+            let event = Event::new(id(&format!("event-{}", state.next)), draft, made, made);
             state.events.push((account.clone(), event.clone()));
             event
         }))
@@ -1635,31 +1656,9 @@ impl Calendar for FakeCalendar {
                 .iter_mut()
                 .find(|(owner, found)| owner == account && &found.id == event)
                 .ok_or(CalendarError::NotFound)?;
-            let details = &mut found.details;
-            if let Some(title) = patch.title {
-                details.title = title;
-            }
-            apply(&mut details.description, patch.description);
-            apply(&mut details.location, patch.location);
-            apply(&mut details.conference, patch.conference);
-            if let Some(group) = patch.group {
-                details.group = group;
-            }
-            if let Some(start) = patch.start {
-                details.start = start;
-            }
-            if let Some(end) = patch.end {
-                details.end = end;
-            }
-            if let Some(status) = patch.status {
-                details.status = status;
-            }
-            if let Some(recurrence) = patch.recurrence {
-                details.recurrence = recurrence;
-            }
-            if let Some(invitees) = patch.attendees {
-                found.attendees = invitees.into_iter().map(Attendee::from).collect();
-            }
+            let mut draft = found.draft();
+            draft.apply(patch);
+            *found = Event::new(found.id.clone(), draft, found.created_at, found.updated_at);
             Ok(found.clone())
         })
     }
@@ -1684,6 +1683,7 @@ impl Calendar for FakeCalendar {
         event: &EventId,
         attendee: &EmailAddress,
         reply: Reply,
+        at: Timestamp,
     ) -> Result<(), CalendarError> {
         self.with(|state| {
             let (_, found) = state
@@ -1696,11 +1696,8 @@ impl Calendar for FakeCalendar {
                 .iter_mut()
                 .find(|candidate| candidate.invitee.email.is_same_mailbox(attendee))
                 .ok_or(CalendarError::NotInvited)?;
-            invited.response = match reply {
-                Reply::Accepted => AttendeeResponse::Accepted,
-                Reply::Declined => AttendeeResponse::Declined,
-                Reply::Tentative => AttendeeResponse::Tentative,
-            };
+            invited.response = reply.into();
+            invited.response_at = Some(at);
             Ok(())
         })
     }

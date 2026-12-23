@@ -294,6 +294,7 @@ fn an_attachment_keeps_its_name_type_and_bytes() {
             media_type: "application/pdf".parse().unwrap(),
             content_id: None,
             inline: false,
+            calendar_method: None,
             bytes: Bytes::from_static(b"%PDF-kiln"),
         }]
     );
@@ -444,6 +445,39 @@ fn a_header_with_a_space_in_its_name_is_kept_as_invalid_with_its_reason() {
                 HeaderNameError::Character
             )],
             Some(6)
+        )
+    );
+}
+
+#[test]
+fn a_calendar_part_beside_the_text_is_a_file_that_keeps_its_method() {
+    let raw = b"From: Odile <odile@lanternworks.net>\r\n\
+MIME-Version: 1.0\r\n\
+Content-Type: multipart/alternative; boundary=\"kiln\"\r\n\
+\r\n\
+--kiln\r\n\
+Content-Type: text/plain; charset=utf-8\r\n\
+\r\n\
+Firing at noon.\r\n\
+--kiln\r\n\
+Content-Type: text/calendar; method=request; name=\"invite.ics\"\r\n\
+\r\n\
+BEGIN:VCALENDAR\r\n\
+--kiln--\r\n";
+    let parsed = parse_mail(raw).unwrap();
+    let file = parsed.attachments.first().unwrap();
+    assert_eq!(
+        (
+            parsed.body.text.as_deref().map(str::trim),
+            file.filename.as_ref().map(HeaderText::as_str),
+            file.media_type.as_str(),
+            file.sent_type(),
+        ),
+        (
+            Some("Firing at noon."),
+            Some("invite.ics"),
+            "text/calendar",
+            "text/calendar; charset=utf-8; method=REQUEST".to_owned(),
         )
     );
 }

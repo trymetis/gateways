@@ -30,6 +30,7 @@ fn outgoing() -> Outgoing {
             media_type: id("text/csv"),
             bytes: Bytes::from_static(b"cone,minutes\n6,540\n"),
         }],
+        invitation: None,
         message_id: id("<019cb-draft@quillfeather.org>"),
         date: at("2026-03-04T12:00:00Z"),
     }
@@ -91,4 +92,34 @@ fn a_message_without_recipients_still_composes() {
     draft.bcc.clear();
     let parsed = parse_mail(&compose(&draft).unwrap()).unwrap();
     assert_eq!(parsed.head.to, Vec::new());
+}
+
+#[test]
+fn an_invitation_stands_beside_the_text_and_is_named() {
+    let raw = compose(&Outgoing {
+        attachments: Vec::new(),
+        invitation: Some(Invitation {
+            method: "CANCEL",
+            file: "BEGIN:VCALENDAR\r\nSUMMARY:Tomás\r\nEND:VCALENDAR\r\n".to_owned(),
+        }),
+        ..outgoing()
+    })
+    .unwrap();
+    let parsed = parse_mail(&raw).unwrap();
+    let file = parsed.attachments.first().unwrap();
+    assert!(String::from_utf8_lossy(&raw).contains("multipart/alternative"));
+    assert_eq!(
+        (
+            parsed.body.text.as_deref(),
+            file.filename.as_ref().map(HeaderText::as_str),
+            file.sent_type(),
+            file.bytes.clone(),
+        ),
+        (
+            Some("The celadon held."),
+            Some("invite.ics"),
+            "text/calendar; charset=utf-8; method=CANCEL".to_owned(),
+            Bytes::from("BEGIN:VCALENDAR\r\nSUMMARY:Tomás\r\nEND:VCALENDAR\r\n"),
+        )
+    );
 }

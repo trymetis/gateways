@@ -41,7 +41,7 @@ The gateways are described in [resend.md](resend.md), [ses.md](ses.md) and [clou
   - Floci emits only `Send` for ordinary recipients, so the local publishes the `Delivery` event for looped mail itself, with the tags message insights return.
 - **The Cloudflare local reads the Worker's sends from wrangler's Local Explorer API** and delivers mail through `/cdn-cgi/local/email`, prepending Email Routing's `Authentication-Results` header.
   - The API lists an attachment's name, type and size only; its bytes come from the file wrangler saves, found by message id and number under `--saved`, because the folder is wrangler's own choice.
-  - Mail looped back between two accounts carries no attachments.
+  - Mail looped back between two accounts carries its attachments, which is how an invitation's calendar file reaches its guest.
 - **Every step longer than one command lives in `.github/scripts`, so a developer starts the same stack on their own machine as CI does.**
   - A script writes the variables the next step needs to `$GITHUB_ENV` in CI and to its output elsewhere, so `set -a; source <(.github/scripts/e2e-keys.sh)` loads them in a shell.
   - Logs go to the workspace root and state to `$RUNNER_TEMP/metis-e2e`, or the system temporary directory outside CI.
@@ -56,7 +56,7 @@ The gateways are described in [resend.md](resend.md), [ses.md](ses.md) and [clou
 
 ## Deliberate limits
 
-- **The Worker's looped mail carries no attachments**, because the Local Explorer keeps an attachment's metadata only, and wrangler's local `send_email` cannot carry binary content.
+- **Mail with a binary attachment is not looped back to the Worker**, because wrangler's local `send_email` cannot carry binary content; the loop carries text, a calendar file among it.
 - **A Bcc recipient of an SES raw send is not looped back**, because Floci's mailbox keeps no destination for a raw message and the Bcc header is cut.
 - **Redelivery is checked with a message that has a Message-ID**, because wrangler's local email route requires one, so provider-id deduplication of a message without one is covered by `api`'s unit tests only.
 - **Unconfirmed until the first run**: whether workerd's outbound requests trust the system store for the receiver, whether Floci delivers SNS events to the function in AWS's record shape, and whether the Local Explorer API is on by default under `wrangler dev`.

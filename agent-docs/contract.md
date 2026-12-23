@@ -10,6 +10,7 @@ Workspace rules are in [AGENTS.md](../AGENTS.md), the crates in [architecture.md
 | ------------------------------- | ------------------------------------------------------------ |
 | The traits and their types      | `crates/contract`                                            |
 | Reading arriving mail           | `crates/contract/src/mail/parse.rs` → `parse_mail`           |
+| Invitations                     | `crates/api/src/calendar/invite.rs` → `Host` sends, `arrival.rs` → `receive` reads |
 | Reading a search query          | `crates/contract/src/search.rs` → `parse_search`, `SearchRules` |
 | Routes, wire types, OAuth, pages, `ApiDoc` | `crates/api` → `build_router`, `ApiDoc`         |
 | The routes                      | `spec/openapi.json`                                          |
@@ -245,6 +246,18 @@ Workspace rules are in [AGENTS.md](../AGENTS.md), the crates in [architecture.md
   - Deleting a group deletes no event: its events are in `primary` again, which the change log records.
   - An occurrence always has its series' group, so only the series moves, and its changed occurrences move with it.
 - **An event's meeting details are `conference: { url, name, meetingId, passcode, phones: [{ number, label, pin }] }` or `null`.** A client that has them sets them on create or patch, and the gateway stores them as given.
+- **On a gateway that serves mail, an account's own event with guests emails them, and no request asks for it**, as Google Calendar does for Metis.
+  - The guests get an invitation when they are added, an update when what they see changes, and a cancellation when they are dropped or the event is cancelled or deleted. A change of group mails no one.
+  - The email goes out before the change is stored, so a refused email leaves the calendar as it was and answers `502`.
+  - A new time or repeat rule sets every guest's answer back to `needsAction`; any other change keeps the answers.
+  - A guest added to or dropped from a series is added to or dropped from its changed occurrences too.
+  - Each email is kept in Sent, so a bounce shows on it. One email takes at most 50 guests.
+- **An event an account creates has the account as its `organizer`; an invited event has whoever sent the invitation.**
+- **Answering or deleting an invited event emails its organizer**: the answer, or `declined` for a delete that no decline preceded. Any other change to it is the account's own copy only, and the organizer's next update replaces it.
+- **An invitation that arrives outside Spam is added to `primary` unanswered, and its email stays in the inbox.** It carries a calendar file (`text/calendar`) with the method `REQUEST`; any other file is only an attachment.
+  - A later update or cancellation counts only when it comes from the organizer's address and is newer than what is stored; an answer counts only from the guest it speaks for.
+  - An update that moves nothing keeps the account's answer. A cancelled event stays, with the status `cancelled`.
+  - No email changes an event the account organizes, other than a guest's answer.
 
 ### Spec and versioning
 
@@ -279,6 +292,9 @@ Workspace rules are in [AGENTS.md](../AGENTS.md), the crates in [architecture.md
 ## Deliberate limits
 
 - **A gateway that cannot serve every route of a resource cannot offer that resource.**
+- **An invitation's sender is known by the From address alone**; a forged one is stopped by the provider's spam verdict or not at all.
+- **An invitation is left as mail when its time zone is unknown or it changes "this and all following" occurrences**, because neither can be placed on the calendar truthfully.
+- **A failure to add an arriving invitation is logged, and its email is stored all the same**, because losing mail is worse than losing the event.
 - **An account holds one calendar and one address book.** A second calendar or address book is a second account.
 - **Accounts exist only when the admin creates them.**
 - **A gateway never creates a meeting room**, so a request to create one, such as Metis's `addMeeting`, is not served. Meeting details a client already has are stored like any other field.

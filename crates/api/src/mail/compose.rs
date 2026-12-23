@@ -2,11 +2,15 @@ use bytes::Bytes;
 use jiff::Timestamp;
 use mail_builder::MessageBuilder;
 use mail_builder::headers::address::Address;
+use mail_builder::headers::content_type::ContentType;
 use mail_builder::headers::date::Date;
 use mail_builder::headers::message_id::MessageId as BuiltId;
+use mail_builder::mime::MimePart;
 use metis_gateway_contract::address::{HeaderText, Mailbox};
 use metis_gateway_contract::body::MediaType;
 use metis_gateway_contract::mail::MessageIdHeader;
+
+const INVITATION_FILE: &str = "invite.ics";
 
 #[derive(Debug, thiserror::Error)]
 pub enum ComposeError {
@@ -22,6 +26,12 @@ pub struct Attachment {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Invitation {
+    pub method: &'static str,
+    pub file: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Outgoing {
     pub from: Mailbox,
     pub to: Vec<Mailbox>,
@@ -34,6 +44,7 @@ pub struct Outgoing {
     pub in_reply_to: Option<MessageIdHeader>,
     pub references: Vec<MessageIdHeader>,
     pub attachments: Vec<Attachment>,
+    pub invitation: Option<Invitation>,
     pub message_id: MessageIdHeader,
     pub date: Timestamp,
 }
@@ -55,6 +66,20 @@ fn bare(id: &MessageIdHeader) -> String {
         .trim_start_matches('<')
         .trim_end_matches('>')
         .to_owned()
+}
+
+fn alternatives(text: String, invitation: &Invitation) -> MimePart<'static> {
+    let calendar = ContentType::new("text/calendar")
+        .attribute("method", invitation.method)
+        .attribute("charset", "utf-8")
+        .attribute("name", INVITATION_FILE);
+    MimePart::new(
+        "multipart/alternative",
+        vec![
+            MimePart::new("text/plain", text),
+            MimePart::new(calendar, invitation.file.clone()),
+        ],
+    )
 }
 
 pub fn compose(outgoing: &Outgoing) -> Result<Bytes, ComposeError> {
@@ -80,6 +105,13 @@ pub fn compose(outgoing: &Outgoing) -> Result<Bytes, ComposeError> {
     }
     if !outgoing.references.is_empty() {
         builder = builder.references(BuiltId::new_list(outgoing.references.iter().map(bare)));
+    }
+    if let Some(invitation) = &outgoing.invitation {
+        builder = builder.body(alternatives(
+            outgoing.text.clone().unwrap_or_default(),
+            invitation,
+        ));
+        return Ok(Bytes::from(builder.write_to_vec()?));
     }
     if let Some(html) = &outgoing.html {
         builder = builder.html_body(html.clone());
