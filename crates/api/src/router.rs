@@ -203,6 +203,14 @@ fn calendar_routes() -> Router<CalendarState> {
                 .delete(calendar::delete_event),
         )
         .route("/v2/calendar/events/{id}/respond", post(calendar::respond))
+        .route(
+            "/v2/calendar/groups",
+            get(calendar::groups).post(calendar::create_group),
+        )
+        .route(
+            "/v2/calendar/groups/{slug}",
+            patch(calendar::update_group).delete(calendar::delete_group),
+        )
         .route("/v2/calendar/search", post(calendar::search))
         .route("/v2/calendar/changes", get(changes::calendar_changes))
 }

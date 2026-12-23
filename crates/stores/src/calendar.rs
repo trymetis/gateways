@@ -6,13 +6,16 @@ use jiff::Timestamp;
 use metis_gateway_contract::address::EmailAddress;
 use metis_gateway_contract::backend::BackendError;
 use metis_gateway_contract::calendar::{
-    Calendar, CalendarError, CalendarTerm, Event, EventDraft, EventPatch, EventTime, Reply,
-    SeriesRef,
+    Calendar, CalendarError, CalendarTerm, Color, Event, EventDraft, EventGroup, EventPatch,
+    EventTime, Reply, SeriesRef,
 };
+use metis_gateway_contract::edit::Edit;
 use metis_gateway_contract::id::{AccountId, EventId};
+use metis_gateway_contract::name::ShortName;
 use metis_gateway_contract::page::{Cursor, Limit, Page};
 use metis_gateway_contract::platform::Platform;
 use metis_gateway_contract::search::SearchQuery;
+use metis_gateway_contract::slug::Slug;
 use metis_gateway_db::Sql;
 
 use crate::ids;
@@ -125,6 +128,42 @@ impl Calendar for StoredCalendar {
         self.sql
             .calendar()
             .search(account, &query, from, to, cursor, limit)
+            .await
+    }
+
+    async fn groups(&self, account: &AccountId) -> Result<Vec<EventGroup>, CalendarError> {
+        self.sql.calendar().groups(account).await
+    }
+
+    async fn create_group(
+        &self,
+        account: &AccountId,
+        group: EventGroup,
+    ) -> Result<(), CalendarError> {
+        self.sql.calendar().create_group(account, group).await
+    }
+
+    async fn update_group(
+        &self,
+        account: &AccountId,
+        slug: &Slug,
+        name: Option<ShortName>,
+        color: Edit<Color>,
+    ) -> Result<EventGroup, CalendarError> {
+        self.sql
+            .calendar()
+            .update_group(account, slug, name, color)
+            .await
+    }
+
+    async fn delete_group(
+        &self,
+        account: &AccountId,
+        slug: &Slug,
+    ) -> Result<Vec<EventId>, CalendarError> {
+        self.sql
+            .calendar()
+            .delete_group(account, slug, self.platform.now())
             .await
     }
 

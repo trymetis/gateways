@@ -4,10 +4,10 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use metis_gateway_contract::backend::BackendError;
 use metis_gateway_contract::contacts::{
-    Contact, ContactCard, ContactTerm, Contacts, ContactsError, ETag, Group, GroupName,
-    LookupEmails,
+    Contact, ContactCard, ContactTerm, Contacts, ContactsError, ETag, Group, LookupEmails,
 };
 use metis_gateway_contract::id::{AccountId, ContactId, GroupId};
+use metis_gateway_contract::name::ShortName;
 use metis_gateway_contract::page::{Cursor, Limit, Page};
 use metis_gateway_contract::platform::Platform;
 use metis_gateway_contract::search::SearchQuery;
@@ -98,7 +98,7 @@ impl Contacts for StoredContacts {
     async fn create_group(
         &self,
         account: &AccountId,
-        name: GroupName,
+        name: ShortName,
     ) -> Result<Group, ContactsError> {
         let id = ids::uuid(self.platform.as_ref()).map_err(BackendError::new)?;
         let id = GroupId::try_from(id).map_err(BackendError::new)?;
@@ -109,7 +109,7 @@ impl Contacts for StoredContacts {
         &self,
         account: &AccountId,
         id: &GroupId,
-        name: GroupName,
+        name: ShortName,
     ) -> Result<Group, ContactsError> {
         self.sql.contacts().rename_group(account, id, name).await
     }

@@ -40,6 +40,7 @@ The `/v2` contract is in [contract.md](contract.md), the `Sql*` structs and migr
   - `Mail::record_delivery` takes the provider's id, because an event can arrive before `Mail::send` has stored the message; it keeps the event until then.
   - `parse_mail` returns the header block: each header's decoded value and position, and byte ranges into the raw message for its name and value, plus the lines it skipped and why.
   - An implementation can store the block when a message arrives and answer `Mail::headers` without reading the raw message; the exact bytes stay in the raw message, reached through the ranges.
+  - `Calendar::create_group` takes a slug and a name; `api` makes the slug with the gateway's `Slugger`, which `stores` implements as `AsciiSlugger` with the `slug` crate.
   - `Calendar::list` also returns the overrides whose original start falls in the range, so `api` hides an occurrence an override moved away; `Calendar::override_of` finds one override by its original start.
   - `AccountProfile::credential_stamp` changes whenever a password is set; `api` signs it into the sign-in cookie and the consent page's field.
   - A second authorization calls `OAuthStore::extend_grant`, which widens the grant's scopes and stores a new token pair while the existing tokens stay valid.

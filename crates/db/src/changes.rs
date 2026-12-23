@@ -4,6 +4,7 @@ use metis_gateway_contract::id::{AccountId, EntryId, MessageId};
 use metis_gateway_contract::mail::Folder;
 use metis_gateway_contract::meta::Resource;
 use metis_gateway_contract::page::{Cursor, Limit, Page};
+use metis_gateway_contract::slug::Slug;
 
 use crate::cursor::{self, Start};
 use crate::database::{DatabaseError, Row, Value};
@@ -50,9 +51,7 @@ fn parent_of(name: String) -> Result<Option<EntryId>, DatabaseError> {
     if name.is_empty() {
         return Ok(None);
     }
-    EntryId::try_from(name)
-        .map(Some)
-        .map_err(|_| DatabaseError::Stored("an entry id"))
+    id(name).map(Some)
 }
 
 fn id<T: TryFrom<String>>(value: String) -> Result<T, DatabaseError> {
@@ -80,7 +79,7 @@ fn change(row: &Row) -> Result<Change, DatabaseError> {
         }),
         Resource::Calendar => Change::Calendar(ItemChange {
             id: id(item)?,
-            kind: parsed(&kind, "a change kind")?,
+            kind: locate(&kind, location, previous, id)?,
             at,
         }),
         Resource::Contacts => Change::Contacts(ItemChange {
@@ -118,7 +117,15 @@ impl SqlChangeLog<'_> {
                     previous,
                 )
             }
-            Change::Calendar(change) => (change.id.as_str().to_owned(), change.kind, None, None),
+            Change::Calendar(change) => {
+                let (kind, location, previous) = located(&change.kind, Slug::to_string);
+                (
+                    change.id.as_str().to_owned(),
+                    kind,
+                    Some(location),
+                    previous,
+                )
+            }
             Change::Contacts(change) => (change.id.as_str().to_owned(), change.kind, None, None),
         };
         self.sql

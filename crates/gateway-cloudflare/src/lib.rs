@@ -25,9 +25,9 @@ use metis_gateway_contract::platform::Platform;
 use metis_gateway_db::{Component, MigrateError, Sql};
 use metis_gateway_db_d1::D1;
 use metis_gateway_stores::{
-    DriveSettings, DriveStoreError, LocalAccounts, LogSettings, Policy, SharedSettings,
-    SharedSettingsError, StoredCalendar, StoredChanges, StoredContacts, StoredDrive, StoredMail,
-    StoredOAuth, StoredSubscriptions,
+    AsciiSlugger, DriveSettings, DriveStoreError, LocalAccounts, LogSettings, Policy,
+    SharedSettings, SharedSettingsError, StoredCalendar, StoredChanges, StoredContacts,
+    StoredDrive, StoredMail, StoredOAuth, StoredSubscriptions,
 };
 use tower_service::Service as _;
 use tracing::level_filters::LevelFilter;
@@ -164,6 +164,7 @@ async fn assemble(env: &Env, context: Context) -> Result<Arc<Gateway>, StartErro
     Ok(Arc::new(Gateway {
         settings: config.settings.clone(),
         platform: platform.clone(),
+        slugger: Arc::new(AsciiSlugger),
         accounts: Arc::new(LocalAccounts::new(
             sql.clone(),
             Arc::new(Pbkdf2Hasher),

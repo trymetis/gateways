@@ -6,7 +6,7 @@ use crate::fakes::{
 };
 use crate::openapi::ApiDoc;
 
-const ROUTES: [(&str, &str); 84] = [
+const ROUTES: [(&str, &str); 88] = [
     ("get", "/v2/health"),
     ("get", "/v2/capabilities"),
     ("get", "/.well-known/oauth-authorization-server"),
@@ -78,6 +78,10 @@ const ROUTES: [(&str, &str); 84] = [
     ("delete", "/v2/calendar/events/{id}"),
     ("post", "/v2/calendar/events/{id}/respond"),
     ("post", "/v2/calendar/search"),
+    ("get", "/v2/calendar/groups"),
+    ("post", "/v2/calendar/groups"),
+    ("patch", "/v2/calendar/groups/{slug}"),
+    ("delete", "/v2/calendar/groups/{slug}"),
     ("get", "/v2/calendar/changes"),
     ("get", "/v2/contacts/cards"),
     ("post", "/v2/contacts/cards"),
@@ -142,6 +146,7 @@ fn the_router_serves_every_route() {
                 .replace("{id}", "x")
                 .replace("{aid}", "y")
                 .replace("{name}", "kiln")
+                .replace("{slug}", "kiln")
                 .replace("{n}", "1")
                 .replace("{file}", &crate::fonts::FONTS.inter.file);
             let answer = call(
@@ -167,6 +172,7 @@ fn resource_routes() -> Vec<(&'static str, String)> {
             (
                 *method,
                 path.replace("{id}", "x")
+                    .replace("{slug}", "x")
                     .replace("{aid}", "y")
                     .replace("{n}", "1"),
             )
@@ -199,7 +205,7 @@ fn every_resource_route_refuses_a_request_without_a_token() {
             answers.len(),
             answers.iter().filter(|(_, status)| *status != 401).count()
         ),
-        (56, 0),
+        (60, 0),
         "{answers:?}"
     );
 }
@@ -250,6 +256,7 @@ fn a_resource_not_served_has_no_routes() {
     let mut without_drive = crate::gateway::Gateway {
         settings: gateway.settings.clone(),
         platform: gateway.platform.clone(),
+        slugger: gateway.slugger.clone(),
         accounts: gateway.accounts.clone(),
         oauth: gateway.oauth.clone(),
         subscriptions: gateway.subscriptions.clone(),

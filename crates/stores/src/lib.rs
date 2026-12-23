@@ -9,6 +9,7 @@ mod mail;
 mod oauth;
 mod policy;
 mod settings;
+mod slugger;
 #[cfg(test)]
 mod studio;
 mod subscriptions;
@@ -27,4 +28,5 @@ pub use policy::{
     Throttle,
 };
 pub use settings::{DriveSettings, LogSettings, SharedSettings, SharedSettingsError};
+pub use slugger::AsciiSlugger;
 pub use subscriptions::StoredSubscriptions;

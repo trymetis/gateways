@@ -200,3 +200,41 @@ fn a_delivery_beside_a_failed_one_leaves_it_to_be_told() {
         Some(at("2026-03-04T12:00:00Z"))
     );
 }
+
+#[test]
+fn a_moved_event_reaches_watchers_of_the_calendar_and_of_both_its_groups() {
+    let (gateway, fakes) = gateway();
+    let (account, client) = signed_in_account(&fakes);
+    for name in ["every", "work", "family", "studio"] {
+        fakes.subscriptions.put(Subscription {
+            id: id(name),
+            client: client.clone(),
+            account: account.clone(),
+            target: SubscriptionTarget::Calendar((name != "every").then(|| id(name))),
+            url: id("https://metis.lanternworks.net/api/inbound/gateway"),
+            expires_at: at("2026-03-11T12:00:00Z"),
+            failing_since: None,
+        });
+    }
+    let moved = Change::Calendar(ItemChange {
+        id: id("event-9"),
+        kind: LocatedKind::Updated {
+            location: id("work"),
+            previous: id("family"),
+        },
+        at: at("2026-03-04T12:00:00Z"),
+    });
+    block_on(record(&gateway, &account, vec![moved])).unwrap();
+    fakes.platform.run_deferred();
+    let mut told: Vec<_> = fakes
+        .platform
+        .posts()
+        .iter()
+        .map(|request| {
+            let body: serde_json::Value = serde_json::from_slice(&request.body).unwrap();
+            body["subscription"].as_str().unwrap().to_owned()
+        })
+        .collect();
+    told.sort();
+    assert_eq!(told, ["every", "family", "work"]);
+}

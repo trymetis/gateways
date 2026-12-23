@@ -105,6 +105,8 @@ async fn drive(context: &Context, receiver: &Receiver) -> Result<(), Failure> {
 async fn calendar(context: &Context, receiver: &Receiver) -> Result<(), Failure> {
     let ana = &context.world.accounts[0];
     let id = subscribe(context, receiver, "calendar", &Value::Null).await?;
+    let one = subscribe(context, receiver, "calendar", &json!("primary")).await?;
+    let elsewhere = subscribe(context, receiver, "calendar", &json!("elsewhere")).await?;
     ana.api
         .post(
             "/v2/calendar/events",
@@ -116,7 +118,17 @@ async fn calendar(context: &Context, receiver: &Receiver) -> Result<(), Failure>
         )
         .await?
         .expect(StatusCode::CREATED)?;
-    check(context, receiver, &id, "calendar").await
+    check(context, receiver, &id, "calendar").await?;
+    check(context, receiver, &one, "calendar").await?;
+    holds(
+        "a subscription to another group hears nothing",
+        !receiver
+            .received
+            .lock()
+            .await
+            .iter()
+            .any(|notification| notification.body["subscription"] == elsewhere),
+    )
 }
 
 async fn contacts(context: &Context, receiver: &Receiver) -> Result<(), Failure> {

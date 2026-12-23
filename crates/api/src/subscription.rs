@@ -15,7 +15,7 @@ use utoipa::ToSchema;
 
 use crate::auth::ClientCaller;
 use crate::error::{ApiError, ErrorBody};
-use crate::extract::{JsonBody, Params, Segments, parsed};
+use crate::extract::{JsonBody, Params, Segments, checked, parsed};
 use crate::gateway::Gateway;
 use crate::token;
 use crate::wire::{FolderName, PageParams, ResourceName, list, next};
@@ -60,7 +60,8 @@ fn scope_of(target: &SubscriptionTarget) -> Option<String> {
             .ok()
             .and_then(|value| value.as_str().map(str::to_owned)),
         SubscriptionTarget::Drive(parent) => parent.as_ref().map(ToString::to_string),
-        SubscriptionTarget::Calendar | SubscriptionTarget::Contacts => None,
+        SubscriptionTarget::Calendar(group) => group.as_ref().map(ToString::to_string),
+        SubscriptionTarget::Contacts => None,
     }
 }
 
@@ -90,12 +91,12 @@ fn target(resource: Resource, scope: Option<String>) -> Result<SubscriptionTarge
             .map(|parent| parsed("scope", &parent))
             .transpose()
             .map(SubscriptionTarget::Drive),
-        (Resource::Calendar, None) => Ok(SubscriptionTarget::Calendar),
+        (Resource::Calendar, group) => group
+            .map(|group| checked("scope", group))
+            .transpose()
+            .map(SubscriptionTarget::Calendar),
         (Resource::Contacts, None) => Ok(SubscriptionTarget::Contacts),
-        (Resource::Calendar | Resource::Contacts, Some(_)) => Err(ApiError::invalid(
-            "scope",
-            "calendar and contacts take no scope",
-        )),
+        (Resource::Contacts, Some(_)) => Err(ApiError::invalid("scope", "contacts take no scope")),
     }
 }
 

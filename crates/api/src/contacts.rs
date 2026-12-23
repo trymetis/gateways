@@ -13,10 +13,11 @@ use metis_gateway_contract::address::EmailAddress;
 use metis_gateway_contract::calendar::TimeZoneName;
 use metis_gateway_contract::change::{Change, ChangeKind, ItemChange};
 use metis_gateway_contract::contacts::{
-    Contact, ContactCard, ContactTerm, Contacts, Group, GroupName, LabeledEmail, LabeledValue,
-    LookupEmails, Name, PostalAddress,
+    Contact, ContactCard, ContactTerm, Contacts, Group, LabeledEmail, LabeledValue, LookupEmails,
+    Name, PostalAddress,
 };
 use metis_gateway_contract::id::{AccountId, ContactId, GroupId};
+use metis_gateway_contract::name::ShortName;
 use metis_gateway_contract::search::parse_search;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -489,7 +490,7 @@ pub async fn create_group(
     Account(account): Account,
     JsonBody(body): JsonBody<GroupBody>,
 ) -> Result<(StatusCode, Json<GroupView>), ApiError> {
-    let name: GroupName = parsed("name", &body.name)?;
+    let name: ShortName = parsed("name", &body.name)?;
     let group = store.create_group(&account, name).await?;
     Ok((StatusCode::CREATED, Json(group.into())))
 }
@@ -515,7 +516,7 @@ pub async fn rename_group(
     JsonBody(body): JsonBody<GroupBody>,
 ) -> Result<Json<GroupView>, ApiError> {
     let id: GroupId = parsed("id", &id)?;
-    let name: GroupName = parsed("name", &body.name)?;
+    let name: ShortName = parsed("name", &body.name)?;
     Ok(Json(store.rename_group(&account, &id, name).await?.into()))
 }
 

@@ -10,6 +10,7 @@ use metis_gateway_contract::mail::Mail;
 use metis_gateway_contract::meta::Resource;
 use metis_gateway_contract::oauth::OAuthStore;
 use metis_gateway_contract::platform::Platform;
+use metis_gateway_contract::slug::Slugger;
 use metis_gateway_contract::subscription::SubscriptionStore;
 
 use crate::settings::Settings;
@@ -17,6 +18,7 @@ use crate::settings::Settings;
 pub struct Gateway {
     pub settings: Settings,
     pub platform: Arc<dyn Platform>,
+    pub slugger: Arc<dyn Slugger>,
     pub accounts: Arc<dyn Accounts>,
     pub oauth: Arc<dyn OAuthStore>,
     pub subscriptions: Arc<dyn SubscriptionStore>,

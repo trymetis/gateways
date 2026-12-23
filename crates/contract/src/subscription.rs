@@ -6,6 +6,7 @@ use crate::id::{AccountId, ClientId, EntryId, SubscriptionId};
 use crate::mail::Folder;
 use crate::meta::Resource;
 use crate::page::{Cursor, Limit, Page};
+use crate::slug::Slug;
 use crate::web::{HttpsOnly, WebUrl};
 
 pub const SUBSCRIPTION_DAYS: i64 = 7;
@@ -16,7 +17,7 @@ pub type SubscriptionUrl = WebUrl<HttpsOnly>;
 pub enum SubscriptionTarget {
     Mail(Folder),
     Drive(Option<EntryId>),
-    Calendar,
+    Calendar(Option<Slug>),
     Contacts,
 }
 
@@ -26,7 +27,7 @@ impl SubscriptionTarget {
         match self {
             Self::Mail(_) => Resource::Mail,
             Self::Drive(_) => Resource::Drive,
-            Self::Calendar => Resource::Calendar,
+            Self::Calendar(_) => Resource::Calendar,
             Self::Contacts => Resource::Contacts,
         }
     }

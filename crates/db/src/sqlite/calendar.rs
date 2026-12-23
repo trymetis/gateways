@@ -2,7 +2,7 @@ use crate::statements::CalendarStatements;
 
 pub const STATEMENTS: CalendarStatements = CalendarStatements {
     list: "SELECT seq, id, series, original_start, title, description, location, starts, ends,
-            status, recurrence, conference, created_at, updated_at, start_key
+            status, recurrence, conference, created_at, updated_at, start_key, group_slug
         FROM calendar_events
         WHERE account = ?1
             AND ((recurring = 0 AND series IS NULL AND start_key < ?3 AND end_key > ?2)
@@ -13,7 +13,7 @@ pub const STATEMENTS: CalendarStatements = CalendarStatements {
             AND (start_key > ?4 OR (start_key = ?4 AND seq > ?5))
         ORDER BY start_key, seq LIMIT ?6",
     get: "SELECT seq, id, series, original_start, title, description, location, starts, ends,
-            status, recurrence, conference, created_at, updated_at, start_key
+            status, recurrence, conference, created_at, updated_at, start_key, group_slug
         FROM calendar_events WHERE account = ?1 AND id = ?2",
     attendees: "SELECT event, email, name, optional, response, organizer
         FROM calendar_attendees WHERE account = ?1 AND event = ?2 ORDER BY position",
@@ -22,15 +22,17 @@ pub const STATEMENTS: CalendarStatements = CalendarStatements {
         WHERE account = ?1 AND event IN (SELECT value FROM json_each(?2))
         ORDER BY event, position",
     override_of: "SELECT seq, id, series, original_start, title, description, location, starts,
-            ends, status, recurrence, conference, created_at, updated_at, start_key
+            ends, status, recurrence, conference, created_at, updated_at, start_key, group_slug
         FROM calendar_events WHERE account = ?1 AND series = ?2 AND original_key = ?3",
     overrides: "SELECT series, original_start FROM calendar_events
         WHERE account = ?1 AND series IN (SELECT value FROM json_each(?2))",
     insert: "INSERT INTO calendar_events (account, id, series, original_start, original_key,
             title, description, location, starts, ends, start_key, end_key, status, recurrence,
-            recurring, conference, created_at, updated_at, search_attendees, search_organizer)
+            recurring, conference, created_at, updated_at, search_attendees, search_organizer,
+            group_slug)
         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18,
-            ?19, ?20)",
+            ?19, ?20,
+            (SELECT slug FROM calendar_groups WHERE account = ?1 AND slug = ?21))",
     insert_attendee: "INSERT INTO calendar_attendees
             (account, event, position, email, name, optional, response, organizer)
         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
@@ -38,7 +40,8 @@ pub const STATEMENTS: CalendarStatements = CalendarStatements {
             title = ?6, description = ?7, location = ?8, starts = ?9, ends = ?10,
             start_key = ?11, end_key = ?12, status = ?13, recurrence = ?14, recurring = ?15,
             conference = ?16, created_at = ?17, updated_at = ?18, search_attendees = ?19,
-            search_organizer = ?20
+            search_organizer = ?20,
+            group_slug = (SELECT slug FROM calendar_groups WHERE account = ?1 AND slug = ?21)
         WHERE account = ?1 AND id = ?2",
     delete_attendees: "DELETE FROM calendar_attendees WHERE account = ?1 AND event = ?2",
     delete_series_attendees: "DELETE FROM calendar_attendees
@@ -53,6 +56,25 @@ pub const STATEMENTS: CalendarStatements = CalendarStatements {
         WHERE account = ?1 AND id = ?2 AND EXISTS (
             SELECT 1 FROM calendar_attendees WHERE account = ?1 AND event = ?2 AND lower(email) = lower(?4)
         )",
+    move_overrides: "UPDATE calendar_events SET group_slug = (
+            SELECT group_slug FROM calendar_events WHERE account = ?1 AND id = ?2
+        )
+        WHERE account = ?1 AND series = ?2",
+    groups: "SELECT slug, name, color FROM calendar_groups WHERE account = ?1 ORDER BY name, slug",
+    group: "SELECT slug, name, color FROM calendar_groups WHERE account = ?1 AND slug = ?2",
+    insert_group: "INSERT INTO calendar_groups (account, slug, name, color)
+        VALUES (?1, ?2, ?3, ?4)",
+    update_group: "UPDATE calendar_groups SET name = ?3, color = ?4
+        WHERE account = ?1 AND slug = ?2",
+    write_primary: "INSERT INTO calendar_groups (account, slug, name, color)
+        VALUES (?1, ?2, ?3, ?4)
+        ON CONFLICT (account, slug) DO UPDATE SET name = excluded.name, color = excluded.color",
+    group_events: "SELECT id FROM calendar_events
+        WHERE account = ?1 AND group_slug = ?2 ORDER BY seq",
+    clear_group: "UPDATE calendar_events SET group_slug = NULL, updated_at = ?3
+        WHERE account = ?1 AND group_slug = ?2",
+    delete_group: "DELETE FROM calendar_groups WHERE account = ?1 AND slug = ?2",
+    purge_groups: "DELETE FROM calendar_groups WHERE account = ?1",
     purge_attendees: "DELETE FROM calendar_attendees WHERE account = ?1",
     purge: "DELETE FROM calendar_events WHERE account = ?1",
 };

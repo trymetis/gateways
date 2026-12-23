@@ -18,6 +18,7 @@ metis-gateway-contract.workspace = true
 metis-gateway-db.workspace = true
 metis-gateway-macros.workspace = true
 sha2.workspace = true
+slug = "0.1.6"
 thiserror.workspace = true
 tracing.workspace = true
 uuid.workspace = true

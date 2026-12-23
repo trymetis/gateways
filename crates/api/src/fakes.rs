@@ -18,13 +18,12 @@ use metis_gateway_contract::address::{Domain, EmailAddress};
 use metis_gateway_contract::backend::BackendError;
 use metis_gateway_contract::body::{Blob, Body};
 use metis_gateway_contract::calendar::{
-    Attendee, AttendeeResponse, Calendar, CalendarError, CalendarTerm, Event, EventDraft,
-    EventPatch, EventTime, Reply, SeriesRef,
+    Attendee, AttendeeResponse, Calendar, CalendarError, CalendarTerm, Color, Event, EventDraft,
+    EventGroup, EventPatch, EventTime, PRIMARY_GROUP, Reply, SeriesRef,
 };
 use metis_gateway_contract::change::{Change, ChangeLog, ChangeLogError, ItemChange, LocatedKind};
 use metis_gateway_contract::contacts::{
-    Contact, ContactCard, ContactTerm, Contacts, ContactsError, ETag, Group, GroupName,
-    LookupEmails,
+    Contact, ContactCard, ContactTerm, Contacts, ContactsError, ETag, Group, LookupEmails,
 };
 use metis_gateway_contract::drive::{
     CompletedPart, DownloadTarget, Drive, DriveError, DriveTerm, Entry, EntryKind, EntryLocation,
@@ -41,6 +40,7 @@ use metis_gateway_contract::mail::{
     ThreadSummary, parse_mail,
 };
 use metis_gateway_contract::meta::Resource;
+use metis_gateway_contract::name::ShortName;
 use metis_gateway_contract::oauth::{
     Access, AuthorizationCode, Client, ClientAccess, ClientToken, Grant, OAuthStore,
     OAuthStoreError, REFRESH_GRACE_SECONDS, Refreshed, ScopeSet, TokenHash, TokenPair,
@@ -50,6 +50,7 @@ use metis_gateway_contract::platform::{
     OutboundRequest, OutboundResponse, Platform, PlatformError, Task,
 };
 use metis_gateway_contract::search::SearchQuery;
+use metis_gateway_contract::slug::{Slug, SlugError, Slugger};
 use metis_gateway_contract::subscription::{
     Subscription, SubscriptionError, SubscriptionStore, SubscriptionTarget,
 };
@@ -1499,9 +1500,19 @@ impl Mail for FakeMail {
     }
 }
 
+#[derive(Debug)]
+struct FakeSlugger;
+
+impl Slugger for FakeSlugger {
+    fn slug(&self, name: &ShortName) -> Result<Slug, SlugError> {
+        name.as_str().to_lowercase().replace(' ', "-").try_into()
+    }
+}
+
 #[derive(Debug, Default)]
 struct CalendarState {
     events: Vec<(AccountId, Event)>,
+    groups: Vec<(AccountId, EventGroup)>,
     unmatched: Vec<EventId>,
     next: u32,
 }
@@ -1631,6 +1642,9 @@ impl Calendar for FakeCalendar {
             apply(&mut details.description, patch.description);
             apply(&mut details.location, patch.location);
             apply(&mut details.conference, patch.conference);
+            if let Some(group) = patch.group {
+                details.group = group;
+            }
             if let Some(start) = patch.start {
                 details.start = start;
             }
@@ -1707,6 +1721,87 @@ impl Calendar for FakeCalendar {
                 .filter(|event| !unmatched.contains(&event.id))
                 .collect(),
         ))
+    }
+
+    async fn groups(&self, account: &AccountId) -> Result<Vec<EventGroup>, CalendarError> {
+        let primary = EventGroup {
+            slug: id(PRIMARY_GROUP),
+            name: id("Primary"),
+            color: None,
+        };
+        Ok(self.with(|state| {
+            let others = state
+                .groups
+                .iter()
+                .filter(|(owner, _)| owner == account)
+                .map(|(_, group)| group.clone());
+            std::iter::once(primary).chain(others).collect()
+        }))
+    }
+
+    async fn create_group(
+        &self,
+        account: &AccountId,
+        group: EventGroup,
+    ) -> Result<(), CalendarError> {
+        self.with(|state| {
+            let known = state
+                .groups
+                .iter()
+                .any(|(owner, known)| owner == account && known.slug == group.slug);
+            if known || EventGroup::is_primary(&group.slug) {
+                return Err(CalendarError::GroupTaken);
+            }
+            state.groups.push((account.clone(), group));
+            Ok(())
+        })
+    }
+
+    async fn update_group(
+        &self,
+        account: &AccountId,
+        slug: &Slug,
+        name: Option<ShortName>,
+        color: Edit<Color>,
+    ) -> Result<EventGroup, CalendarError> {
+        self.with(|state| {
+            let (_, group) = state
+                .groups
+                .iter_mut()
+                .find(|(owner, group)| owner == account && &group.slug == slug)
+                .ok_or(CalendarError::GroupNotFound)?;
+            if let Some(name) = name {
+                group.name = name;
+            }
+            apply(&mut group.color, color);
+            Ok(group.clone())
+        })
+    }
+
+    async fn delete_group(
+        &self,
+        account: &AccountId,
+        slug: &Slug,
+    ) -> Result<Vec<EventId>, CalendarError> {
+        if EventGroup::is_primary(slug) {
+            return Err(CalendarError::PrimaryGroup);
+        }
+        self.with(|state| {
+            let index = state
+                .groups
+                .iter()
+                .position(|(owner, group)| owner == account && &group.slug == slug)
+                .ok_or(CalendarError::GroupNotFound)?;
+            state.groups.remove(index);
+            let mut moved = Vec::new();
+            for (owner, event) in &mut state.events {
+                if owner == account && &event.details.group == slug {
+                    event.details.group = id(PRIMARY_GROUP);
+                    moved.push(event.id.clone());
+                }
+            }
+            Ok(moved)
+        })
     }
 
     async fn purge(&self, account: &AccountId) -> Result<(), CalendarError> {
@@ -1868,7 +1963,7 @@ impl Contacts for FakeContacts {
     async fn create_group(
         &self,
         account: &AccountId,
-        name: GroupName,
+        name: ShortName,
     ) -> Result<Group, ContactsError> {
         self.with(|state| {
             if state
@@ -1892,7 +1987,7 @@ impl Contacts for FakeContacts {
         &self,
         account: &AccountId,
         wanted: &GroupId,
-        name: GroupName,
+        name: ShortName,
     ) -> Result<Group, ContactsError> {
         self.with(|state| {
             let (_, group) = state
@@ -2162,6 +2257,7 @@ pub fn gateway() -> (Arc<Gateway>, Fakes) {
     let gateway = Arc::new(Gateway {
         settings: settings(),
         platform: fakes.platform.clone(),
+        slugger: Arc::new(FakeSlugger),
         accounts: fakes.accounts.clone(),
         oauth: fakes.oauth.clone(),
         subscriptions: fakes.subscriptions.clone(),

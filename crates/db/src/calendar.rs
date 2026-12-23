@@ -3,13 +3,16 @@ use std::collections::HashMap;
 use jiff::{SignedDuration, Timestamp};
 use metis_gateway_contract::address::EmailAddress;
 use metis_gateway_contract::calendar::{
-    Attendee, AttendeeResponse, CalendarError, CalendarTerm, DateTimeValue, Event, EventDetails,
-    EventDraft, EventPatch, EventTime, Invitee, Reply, SeriesRef,
+    Attendee, AttendeeResponse, CalendarError, CalendarTerm, Color, DateTimeValue, Event,
+    EventDetails, EventDraft, EventGroup, EventPatch, EventTime, Invitee, PRIMARY_GROUP, Reply,
+    SeriesRef,
 };
 use metis_gateway_contract::edit::Edit;
 use metis_gateway_contract::id::{AccountId, EventId};
+use metis_gateway_contract::name::ShortName;
 use metis_gateway_contract::page::{Cursor, Limit, Page};
 use metis_gateway_contract::search::SearchQuery;
+use metis_gateway_contract::slug::Slug;
 
 use crate::cursor::{self, Start};
 use crate::database::{DatabaseError, Row, Statement, Value};
@@ -18,6 +21,7 @@ use crate::search;
 use crate::sql::{Sql, first, json_list, search_failed};
 use crate::statements::{After, Range};
 
+const PRIMARY_NAME: &str = "Primary";
 const DATE_MARGIN: SignedDuration = SignedDuration::from_hours(14);
 
 #[derive(Debug, Clone, Copy)]
@@ -88,6 +92,11 @@ fn event(row: &Row, people: Vec<Attendee>) -> Result<Event, DatabaseError> {
         id: stored(row.text(1)?, "an event id")?,
         details: EventDetails {
             series,
+            group: stored(
+                row.optional_text(15)?
+                    .unwrap_or_else(|| PRIMARY_GROUP.to_owned()),
+                "a group slug",
+            )?,
             title: row.text(4)?,
             description: row.optional_text(5)?,
             location: row.optional_text(6)?,
@@ -151,6 +160,11 @@ fn event_params(account: &AccountId, event: &Event) -> Result<Vec<Value>, Databa
         Value::from(event.updated_at),
         Value::from(attendee_text),
         Value::from(organizer_text),
+        Value::from(
+            Some(&details.group)
+                .filter(|slug| !EventGroup::is_primary(slug))
+                .map(Slug::as_str),
+        ),
     ])
 }
 
@@ -220,7 +234,48 @@ fn apply<T>(slot: &mut Option<T>, edit: Edit<T>) {
     }
 }
 
+fn group(row: &Row) -> Result<EventGroup, DatabaseError> {
+    Ok(EventGroup {
+        slug: stored(row.text(0)?, "a group slug")?,
+        name: stored(row.text(1)?, "a group name")?,
+        color: row
+            .optional_text(2)?
+            .map(|color| stored(color, "a color"))
+            .transpose()?,
+    })
+}
+
+fn primary() -> Result<EventGroup, DatabaseError> {
+    Ok(EventGroup {
+        slug: stored(PRIMARY_GROUP.to_owned(), "a group slug")?,
+        name: stored(PRIMARY_NAME.to_owned(), "a group name")?,
+        color: None,
+    })
+}
+
+fn taken(error: DatabaseError) -> CalendarError {
+    match error {
+        DatabaseError::Constraint => CalendarError::GroupTaken,
+        error => error.into(),
+    }
+}
+
 impl SqlCalendar<'_> {
+    async fn group(&self, account: &AccountId, slug: &Slug) -> Result<EventGroup, CalendarError> {
+        let rows = self
+            .sql
+            .query(
+                self.sql.statements().calendar.group,
+                vec![Value::from(account.as_str()), Value::from(slug.as_str())],
+            )
+            .await?;
+        match first(rows) {
+            Some(row) => Ok(group(&row)?),
+            None if EventGroup::is_primary(slug) => Ok(primary()?),
+            None => Err(CalendarError::GroupNotFound),
+        }
+    }
+
     async fn people(
         &self,
         account: &AccountId,
@@ -396,6 +451,15 @@ impl SqlCalendar<'_> {
             account,
             event,
         )?);
+        if replace {
+            batch.push(Statement::new(
+                statements.move_overrides,
+                vec![
+                    Value::from(account.as_str()),
+                    Value::from(event.id.as_str()),
+                ],
+            ));
+        }
         self.sql.batch(batch).await?;
         Ok(())
     }
@@ -407,6 +471,7 @@ impl SqlCalendar<'_> {
         draft: EventDraft,
         now: Timestamp,
     ) -> Result<Event, CalendarError> {
+        self.group(account, &draft.details.group).await?;
         let created = Event {
             id: id.clone(),
             details: draft.details,
@@ -440,6 +505,9 @@ impl SqlCalendar<'_> {
         apply(&mut details.description, patch.description);
         apply(&mut details.location, patch.location);
         apply(&mut details.conference, patch.conference);
+        if let Some(slug) = patch.group {
+            details.group = self.group(account, &slug).await?.slug;
+        }
         if let Some(start) = patch.start {
             details.start = start;
         }
@@ -562,6 +630,117 @@ impl SqlCalendar<'_> {
         self.paged(account, rows, limit).await
     }
 
+    pub async fn groups(&self, account: &AccountId) -> Result<Vec<EventGroup>, CalendarError> {
+        let rows = self
+            .sql
+            .query(
+                self.sql.statements().calendar.groups,
+                vec![Value::from(account.as_str())],
+            )
+            .await?;
+        let (mut groups, others) = rows
+            .iter()
+            .map(group)
+            .collect::<Result<Vec<_>, _>>()?
+            .into_iter()
+            .partition::<Vec<_>, _>(|group| EventGroup::is_primary(&group.slug));
+        if groups.is_empty() {
+            groups.push(primary()?);
+        }
+        groups.extend(others);
+        Ok(groups)
+    }
+
+    async fn write_group(
+        &self,
+        sql: &'static str,
+        account: &AccountId,
+        group: &EventGroup,
+    ) -> Result<u64, CalendarError> {
+        self.sql
+            .execute(
+                sql,
+                vec![
+                    Value::from(account.as_str()),
+                    Value::from(group.slug.as_str()),
+                    Value::from(group.name.as_str()),
+                    Value::from(group.color.as_ref().map(Color::as_str)),
+                ],
+            )
+            .await
+            .map_err(taken)
+    }
+
+    pub async fn create_group(
+        &self,
+        account: &AccountId,
+        group: EventGroup,
+    ) -> Result<(), CalendarError> {
+        if EventGroup::is_primary(&group.slug) {
+            return Err(CalendarError::GroupTaken);
+        }
+        let sql = self.sql.statements().calendar.insert_group;
+        self.write_group(sql, account, &group).await?;
+        Ok(())
+    }
+
+    pub async fn update_group(
+        &self,
+        account: &AccountId,
+        slug: &Slug,
+        name: Option<ShortName>,
+        color: Edit<Color>,
+    ) -> Result<EventGroup, CalendarError> {
+        let mut updated = self.group(account, slug).await?;
+        if let Some(name) = name {
+            updated.name = name;
+        }
+        apply(&mut updated.color, color);
+        let statements = &self.sql.statements().calendar;
+        let sql = if EventGroup::is_primary(slug) {
+            statements.write_primary
+        } else {
+            statements.update_group
+        };
+        if self.write_group(sql, account, &updated).await? == 0 {
+            return Err(CalendarError::GroupNotFound);
+        }
+        Ok(updated)
+    }
+
+    pub async fn delete_group(
+        &self,
+        account: &AccountId,
+        slug: &Slug,
+        now: Timestamp,
+    ) -> Result<Vec<EventId>, CalendarError> {
+        if EventGroup::is_primary(slug) {
+            return Err(CalendarError::PrimaryGroup);
+        }
+        let statements = &self.sql.statements().calendar;
+        let group = || vec![Value::from(account.as_str()), Value::from(slug.as_str())];
+        let events = self
+            .sql
+            .query(statements.group_events, group())
+            .await?
+            .iter()
+            .map(|row| stored(row.text(0)?, "an event id"))
+            .collect::<Result<_, DatabaseError>>()?;
+        let mut clearing = group();
+        clearing.push(Value::from(now));
+        let changed = self
+            .sql
+            .batch(vec![
+                Statement::new(statements.delete_group, group()),
+                Statement::new(statements.clear_group, clearing),
+            ])
+            .await?;
+        if changed.first().copied().unwrap_or(0) == 0 {
+            return Err(CalendarError::GroupNotFound);
+        }
+        Ok(events)
+    }
+
     pub async fn purge(&self, account: &AccountId) -> Result<(), CalendarError> {
         let statements = &self.sql.statements().calendar;
         self.sql
@@ -570,6 +749,7 @@ impl SqlCalendar<'_> {
                     statements.purge_attendees,
                     vec![Value::from(account.as_str())],
                 ),
+                Statement::new(statements.purge_groups, vec![Value::from(account.as_str())]),
                 Statement::new(statements.purge, vec![Value::from(account.as_str())]),
             ])
             .await?;

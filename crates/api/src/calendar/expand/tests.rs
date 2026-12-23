@@ -17,6 +17,7 @@ fn lisbon(local: &str) -> EventTime {
 fn details(start: EventTime, end: EventTime, recurrence: &[&str]) -> EventDetails {
     EventDetails {
         series: None,
+        group: id("work"),
         title: "Kiln firing".to_owned(),
         description: None,
         location: None,

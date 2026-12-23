@@ -158,6 +158,17 @@ pub struct EntryChangeItem {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct EventChangeItem {
+    pub id: String,
+    pub kind: ChangeKindName,
+    #[schema(value_type = String, format = DateTime)]
+    pub at: jiff::Timestamp,
+    pub group: String,
+    pub previous_group: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
 pub struct ItemChangeItem {
     pub id: String,
     pub kind: ChangeKindName,
@@ -170,6 +181,7 @@ pub struct ItemChangeItem {
 pub enum ChangeItem {
     Message(MessageChangeItem),
     Entry(EntryChangeItem),
+    Event(EventChangeItem),
     Item(ItemChangeItem),
 }
 
@@ -179,6 +191,7 @@ impl ChangeItem {
         match self {
             Self::Message(item) => item.at,
             Self::Entry(item) => item.at,
+            Self::Event(item) => item.at,
             Self::Item(item) => item.at,
         }
     }
@@ -229,7 +242,16 @@ impl From<&Change> for ChangeItem {
                     previous_parent: previous.map(String::from),
                 })
             }
-            Change::Calendar(change) => plain(change),
+            Change::Calendar(change) => {
+                let (kind, group, previous) = located(&change.kind);
+                Self::Event(EventChangeItem {
+                    id: change.id.to_string(),
+                    kind,
+                    at: change.at,
+                    group: group.into(),
+                    previous_group: previous.into(),
+                })
+            }
             Change::Contacts(change) => plain(change),
         }
     }

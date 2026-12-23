@@ -10,6 +10,7 @@ pub const MIGRATION: Migration = Migration::new(
             account TEXT NOT NULL,
             id TEXT NOT NULL,
             series TEXT,
+            group_slug TEXT,
             original_start TEXT,
             original_key INTEGER,
             title TEXT NOT NULL,
@@ -31,6 +32,14 @@ pub const MIGRATION: Migration = Migration::new(
         ) STRICT",
         "CREATE INDEX calendar_events_start ON calendar_events (account, start_key, seq)",
         "CREATE INDEX calendar_events_series ON calendar_events (account, series, original_key)",
+        "CREATE INDEX calendar_events_group ON calendar_events (account, group_slug)",
+        "CREATE TABLE calendar_groups (
+            account TEXT NOT NULL,
+            slug TEXT NOT NULL,
+            name TEXT NOT NULL,
+            color TEXT,
+            PRIMARY KEY (account, slug)
+        ) STRICT",
         "CREATE TABLE calendar_attendees (
             account TEXT NOT NULL,
             event TEXT NOT NULL,

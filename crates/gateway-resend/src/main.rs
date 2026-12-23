@@ -18,7 +18,7 @@ use metis_gateway_contract::oauth::TokenHash;
 use metis_gateway_contract::platform::Platform;
 use metis_gateway_db::{Component, MigrateError, Sql};
 use metis_gateway_stores::{
-    DriveSettings, DriveStoreError, LocalAccounts, LogSettings, SharedSettings,
+    AsciiSlugger, DriveSettings, DriveStoreError, LocalAccounts, LogSettings, SharedSettings,
     SharedSettingsError, StoredCalendar, StoredChanges, StoredContacts, StoredDrive, StoredMail,
     StoredOAuth, StoredSubscriptions,
 };
@@ -136,6 +136,7 @@ async fn run(vars: HashMap<String, String>) -> Result<(), StartError> {
     let gateway = Arc::new(Gateway {
         settings,
         platform: platform.clone(),
+        slugger: Arc::new(AsciiSlugger),
         accounts: Arc::new(LocalAccounts::new(
             sql.clone(),
             Arc::new(Argon2Hasher),

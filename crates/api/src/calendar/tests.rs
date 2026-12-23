@@ -3,6 +3,7 @@ use metis_gateway_contract::calendar::{
     Attendee, Calendar, DateTimeAt, DateTimeValue, EventDetails, EventDraft, EventStatus,
     EventTime, Invitee,
 };
+use metis_gateway_contract::change::{Change, LocatedKind};
 use serde_json::json;
 
 use crate::fakes::{ACCOUNT_TOKEN, Fakes, call, gateway, id, json_request, signed_in_account};
@@ -23,6 +24,7 @@ fn weekly(fakes: &Fakes, account: &metis_gateway_contract::id::AccountId) -> Str
         EventDraft {
             details: EventDetails {
                 series: None,
+                group: id("primary"),
                 title: "Kiln firing".to_owned(),
                 description: None,
                 location: Some("Studio 2".to_owned()),
@@ -460,5 +462,182 @@ fn an_event_that_ends_before_it_starts_or_mixes_days_and_times_is_refused() {
     assert_eq!(
         (created, patched.status.as_u16()),
         ([400, 400, 400, 201], 400)
+    );
+}
+
+fn group(gateway: &std::sync::Arc<crate::gateway::Gateway>, name: &str) -> String {
+    let body = json!({ "name": name });
+    let created = answer(gateway, "POST", "/v2/calendar/groups", Some(&body)).json();
+    created["slug"].as_str().unwrap().to_owned()
+}
+
+#[test]
+fn a_group_keeps_its_slug_when_its_name_changes() {
+    let (gateway, _, _) = setup();
+    let family = group(&gateway, "Family");
+    let path = format!("/v2/calendar/groups/{family}");
+    let change = json!({"name": "Relatives", "color": "#3F8f6B"});
+    let changed = answer(&gateway, "PATCH", &path, Some(&change)).json();
+    let relatives = json!({"slug": "family", "name": "Relatives", "color": "#3f8f6b"});
+    let primary = json!({"slug": "primary", "name": "Primary", "color": null});
+    let listed = answer(&gateway, "GET", "/v2/calendar/groups", None).json();
+    assert_eq!(
+        (changed, listed),
+        (
+            relatives.clone(),
+            json!({"items": [primary, relatives], "next": null})
+        )
+    );
+}
+
+#[test]
+fn a_refused_group_says_why() {
+    let (gateway, _, _) = setup();
+    let created = [
+        ("Family", json!(null)),
+        ("FAMILY", json!(null)),
+        ("Primary", json!(null)),
+        ("!!!", json!(null)),
+        (" ", json!(null)),
+        ("Work", json!("green")),
+        ("Work", json!("#3f8")),
+    ]
+    .map(|(name, color)| {
+        let body = json!({ "name": name, "color": color });
+        answer(&gateway, "POST", "/v2/calendar/groups", Some(&body))
+            .status
+            .as_u16()
+    });
+    let deleted = ["primary", "work"].map(|slug| {
+        let path = format!("/v2/calendar/groups/{slug}");
+        answer(&gateway, "DELETE", &path, None).status.as_u16()
+    });
+    assert_eq!(
+        (created, deleted),
+        ([201, 409, 409, 400, 400, 400, 400], [409, 404])
+    );
+}
+
+#[test]
+fn an_event_is_in_primary_unless_it_names_a_group() {
+    let (gateway, _, _) = setup();
+    let work = group(&gateway, "Work");
+    let groups = [json!(null), json!(work)].map(|group| {
+        let event = json!({
+            "title": "Kiln repair",
+            "start": {"date": "2026-03-05"},
+            "end": {"date": "2026-03-06"},
+            "group": group,
+        });
+        let created = answer(&gateway, "POST", "/v2/calendar/events", Some(&event));
+        created.json()["group"].clone()
+    });
+    assert_eq!(groups, ["primary", "work"]);
+}
+
+#[test]
+fn every_occurrence_moves_with_its_series_and_none_alone() {
+    let (gateway, fakes, series) = setup();
+    let to_work = json!({"group": group(&gateway, "Work")});
+    let alone = format!("/v2/calendar/events/{series}~20260311T093000Z");
+    let refused = answer(&gateway, "PATCH", &alone, Some(&to_work));
+    let stored = fakes.calendar.all().len();
+    let path = format!("/v2/calendar/events/{series}");
+    answer(&gateway, "PATCH", &path, Some(&to_work));
+    let listed = answer(&gateway, "GET", RANGE, None).json();
+    let groups: Vec<_> = listed["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|event| event["group"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        (refused.status.as_u16(), stored, groups),
+        (400, 1, vec!["work"; 3])
+    );
+}
+
+#[test]
+fn a_listing_and_a_search_cover_only_the_groups_asked_for() {
+    let (gateway, _, _) = setup();
+    for name in ["Work", "Family"] {
+        let event = json!({
+            "title": name,
+            "start": {"date": "2026-03-05"},
+            "end": {"date": "2026-03-06"},
+            "group": group(&gateway, name),
+        });
+        answer(&gateway, "POST", "/v2/calendar/events", Some(&event));
+    }
+    let titles = |answer: crate::fakes::Answer| {
+        let mut titles: Vec<_> = answer.json()["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|event| event["title"].as_str().unwrap().to_owned())
+            .collect();
+        titles.sort();
+        titles.dedup();
+        titles
+    };
+    let list = |groups: &str| {
+        let path = format!("{RANGE}{groups}");
+        titles(answer(&gateway, "GET", &path, None))
+    };
+    let search = json!({
+        "query": "kiln",
+        "timeZone": "Europe/Lisbon",
+        "from": "2026-03-01T00:00:00Z",
+        "to": "2026-03-20T00:00:00Z",
+        "group": ["primary", "family"],
+    });
+    let search = answer(&gateway, "POST", "/v2/calendar/search", Some(&search));
+    assert_eq!(
+        [
+            list(""),
+            list("&group=primary"),
+            list("&group=work&group=family"),
+            list("&group=studio"),
+            titles(search),
+        ],
+        [
+            vec!["Family", "Kiln firing", "Work"],
+            vec!["Kiln firing"],
+            vec!["Family", "Work"],
+            vec![],
+            vec!["Family", "Kiln firing"],
+        ]
+    );
+}
+
+#[test]
+fn deleting_a_group_records_its_events_back_in_primary() {
+    let (gateway, fakes, series) = setup();
+    let work = group(&gateway, "Work");
+    let path = format!("/v2/calendar/events/{series}");
+    answer(&gateway, "PATCH", &path, Some(&json!({ "group": work })));
+    answer(&gateway, "DELETE", "/v2/calendar/groups/work", None);
+    let kinds: Vec<_> = fakes
+        .changes
+        .all()
+        .into_iter()
+        .map(|change| match change {
+            Change::Calendar(change) => (change.id.to_string(), change.kind),
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    let moved = |location: &str, previous: &str| {
+        let (location, previous) = (id(location), id(previous));
+        (series.clone(), LocatedKind::Updated { location, previous })
+    };
+    assert_eq!(
+        (
+            kinds,
+            answer(&gateway, "GET", &path, None).json()["group"].clone()
+        ),
+        (
+            vec![moved("work", "primary"), moved("primary", "work")],
+            json!("primary")
+        )
     );
 }

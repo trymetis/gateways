@@ -55,7 +55,10 @@ fn targets(change: &Change) -> Vec<SubscriptionTarget> {
             .into_iter()
             .map(SubscriptionTarget::Drive)
             .collect(),
-        Change::Calendar(_) => vec![SubscriptionTarget::Calendar],
+        Change::Calendar(change) => std::iter::once(None)
+            .chain(pair(&change.kind).map(Some))
+            .map(SubscriptionTarget::Calendar)
+            .collect(),
         Change::Contacts(_) => vec![SubscriptionTarget::Contacts],
     };
     targets.dedup();

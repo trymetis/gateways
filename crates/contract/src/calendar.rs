@@ -11,10 +11,13 @@ use crate::backend::BackendError;
 use crate::checked::checked_string;
 use crate::edit::Edit;
 use crate::id::{AccountId, EventId};
+use crate::name::ShortName;
 use crate::page::{Cursor, Limit, Page};
 use crate::search::{SearchQuery, SearchText, search_rules};
+use crate::slug::Slug;
 
 pub const MAX_RECURRENCE_LINE_BYTES: usize = 1024;
+pub const PRIMARY_GROUP: &str = "primary";
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum CalendarValueError {
@@ -186,6 +189,7 @@ pub struct SeriesRef {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EventDetails {
     pub series: Option<SeriesRef>,
+    pub group: Slug,
     pub title: String,
     pub description: Option<String>,
     pub location: Option<String>,
@@ -223,6 +227,36 @@ pub struct EventPatch {
     pub recurrence: Option<Vec<RecurrenceLine>>,
     pub attendees: Option<Vec<Invitee>>,
     pub conference: Edit<Conference>,
+    pub group: Option<Slug>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("a color is # and six hexadecimal digits")]
+pub struct ColorError;
+
+fn normalize_color(mut value: String) -> Result<String, ColorError> {
+    let digits = value.strip_prefix('#').ok_or(ColorError)?;
+    if digits.len() != 6 || !digits.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err(ColorError);
+    }
+    value.make_ascii_lowercase();
+    Ok(value)
+}
+
+checked_string!(Color, ColorError, normalize_color);
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EventGroup {
+    pub slug: Slug,
+    pub name: ShortName,
+    pub color: Option<Color>,
+}
+
+impl EventGroup {
+    #[must_use]
+    pub fn is_primary(slug: &Slug) -> bool {
+        slug.as_str() == PRIMARY_GROUP
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -254,6 +288,12 @@ search_rules! {
 pub enum CalendarError {
     #[error("no event has that id")]
     NotFound,
+    #[error("no group has that slug")]
+    GroupNotFound,
+    #[error("a group with that slug exists")]
+    GroupTaken,
+    #[error("the primary group cannot be deleted")]
+    PrimaryGroup,
     #[error("the account is not invited to that event")]
     NotInvited,
     #[error(transparent)]
@@ -306,6 +346,24 @@ pub trait Calendar: Send + Sync {
         cursor: Option<Cursor>,
         limit: Limit,
     ) -> Result<Page<Event>, CalendarError>;
+    async fn groups(&self, account: &AccountId) -> Result<Vec<EventGroup>, CalendarError>;
+    async fn create_group(
+        &self,
+        account: &AccountId,
+        group: EventGroup,
+    ) -> Result<(), CalendarError>;
+    async fn update_group(
+        &self,
+        account: &AccountId,
+        slug: &Slug,
+        name: Option<ShortName>,
+        color: Edit<Color>,
+    ) -> Result<EventGroup, CalendarError>;
+    async fn delete_group(
+        &self,
+        account: &AccountId,
+        slug: &Slug,
+    ) -> Result<Vec<EventId>, CalendarError>;
     async fn purge(&self, account: &AccountId) -> Result<(), CalendarError>;
 }
 

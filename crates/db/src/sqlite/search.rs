@@ -85,7 +85,8 @@ pub fn render_with(search: &Search, text: Text) -> Statement {
         ),
         Target::Events => (
             "seq, id, series, original_start, title, description, location, starts, ends,
-                status, recurrence, conference, created_at, updated_at, start_key",
+                status, recurrence, conference, created_at, updated_at, start_key,
+                group_slug",
             "calendar_events",
             "start_key",
             false,

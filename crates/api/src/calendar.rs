@@ -13,14 +13,15 @@ use jiff::civil::Date;
 use metis_gateway_contract::address::EmailAddress;
 use metis_gateway_contract::calendar::{
     Attendee, AttendeeResponse, Calendar, CalendarError, CalendarTerm, Conference, ConferencePhone,
-    DateTimeAt, DateTimeValue, Event, EventDetails, EventDraft, EventPatch, EventStatus, EventTime,
-    Invitee, RecurrenceLine, Reply, SeriesRef, TimeZoneName,
+    DateTimeAt, DateTimeValue, Event, EventDetails, EventDraft, EventGroup, EventPatch,
+    EventStatus, EventTime, Invitee, PRIMARY_GROUP, RecurrenceLine, Reply, SeriesRef, TimeZoneName,
 };
-use metis_gateway_contract::change::{Change, ChangeKind, ItemChange};
+use metis_gateway_contract::change::{Change, ItemChange, LocatedKind};
 use metis_gateway_contract::edit::Edit;
 use metis_gateway_contract::id::{AccountId, EventId};
 use metis_gateway_contract::page::{Cursor, Limit, MAX_LIMIT, Page};
 use metis_gateway_contract::search::{SearchQuery, parse_search};
+use metis_gateway_contract::slug::Slug;
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 
@@ -210,6 +211,7 @@ pub struct SeriesView {
 pub struct EventView {
     pub id: String,
     pub series: Option<SeriesView>,
+    pub group: String,
     pub recurring: bool,
     pub title: String,
     pub description: Option<String>,
@@ -236,6 +238,7 @@ impl From<&Event> for EventView {
                 id: series.series.to_string(),
                 original_start: EventTimeView::from(&series.original_start),
             }),
+            group: details.group.to_string(),
             recurring: details.series.is_some() || !details.recurrence.is_empty(),
             title: details.title.clone(),
             description: details.description.clone(),
@@ -267,6 +270,16 @@ fn occurrence_view(series: &Event, occurrence: &expand::Occurrence) -> EventView
 }
 
 list!(EventList, EventView);
+
+fn keep(events: &mut Vec<Event>, groups: &[String]) {
+    if !groups.is_empty() {
+        events.retain(|event| {
+            groups
+                .iter()
+                .any(|slug| slug == event.details.group.as_str())
+        });
+    }
+}
 
 fn expanded(error: ExpandError) -> ApiError {
     ApiError::bad_request(error)
@@ -384,6 +397,8 @@ pub struct RangeParams {
     to: String,
     cursor: Option<String>,
     limit: Option<u16>,
+    #[serde(default)]
+    group: Vec<String>,
 }
 
 struct Range {
@@ -421,7 +436,7 @@ fn range(
     path = "/v2/calendar/events",
     params(RangeParams),
     responses(
-        (status = 200, description = "Events and occurrences in the range, by start", body = EventList),
+        (status = 200, description = "Events and occurrences in the range, by start; group limits them to the groups with those slugs", body = EventList),
         (status = 400, description = "The range or cursor is refused", body = ErrorBody),
     ),
     security(("account" = [])),
@@ -438,13 +453,14 @@ pub async fn list_events(
         params.cursor.as_deref(),
         params.limit,
     )?;
-    let events = drained(|cursor| async {
+    let mut events = drained(|cursor| async {
         store
             .list(&account, range.from, range.to, cursor, store_limit())
             .await
             .map_err(ApiError::from)
     })
     .await?;
+    keep(&mut events, &params.group);
     Ok(Json(expand_page(
         &events,
         &[],
@@ -466,6 +482,8 @@ pub struct CalendarSearchRequest {
     to: String,
     cursor: Option<String>,
     limit: Option<u16>,
+    #[serde(default)]
+    group: Vec<String>,
 }
 
 #[utoipa::path(
@@ -493,7 +511,7 @@ pub async fn search(
         request.cursor.as_deref(),
         request.limit,
     )?;
-    let events = drained(|cursor| {
+    let mut events = drained(|cursor| {
         let query = query.clone();
         async {
             store
@@ -503,6 +521,7 @@ pub async fn search(
         }
     })
     .await?;
+    keep(&mut events, &request.group);
     let repeating: Vec<EventId> = events
         .iter()
         .filter(|event| !event.details.recurrence.is_empty())
@@ -583,12 +602,33 @@ pub struct NewEvent {
     #[serde(default)]
     attendees: Vec<InviteeInput>,
     conference: Option<ConferenceView>,
+    group: Option<String>,
+}
+
+type Move = LocatedKind<Slug>;
+
+fn created(event: &Event) -> (EventId, Move) {
+    let place = event.details.group.clone();
+    (event.id.clone(), LocatedKind::Created(place))
+}
+
+fn updated(event: &Event, previous: Slug) -> (EventId, Move) {
+    let location = event.details.group.clone();
+    (
+        event.id.clone(),
+        LocatedKind::Updated { location, previous },
+    )
+}
+
+fn deleted(event: &Event) -> (EventId, Move) {
+    let place = event.details.group.clone();
+    (event.id.clone(), LocatedKind::Deleted(place))
 }
 
 async fn record(
     gateway: &Arc<Gateway>,
     account: &AccountId,
-    changes: Vec<(EventId, ChangeKind)>,
+    changes: Vec<(EventId, Move)>,
 ) -> Result<(), ApiError> {
     let at = gateway.platform.now();
     notify::record(
@@ -609,6 +649,7 @@ async fn record(
     responses(
         (status = 201, description = "The new event", body = EventView),
         (status = 400, description = "A value is refused", body = ErrorBody),
+        (status = 404, description = "No group has that slug", body = ErrorBody),
     ),
     security(("account" = [])),
     tag = "calendar"
@@ -619,8 +660,10 @@ pub async fn create_event(
     Account(account): Account,
     JsonBody(body): JsonBody<NewEvent>,
 ) -> Result<(StatusCode, Json<EventView>), ApiError> {
+    let group = body.group.unwrap_or_else(|| PRIMARY_GROUP.to_owned());
     let details = EventDetails {
         series: None,
+        group: checked("group", group)?,
         title: body.title,
         description: body.description,
         location: body.location,
@@ -644,12 +687,7 @@ pub async fn create_event(
             },
         )
         .await?;
-    record(
-        &gateway,
-        &account,
-        vec![(event.id.clone(), ChangeKind::Created)],
-    )
-    .await?;
+    record(&gateway, &account, vec![created(&event)]).await?;
     Ok((StatusCode::CREATED, Json(EventView::from(&event))))
 }
 
@@ -738,14 +776,9 @@ impl Subject {
             Self::Stored(event) => return Ok(event.id),
             Self::Occurrence(draft) => *draft,
         };
-        let created = store.create(account, draft).await?.id;
-        record(
-            gateway,
-            account,
-            vec![(created.clone(), ChangeKind::Created)],
-        )
-        .await?;
-        Ok(created)
+        let event = store.create(account, draft).await?;
+        record(gateway, account, vec![created(&event)]).await?;
+        Ok(event.id)
     }
 }
 
@@ -816,6 +849,7 @@ pub struct EventPatchInput {
     #[serde(default)]
     #[schema(value_type = Option<ConferenceView>)]
     conference: Field<ConferenceView>,
+    group: Option<String>,
 }
 
 fn edit<T>(field: Field<T>) -> Edit<T> {
@@ -844,6 +878,7 @@ fn patch_of(input: EventPatchInput) -> Result<EventPatch, ApiError> {
             Field::Null => Edit::Clear,
             Field::Value(conference) => Edit::Set(conference.into()),
         },
+        group: input.group.map(|slug| checked("group", slug)).transpose()?,
     })
 }
 
@@ -854,7 +889,8 @@ fn patch_of(input: EventPatchInput) -> Result<EventPatch, ApiError> {
     request_body = EventPatchInput,
     responses(
         (status = 200, description = "The event after the change; an occurrence becomes an override", body = EventView),
-        (status = 404, description = "No event has that id", body = ErrorBody),
+        (status = 400, description = "A value is refused, or an occurrence is moved without its series", body = ErrorBody),
+        (status = 404, description = "No event has that id, or no group has that slug", body = ErrorBody),
     ),
     security(("account" = [])),
     tag = "calendar"
@@ -868,6 +904,12 @@ pub async fn patch_event(
 ) -> Result<Json<EventView>, ApiError> {
     let patch = patch_of(input)?;
     let subject = subject(store.as_ref(), &account, &id).await?;
+    if patch.group.is_some() && subject.details().series.is_some() {
+        return Err(ApiError::invalid(
+            "group",
+            "an occurrence stays in its series' group",
+        ));
+    }
     if patch.recurrence.is_some() || patch.start.is_some() || patch.end.is_some() {
         let mut details = subject.details().clone();
         if let Some(recurrence) = &patch.recurrence {
@@ -882,15 +924,11 @@ pub async fn patch_event(
         checked_times(&details)?;
         checked_rules(&details)?;
     }
+    let previous = subject.details().group.clone();
     let id = subject.store(&gateway, store.as_ref(), &account).await?;
-    let updated = store.update(&account, &id, patch).await?;
-    record(
-        &gateway,
-        &account,
-        vec![(updated.id.clone(), ChangeKind::Updated)],
-    )
-    .await?;
-    Ok(Json(EventView::from(&updated)))
+    let event = store.update(&account, &id, patch).await?;
+    record(&gateway, &account, vec![updated(&event, previous)]).await?;
+    Ok(Json(EventView::from(&event)))
 }
 
 #[utoipa::path(
@@ -922,9 +960,7 @@ pub async fn delete_event(
                 None => None,
             };
             store.delete(&account, &id).await?;
-            std::iter::once((id, ChangeKind::Deleted))
-                .chain(excluded)
-                .collect()
+            std::iter::once(deleted(&event)).chain(excluded).collect()
         }
         Target::Occurrence { series, original } => {
             let changed = existing_override(store.as_ref(), &account, &series, original).await?;
@@ -932,11 +968,7 @@ pub async fn delete_event(
             if let Some(found) = &changed {
                 store.delete(&account, &found.id).await?;
             }
-            changed
-                .map(|found| (found.id, ChangeKind::Deleted))
-                .into_iter()
-                .chain(excluded)
-                .collect()
+            changed.iter().map(deleted).chain(excluded).collect()
         }
     };
     record(&gateway, &account, changes).await?;
@@ -948,7 +980,7 @@ async fn exclude(
     account: &AccountId,
     series: &Event,
     original: Original,
-) -> Result<Option<(EventId, ChangeKind)>, ApiError> {
+) -> Result<Option<(EventId, Move)>, ApiError> {
     if !matches!(
         expand::occurrence_at(&series.details, original),
         Ok(Some(_))
@@ -962,7 +994,7 @@ async fn exclude(
         ..EventPatch::default()
     };
     store.update(account, &series.id, patch).await?;
-    Ok(Some((series.id.clone(), ChangeKind::Updated)))
+    Ok(Some(updated(series, series.details.group.clone())))
 }
 
 #[derive(Debug, Clone, Copy, Deserialize, ToSchema)]
@@ -1007,6 +1039,7 @@ pub async fn respond(
     {
         return Err(CalendarError::NotInvited.into());
     }
+    let place = subject.details().group.clone();
     let id = subject.store(&gateway, store.as_ref(), &account).await?;
     let reply = match body.response {
         ReplyName::Accepted => Reply::Accepted,
@@ -1014,7 +1047,157 @@ pub async fn respond(
         ReplyName::Tentative => Reply::Tentative,
     };
     store.respond(&account, &id, &me, reply).await?;
-    record(&gateway, &account, vec![(id, ChangeKind::Updated)]).await?;
+    let change = LocatedKind::Updated {
+        location: place.clone(),
+        previous: place,
+    };
+    record(&gateway, &account, vec![(id, change)]).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct EventGroupView {
+    pub slug: String,
+    pub name: String,
+    pub color: Option<String>,
+}
+
+impl From<EventGroup> for EventGroupView {
+    fn from(group: EventGroup) -> Self {
+        Self {
+            slug: group.slug.into(),
+            name: group.name.into(),
+            color: group.color.map(Into::into),
+        }
+    }
+}
+
+list!(EventGroupList, EventGroupView);
+
+#[utoipa::path(
+    get,
+    path = "/v2/calendar/groups",
+    responses((status = 200, description = "Every group of events, primary first", body = EventGroupList)),
+    security(("account" = [])),
+    tag = "calendar"
+)]
+pub async fn groups(
+    State(store): State<Arc<dyn Calendar>>,
+    Account(account): Account,
+) -> Result<Json<EventGroupList>, ApiError> {
+    let groups = store.groups(&account).await?;
+    Ok(Json(EventGroupList {
+        items: groups.into_iter().map(EventGroupView::from).collect(),
+        next: None,
+    }))
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct NewEventGroup {
+    name: String,
+    color: Option<String>,
+}
+
+#[utoipa::path(
+    post,
+    path = "/v2/calendar/groups",
+    request_body = NewEventGroup,
+    responses(
+        (status = 201, description = "The new group, with the slug made from its name", body = EventGroupView),
+        (status = 400, description = "The color is refused, or the name makes no slug", body = ErrorBody),
+        (status = 409, description = "A group with that slug exists", body = ErrorBody),
+    ),
+    security(("account" = [])),
+    tag = "calendar"
+)]
+pub async fn create_group(
+    State(gateway): State<Arc<Gateway>>,
+    State(store): State<Arc<dyn Calendar>>,
+    Account(account): Account,
+    JsonBody(body): JsonBody<NewEventGroup>,
+) -> Result<(StatusCode, Json<EventGroupView>), ApiError> {
+    let name = checked("name", body.name)?;
+    let slug = gateway
+        .slugger
+        .slug(&name)
+        .map_err(|_| ApiError::invalid("name", "a group name needs a letter or a digit"))?;
+    let color = body
+        .color
+        .map(|color| checked("color", color))
+        .transpose()?;
+    let group = EventGroup { slug, name, color };
+    store.create_group(&account, group.clone()).await?;
+    Ok((StatusCode::CREATED, Json(group.into())))
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct EventGroupPatch {
+    name: Option<String>,
+    #[serde(default)]
+    #[schema(value_type = Option<String>)]
+    color: Field<String>,
+}
+
+#[utoipa::path(
+    patch,
+    path = "/v2/calendar/groups/{slug}",
+    params(("slug" = String, Path, description = "The group's slug, which no change of name alters")),
+    request_body = EventGroupPatch,
+    responses(
+        (status = 200, description = "The group after the change", body = EventGroupView),
+        (status = 400, description = "The name or color is refused", body = ErrorBody),
+        (status = 404, description = "No group has that slug", body = ErrorBody),
+    ),
+    security(("account" = [])),
+    tag = "calendar"
+)]
+pub async fn update_group(
+    State(store): State<Arc<dyn Calendar>>,
+    Account(account): Account,
+    Segments(slug): Segments<String>,
+    JsonBody(body): JsonBody<EventGroupPatch>,
+) -> Result<Json<EventGroupView>, ApiError> {
+    let slug = checked("slug", slug)?;
+    let name = body.name.map(|name| checked("name", name)).transpose()?;
+    let color = match body.color {
+        Field::Missing => Edit::Keep,
+        Field::Null => Edit::Clear,
+        Field::Value(color) => Edit::Set(checked("color", color)?),
+    };
+    let updated = store.update_group(&account, &slug, name, color).await?;
+    Ok(Json(updated.into()))
+}
+
+#[utoipa::path(
+    delete,
+    path = "/v2/calendar/groups/{slug}",
+    params(("slug" = String, Path, description = "The group's slug")),
+    responses(
+        (status = 204, description = "The group is deleted and its events are in primary"),
+        (status = 404, description = "No group has that slug", body = ErrorBody),
+        (status = 409, description = "The primary group cannot be deleted", body = ErrorBody),
+    ),
+    security(("account" = [])),
+    tag = "calendar"
+)]
+pub async fn delete_group(
+    State(gateway): State<Arc<Gateway>>,
+    State(store): State<Arc<dyn Calendar>>,
+    Account(account): Account,
+    Segments(slug): Segments<String>,
+) -> Result<StatusCode, ApiError> {
+    let previous: Slug = checked("slug", slug)?;
+    let location: Slug = checked("group", PRIMARY_GROUP.to_owned())?;
+    let changes = store
+        .delete_group(&account, &previous)
+        .await?
+        .into_iter()
+        .map(|event| {
+            let (location, previous) = (location.clone(), previous.clone());
+            (event, LocatedKind::Updated { location, previous })
+        })
+        .collect();
+    record(&gateway, &account, changes).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

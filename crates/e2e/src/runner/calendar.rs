@@ -273,6 +273,132 @@ async fn changed_occurrence(context: &Context) -> Result<(), Failure> {
     )
 }
 
+async fn groups(context: &Context) -> Result<(), Failure> {
+    let ana = &context.world.accounts[0];
+    let run = &context.world.run;
+    let route = "/v2/calendar/groups";
+    let work: Value = ana
+        .api
+        .post(route, &json!({ "name": "Work" }))
+        .await?
+        .expect(StatusCode::CREATED)?
+        .json()?;
+    equal("the slug made from a name", &work["slug"], &json!("work"))?;
+    let path = format!("{route}/work");
+    ana.api
+        .post(route, &json!({ "name": "WORK" }))
+        .await?
+        .expect(StatusCode::CONFLICT)?;
+    ana.api
+        .patch(&path, &json!({ "name": "Studio", "color": "#3f8f6b" }))
+        .await?
+        .expect(StatusCode::OK)?;
+    let found: Value = ana.api.get(route).await?.expect(StatusCode::OK)?.json()?;
+    equal(
+        "the calendar's groups",
+        &view::items(&found)?,
+        &vec![
+            json!({ "slug": "primary", "name": "Primary", "color": null }),
+            json!({ "slug": "work", "name": "Studio", "color": "#3f8f6b" }),
+        ],
+    )?;
+    let mut events = Vec::new();
+    for (title, group) in [("Glaze test", json!("work")), ("Kiln rent", Value::Null)] {
+        let created: Value = ana
+            .api
+            .post(
+                "/v2/calendar/events",
+                &json!({
+                    "title": format!("{title} {run}"),
+                    "start": at("2031-03-24T09:00:00"),
+                    "end": at("2031-03-24T10:00:00"),
+                    "recurrence": ["RRULE:FREQ=DAILY;COUNT=2"],
+                    "group": group,
+                }),
+            )
+            .await?
+            .expect(StatusCode::CREATED)?
+            .json()?;
+        events.push(view::string(&created, "/id")?);
+    }
+    for (group, expected) in [("work", &events[0]), ("primary", &events[1])] {
+        let found: Value = ana
+            .api
+            .get(&format!(
+                "/v2/calendar/events?from=2031-03-24T00:00:00Z&to=2031-03-26T00:00:00Z&group={group}"
+            ))
+            .await?
+            .expect(StatusCode::OK)?
+            .json()?;
+        let mut series: Vec<_> = view::items(&found)?
+            .iter()
+            .map(|event| event["series"]["id"].clone())
+            .collect();
+        series.dedup();
+        equal(
+            "the series listed in one group",
+            &series,
+            &vec![json!(expected)],
+        )?;
+    }
+    ana.api
+        .patch(
+            &format!("/v2/calendar/events/{}~20310325T090000Z", events[0]),
+            &json!({ "title": format!("Glaze recheck {run}") }),
+        )
+        .await?
+        .expect(StatusCode::OK)?;
+    for group in ["primary", "work"] {
+        ana.api
+            .patch(
+                &format!("/v2/calendar/events/{}", events[0]),
+                &json!({ "group": group }),
+            )
+            .await?
+            .expect(StatusCode::OK)?;
+        let groups: Vec<_> = listed(context, &events[0])
+            .await?
+            .iter()
+            .map(|event| event["group"].clone())
+            .collect();
+        equal(
+            "the group of each occurrence after its series moves",
+            &groups,
+            &vec![json!(group); 2],
+        )?;
+    }
+    ana.api
+        .delete(&path)
+        .await?
+        .expect(StatusCode::NO_CONTENT)?;
+    ana.api
+        .delete(&format!("{route}/primary"))
+        .await?
+        .expect(StatusCode::CONFLICT)?;
+    let groups: Vec<_> = listed(context, &events[0])
+        .await?
+        .iter()
+        .map(|event| event["group"].clone())
+        .collect();
+    equal(
+        "the group of each occurrence after its group is deleted",
+        &groups,
+        &vec![json!("primary"); 2],
+    )?;
+    let log: Value = ana
+        .api
+        .get(&format!("/v2/calendar/changes?since={}", context.started))
+        .await?
+        .expect(StatusCode::OK)?
+        .json()?;
+    holds(
+        "the change log records the event back in primary",
+        view::items(&log)?.iter().any(|item| {
+            item["id"] == events[0] && item["group"] == "primary" && item["previousGroup"] == "work"
+        }),
+    )
+}
+
 pub async fn run(context: &Context, report: &mut Report) {
     report.record(
         "calendar: an event is created, answered, found and deleted",
@@ -285,5 +411,9 @@ pub async fn run(context: &Context, report: &mut Report) {
     report.record(
         "calendar: one occurrence is moved, found and deleted alone",
         changed_occurrence(context).await,
+    );
+    report.record(
+        "calendar: a group holds events and gives them back to primary",
+        groups(context).await,
     );
 }

@@ -2,6 +2,7 @@ use jiff::Timestamp;
 use metis_gateway_contract::id::{AccountId, ClientId, EntryId, SubscriptionId};
 use metis_gateway_contract::meta::Resource;
 use metis_gateway_contract::page::{Cursor, Limit, Page};
+use metis_gateway_contract::slug::Slug;
 use metis_gateway_contract::subscription::{
     Subscription, SubscriptionError, SubscriptionTarget, SubscriptionUrl,
 };
@@ -22,7 +23,10 @@ fn target_key(target: &SubscriptionTarget) -> (&'static str, String) {
         SubscriptionTarget::Drive(parent) => parent
             .as_ref()
             .map_or_else(String::new, |id| id.as_str().to_owned()),
-        SubscriptionTarget::Calendar | SubscriptionTarget::Contacts => String::new(),
+        SubscriptionTarget::Calendar(group) => {
+            group.as_ref().map_or_else(String::new, ToString::to_string)
+        }
+        SubscriptionTarget::Contacts => String::new(),
     };
     (name(target.resource()), location)
 }
@@ -35,7 +39,11 @@ fn target(resource: &str, location: String) -> Result<SubscriptionTarget, Databa
         } else {
             Some(EntryId::try_from(location).map_err(|_| DatabaseError::Stored("an entry id"))?)
         }),
-        Resource::Calendar => SubscriptionTarget::Calendar,
+        Resource::Calendar => SubscriptionTarget::Calendar(if location.is_empty() {
+            None
+        } else {
+            Some(Slug::try_from(location).map_err(|_| DatabaseError::Stored("a group slug"))?)
+        }),
         Resource::Contacts => SubscriptionTarget::Contacts,
     })
 }

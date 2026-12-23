@@ -31,3 +31,38 @@ async fn marking_a_trashed_message_read_keeps_the_folder_it_left() {
         Some(Folder::Archive)
     );
 }
+
+#[tokio::test]
+async fn an_event_change_keeps_the_groups_it_names() {
+    let studio = Studio::open().await;
+    let changes = StoredChanges::new(studio.sql.clone());
+    let recorded = [
+        LocatedKind::Created(id("family")),
+        LocatedKind::Updated {
+            location: id("work"),
+            previous: id("family"),
+        },
+        LocatedKind::Deleted(id("work")),
+    ]
+    .map(|kind| {
+        Change::Calendar(ItemChange {
+            id: id("event-9"),
+            kind,
+            at: NOW.parse().unwrap(),
+        })
+    });
+    for change in &recorded {
+        changes.record(&account(), change.clone()).await.unwrap();
+    }
+    let page = changes
+        .since(
+            &account(),
+            Resource::Calendar,
+            "2026-03-01T00:00:00Z".parse().unwrap(),
+            None,
+            Limit::default(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(page.items, recorded);
+}

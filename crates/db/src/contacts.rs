@@ -1,9 +1,10 @@
 use jiff::Timestamp;
 use metis_gateway_contract::address::EmailAddress;
 use metis_gateway_contract::contacts::{
-    Contact, ContactCard, ContactTerm, ContactsError, ETag, Group, GroupName, LookupEmails,
+    Contact, ContactCard, ContactTerm, ContactsError, ETag, Group, LookupEmails,
 };
 use metis_gateway_contract::id::{AccountId, ContactId, GroupId};
+use metis_gateway_contract::name::ShortName;
 use metis_gateway_contract::page::{Cursor, Limit, Page};
 use metis_gateway_contract::search::SearchQuery;
 
@@ -346,7 +347,7 @@ impl SqlContacts<'_> {
         &self,
         account: &AccountId,
         id: &GroupId,
-        name: GroupName,
+        name: ShortName,
     ) -> Result<Group, ContactsError> {
         self.sql
             .execute(
@@ -369,7 +370,7 @@ impl SqlContacts<'_> {
         &self,
         account: &AccountId,
         id: &GroupId,
-        name: GroupName,
+        name: ShortName,
     ) -> Result<Group, ContactsError> {
         let renamed = self
             .sql

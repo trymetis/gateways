@@ -185,7 +185,7 @@ Workspace rules are in [AGENTS.md](../AGENTS.md), the crates in [architecture.md
 
 - **Subscriptions are served for every served resource**, and a client manages them with its client token.
 - **`POST /v2/subscriptions { account, resource, scope, url }` subscribes to changes in one scope of one account's resource.** `account` is the id `/v2/account` answers.
-  - For mail, `scope` is a folder; for drive, a folder's id, or `null` for the root; calendar and contacts take no scope.
+  - For mail, `scope` is a folder; for drive, a folder's id, or `null` for the root; for calendar, a group's slug, or `null` for the whole calendar; contacts take no scope.
   - The client's push flag is on, the client holds a live grant for the account covering that resource, and `url` is `https` on the client's authorised domain, or the gateway refuses it.
 - **A subscription expires; `PATCH /v2/subscriptions/{id}` renews it for another period.** An expired one receives nothing, checked when a change happens.
 - **A subscription ends with the access behind it**: revoking a grant ends the client's subscriptions for that account, and deleting the client or the account ends all of theirs.
@@ -193,7 +193,7 @@ Workspace rules are in [AGENTS.md](../AGENTS.md), the crates in [architecture.md
 - **A notification is `{ "subscription", "account", "resource", "changes", "missedSince" }`, sent to the subscription's URL.**
   - `changes` holds the change items one request made in that scope, up to 100 a notification; nothing waits to fill a batch, because Lambda and the Worker cannot hold a batch across requests.
 - **A change item says what changed and where**: `{ id, kind, at }`, where `kind` is `created`, `updated` or `deleted`, plus the item's location.
-  - A message's change carries `folder` and `previousFolder`; a drive entry's change carries `parent` and `previousParent`, where `null` is the root. A deletion carries its last location.
+  - A message's change carries `folder` and `previousFolder`; a drive entry's change carries `parent` and `previousParent`, where `null` is the root; an event's change carries `group` and `previousGroup`. A deletion carries its last location.
   - The previous location equals the current one unless the change moved the item, so a move is told apart without a third state.
   - Metis watches one mail folder or one drive folder per workflow, so it filters changes by location, deletions and moves out of the folder included.
 - **Every notification is signed with the gateway's Ed25519 key**: `Metis-Push-Key` names the key, `Metis-Push-Timestamp` carries Unix seconds, and `Metis-Push-Signature: ed25519=<base64 signature of "<timestamp>.<body>">`.
@@ -237,6 +237,13 @@ Workspace rules are in [AGENTS.md](../AGENTS.md), the crates in [architecture.md
   - An occurrence changed on its own keeps the answers given to its series, and a search matches it by its own title and time only.
   - Deleting it, by the occurrence's id or its own, leaves neither it nor the original.
 - **An event ends no earlier than it starts, and both are days or both are times**; anything else answers `400` and stores nothing.
+- **An account has one calendar, and every event in it has one group, its label**; `/v2/calendar/groups` lists, creates, changes and deletes them.
+  - `primary` is the group of an event that names none. It is always listed first and nobody creates it; it can be renamed and coloured but not deleted.
+  - A group is a `slug`, a `name` and an optional `color`, `#rrggbb`; a client picks its own color where there is none.
+  - The gateway makes the slug from the name when the group is created, and it never changes after that. Two names that make one slug, such as `Family` and `family`, are one group, so the second answers `409`.
+  - A listing and a search take `group`, a list of slugs, and cover the whole calendar without it. Metis hides the groups a user switches off, so it asks for the visible ones.
+  - Deleting a group deletes no event: its events are in `primary` again, which the change log records.
+  - An occurrence always has its series' group, so only the series moves, and its changed occurrences move with it.
 - **An event's meeting details are `conference: { url, name, meetingId, passcode, phones: [{ number, label, pin }] }` or `null`.** A client that has them sets them on create or patch, and the gateway stores them as given.
 
 ### Spec and versioning

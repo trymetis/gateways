@@ -7,6 +7,7 @@ use crate::id::{AccountId, ContactId, EntryId, EventId, MessageId};
 use crate::mail::Folder;
 use crate::meta::Resource;
 use crate::page::{Cursor, Limit, Page};
+use crate::slug::Slug;
 
 pub const MIN_KEPT_DAYS: i64 = 30;
 
@@ -34,12 +35,13 @@ pub struct ItemChange<I, K = ChangeKind> {
 
 pub type MessageChange = ItemChange<MessageId, LocatedKind<Folder>>;
 pub type EntryChange = ItemChange<EntryId, LocatedKind<Option<EntryId>>>;
+pub type EventChange = ItemChange<EventId, LocatedKind<Slug>>;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Change {
     Mail(MessageChange),
     Drive(EntryChange),
-    Calendar(ItemChange<EventId>),
+    Calendar(EventChange),
     Contacts(ItemChange<ContactId>),
 }
 

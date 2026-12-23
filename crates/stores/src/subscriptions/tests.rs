@@ -1,7 +1,7 @@
 use metis_gateway_contract::subscription::SubscriptionTarget;
 
 use super::*;
-use crate::studio::{Studio, account, id};
+use crate::studio::{NOW, Studio, account, id};
 
 const MISSED: &str = "2026-03-04T11:00:00Z";
 const EARLIER: &str = "2026-03-04T10:30:00Z";
@@ -68,4 +68,35 @@ async fn only_the_missed_time_that_was_told_is_cleared() {
         (kept, failing_since(&store).await),
         (Some(MISSED.to_owned()), None)
     );
+}
+
+#[tokio::test]
+async fn a_calendar_is_watched_whole_or_one_group_of_it() {
+    let studio = Studio::open().await;
+    let store = StoredSubscriptions::new(studio.sql.clone());
+    let scopes = [None, Some(id("work"))];
+    for (index, scope) in scopes.iter().enumerate() {
+        store
+            .create(Subscription {
+                id: id(&format!("subscription-{index}")),
+                client: id("client-metis"),
+                account: account(),
+                target: SubscriptionTarget::Calendar(scope.clone()),
+                url: id("https://metis.lanternworks.net/api/inbound"),
+                expires_at: "2026-03-11T12:00:00Z".parse().unwrap(),
+                failing_since: None,
+            })
+            .await
+            .unwrap();
+    }
+    let mut found = Vec::new();
+    for scope in &scopes {
+        let targets = [SubscriptionTarget::Calendar(scope.clone())];
+        let watchers = store
+            .watchers(&account(), &targets, NOW.parse().unwrap())
+            .await
+            .unwrap();
+        found.extend(watchers.into_iter().map(|watcher| watcher.target));
+    }
+    assert_eq!(found, scopes.map(SubscriptionTarget::Calendar));
 }
