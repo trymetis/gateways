@@ -13,6 +13,13 @@ pub const STATEMENTS: CalendarStatements = CalendarStatements {
                         OR (start_key < $3 AND end_key > $2))))
             AND (start_key > $4 OR (start_key = $4 AND seq > $5))
         ORDER BY start_key, seq LIMIT $6",
+    every: "SELECT seq, id, series, original_start, title, description, location, starts, ends,
+            status, recurrence, conference, created_at, updated_at, start_key, group_slug, uid,
+            sequence, stamped_at
+        FROM calendar_events
+        WHERE account = $1 AND seq > $2
+            AND ($3 = '' OR coalesce(group_slug, 'primary') = $3)
+        ORDER BY seq LIMIT $4",
     get: "SELECT seq, id, series, original_start, title, description, location, starts, ends,
             status, recurrence, conference, created_at, updated_at, start_key, group_slug, uid,
             sequence, stamped_at
@@ -82,5 +89,16 @@ pub const STATEMENTS: CalendarStatements = CalendarStatements {
         WHERE account = $1 AND group_slug = $2",
     delete_group: "DELETE FROM calendar_groups WHERE account = $1 AND slug = $2",
     purge_groups: "DELETE FROM calendar_groups WHERE account = $1",
+    links: "SELECT group_slug, secret FROM calendar_links WHERE account = $1",
+    linked: "SELECT account, group_slug FROM calendar_links WHERE secret = $1",
+    keep_primary: "INSERT INTO calendar_groups (account, slug, name) VALUES ($1, $2, $3)
+        ON CONFLICT (account, slug) DO NOTHING",
+    insert_link: "INSERT INTO calendar_links (account, group_slug, secret)
+        VALUES ($1, nullif($2, ''), $3)",
+    reset_link: "UPDATE calendar_links SET secret = $3
+        WHERE account = $1 AND coalesce(group_slug, '') = $2",
+    delete_link: "DELETE FROM calendar_links
+        WHERE account = $1 AND coalesce(group_slug, '') = $2",
+    purge_links: "DELETE FROM calendar_links WHERE account = $1",
     purge: "DELETE FROM calendar_events WHERE account = $1",
 };

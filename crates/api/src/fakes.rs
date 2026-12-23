@@ -18,8 +18,8 @@ use metis_gateway_contract::address::{Domain, EmailAddress};
 use metis_gateway_contract::backend::BackendError;
 use metis_gateway_contract::body::{Blob, Body};
 use metis_gateway_contract::calendar::{
-    Calendar, CalendarError, CalendarTerm, Color, Event, EventDraft, EventGroup, EventPatch,
-    EventTime, EventUid, PRIMARY_GROUP, Reply, SeriesRef,
+    Calendar, CalendarError, CalendarLink, CalendarTerm, Color, Event, EventDraft, EventGroup,
+    EventPatch, EventTime, EventUid, LinkSecret, PRIMARY_GROUP, Reply, SeriesRef,
 };
 use metis_gateway_contract::change::{Change, ChangeLog, ChangeLogError, ItemChange, LocatedKind};
 use metis_gateway_contract::contacts::{
@@ -1513,6 +1513,7 @@ impl Slugger for FakeSlugger {
 struct CalendarState {
     events: Vec<(AccountId, Event)>,
     groups: Vec<(AccountId, EventGroup)>,
+    links: Vec<(AccountId, CalendarLink)>,
     unmatched: Vec<EventId>,
     next: u32,
 }
@@ -1572,6 +1573,18 @@ impl Calendar for FakeCalendar {
         _limit: Limit,
     ) -> Result<Page<Event>, CalendarError> {
         Ok(page(self.mine(account)))
+    }
+
+    async fn every(
+        &self,
+        account: &AccountId,
+        group: Option<&Slug>,
+        _cursor: Option<Cursor>,
+        _limit: Limit,
+    ) -> Result<Page<Event>, CalendarError> {
+        let mut found = self.mine(account);
+        found.retain(|event| group.is_none_or(|slug| &event.details.group == slug));
+        Ok(page(found))
     }
 
     async fn get(&self, account: &AccountId, event: &EventId) -> Result<Event, CalendarError> {
@@ -1798,6 +1811,80 @@ impl Calendar for FakeCalendar {
                 }
             }
             Ok(moved)
+        })
+    }
+
+    async fn links(&self, account: &AccountId) -> Result<Vec<CalendarLink>, CalendarError> {
+        Ok(self.with(|state| {
+            let mine = state.links.iter().filter(|(owner, _)| owner == account);
+            mine.map(|(_, link)| link.clone()).collect()
+        }))
+    }
+
+    async fn linked(
+        &self,
+        secret: &LinkSecret,
+    ) -> Result<Option<(AccountId, Option<Slug>)>, CalendarError> {
+        Ok(self.with(|state| {
+            let found = state.links.iter().find(|(_, link)| &link.secret == secret);
+            found.map(|(owner, link)| (owner.clone(), link.group.clone()))
+        }))
+    }
+
+    async fn create_link(
+        &self,
+        account: &AccountId,
+        link: CalendarLink,
+    ) -> Result<(), CalendarError> {
+        let groups = self.groups(account).await?;
+        if let Some(slug) = &link.group
+            && !groups.iter().any(|group| &group.slug == slug)
+        {
+            return Err(CalendarError::GroupNotFound);
+        }
+        self.with(|state| {
+            let known = |(owner, known): &(AccountId, CalendarLink)| {
+                owner == account && known.group == link.group
+            };
+            if state.links.iter().any(known) {
+                return Err(CalendarError::LinkExists);
+            }
+            state.links.push((account.clone(), link));
+            Ok(())
+        })
+    }
+
+    async fn reset_link(
+        &self,
+        account: &AccountId,
+        link: CalendarLink,
+    ) -> Result<(), CalendarError> {
+        self.with(|state| {
+            let (_, found) = state
+                .links
+                .iter_mut()
+                .find(|(owner, known)| owner == account && known.group == link.group)
+                .ok_or(CalendarError::NoLink)?;
+            *found = link;
+            Ok(())
+        })
+    }
+
+    async fn delete_link(
+        &self,
+        account: &AccountId,
+        group: Option<&Slug>,
+    ) -> Result<(), CalendarError> {
+        self.with(|state| {
+            let before = state.links.len();
+            state
+                .links
+                .retain(|(owner, link)| owner != account || link.group.as_ref() != group);
+            if state.links.len() == before {
+                Err(CalendarError::NoLink)
+            } else {
+                Ok(())
+            }
         })
     }
 

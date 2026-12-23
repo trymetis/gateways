@@ -1,3 +1,5 @@
+use futures_executor::block_on;
+use metis_gateway_contract::calendar::{Calendar, CalendarLink, LinkSecret};
 use serde_json::json;
 use utoipa::OpenApi;
 
@@ -6,7 +8,7 @@ use crate::fakes::{
 };
 use crate::openapi::ApiDoc;
 
-const ROUTES: [(&str, &str); 88] = [
+const ROUTES: [(&str, &str); 98] = [
     ("get", "/v2/health"),
     ("get", "/v2/capabilities"),
     ("get", "/.well-known/oauth-authorization-server"),
@@ -82,12 +84,22 @@ const ROUTES: [(&str, &str); 88] = [
     ("post", "/v2/calendar/groups"),
     ("patch", "/v2/calendar/groups/{slug}"),
     ("delete", "/v2/calendar/groups/{slug}"),
+    ("get", "/v2/calendar/groups/{slug}/link"),
+    ("post", "/v2/calendar/groups/{slug}/link"),
+    ("put", "/v2/calendar/groups/{slug}/link"),
+    ("delete", "/v2/calendar/groups/{slug}/link"),
+    ("get", "/v2/calendar/link"),
+    ("post", "/v2/calendar/link"),
+    ("put", "/v2/calendar/link"),
+    ("delete", "/v2/calendar/link"),
+    ("get", "/calendar/{file}"),
     ("get", "/v2/calendar/changes"),
     ("get", "/v2/contacts/cards"),
     ("post", "/v2/contacts/cards"),
     ("get", "/v2/contacts/cards/{id}"),
     ("put", "/v2/contacts/cards/{id}"),
     ("delete", "/v2/contacts/cards/{id}"),
+    ("get", "/v2/contacts/export"),
     ("post", "/v2/contacts/lookup"),
     ("get", "/v2/contacts/groups"),
     ("post", "/v2/contacts/groups"),
@@ -138,11 +150,18 @@ fn the_spec_lists_exactly_the_routes() {
 
 #[test]
 fn the_router_serves_every_route() {
-    let (gateway, _) = gateway();
+    let (gateway, fakes) = gateway();
+    let (account, _) = signed_in_account(&fakes);
+    let link = CalendarLink {
+        group: None,
+        secret: LinkSecret::try_from("mgl_kiln".to_owned()).unwrap(),
+    };
+    block_on(fakes.calendar.create_link(&account, link)).unwrap();
     let unserved: Vec<&(&str, &str)> = ROUTES
         .iter()
         .filter(|(method, path)| {
             let uri = path
+                .replace("/calendar/{file}", "/calendar/mgl_kiln.ics")
                 .replace("{id}", "x")
                 .replace("{aid}", "y")
                 .replace("{name}", "kiln")
@@ -205,7 +224,7 @@ fn every_resource_route_refuses_a_request_without_a_token() {
             answers.len(),
             answers.iter().filter(|(_, status)| *status != 401).count()
         ),
-        (60, 0),
+        (69, 0),
         "{answers:?}"
     );
 }

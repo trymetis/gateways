@@ -79,8 +79,9 @@ fn written(draft: &EventDraft) -> String {
         sequence: draft.scheduling.sequence,
         status: draft.details.status,
         excluded: Vec::new(),
+        stamped_at: at("2026-03-01T08:15:00Z"),
     };
-    write(Method::Request, &[part], at("2026-03-01T08:15:00Z")).unwrap()
+    write(Method::Request, &[part]).unwrap()
 }
 
 fn invitation(lines: &str) -> Vec<u8> {

@@ -181,6 +181,7 @@ pub struct DriveStatements {
 #[derive(Debug, Clone, Copy)]
 pub struct CalendarStatements {
     pub list: &'static str,
+    pub every: &'static str,
     pub get: &'static str,
     pub attendees: &'static str,
     pub attendees_of_many: &'static str,
@@ -204,6 +205,13 @@ pub struct CalendarStatements {
     pub clear_group: &'static str,
     pub delete_group: &'static str,
     pub purge_groups: &'static str,
+    pub links: &'static str,
+    pub linked: &'static str,
+    pub keep_primary: &'static str,
+    pub insert_link: &'static str,
+    pub reset_link: &'static str,
+    pub delete_link: &'static str,
+    pub purge_links: &'static str,
     pub purge: &'static str,
 }
 

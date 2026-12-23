@@ -1,5 +1,4 @@
 use std::collections::BTreeSet;
-use std::fmt::Write;
 
 use icalendar::parser::{Component, Property as Line, read_calendar, unfold};
 use icalendar::{DatePerhapsTime, Property};
@@ -15,6 +14,7 @@ use metis_gateway_contract::calendar::{
 
 use super::expand::{self, DATE_STAMP, ExpandError, LOCAL_STAMP, UTC_STAMP};
 use super::zone;
+use crate::lines::{Block, single_line};
 
 const MAX_BYTES: usize = 1 << 20;
 const MAX_DEPTH: usize = 8;
@@ -340,27 +340,6 @@ pub fn read(file: &[u8]) -> Option<(Method, Vec<Notice>)> {
     Some((method, notices))
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Block {
-    pub name: &'static str,
-    pub lines: Vec<Property>,
-    pub blocks: Vec<Self>,
-}
-
-impl Block {
-    pub fn write(self, out: &mut String) -> Result<(), std::fmt::Error> {
-        write!(out, "BEGIN:{}\r\n", self.name)?;
-        for line in self.lines {
-            let line: String = line.try_into()?;
-            out.push_str(&line);
-        }
-        for block in self.blocks {
-            block.write(out)?;
-        }
-        write!(out, "END:{}\r\n", self.name)
-    }
-}
-
 #[derive(Debug, Clone)]
 pub struct Part<'a> {
     pub draft: &'a EventDraft,
@@ -368,21 +347,12 @@ pub struct Part<'a> {
     pub sequence: u32,
     pub status: EventStatus,
     pub excluded: Vec<EventTime>,
+    pub stamped_at: Timestamp,
 }
 
 fn printable(text: &str) -> String {
     text.chars()
         .filter(|c| !c.is_control() || matches!(c, '\n' | '\t'))
-        .collect()
-}
-
-fn single_line(text: &str) -> String {
-    text.chars()
-        .map(|c| match c {
-            '"' => '\'',
-            c if c.is_control() => ' ',
-            c => c,
-        })
         .collect()
 }
 
@@ -451,7 +421,7 @@ fn address(name: &str, person: &Attendee) -> Property {
     line
 }
 
-fn guest(person: &Attendee) -> Property {
+fn guest(person: &Attendee, asked: bool) -> Property {
     let role = if person.invitee.optional {
         "OPT-PARTICIPANT"
     } else {
@@ -461,7 +431,7 @@ fn guest(person: &Attendee) -> Property {
     line.add_parameter("CUTYPE", "INDIVIDUAL")
         .add_parameter("ROLE", role)
         .add_parameter("PARTSTAT", standing(person.response));
-    if person.response == AttendeeResponse::NeedsAction {
+    if asked && person.response == AttendeeResponse::NeedsAction {
         line.add_parameter("RSVP", "TRUE");
     }
     line
@@ -476,7 +446,7 @@ fn original(draft: &EventDraft) -> Option<&EventTime> {
         .or(draft.scheduling.occurrence.as_ref())
 }
 
-fn event(part: &Part<'_>, stamp: Timestamp) -> Result<Block, ExpandError> {
+fn event(part: &Part<'_>, asks: bool) -> Result<Block, ExpandError> {
     let details = &part.draft.details;
     let meeting = details
         .conference
@@ -490,7 +460,7 @@ fn event(part: &Part<'_>, stamp: Timestamp) -> Result<Block, ExpandError> {
     };
     let mut lines = vec![
         Property::new("UID", part.draft.scheduling.uid.as_str()),
-        Property::new("DTSTAMP", stamp.strftime(UTC_STAMP).to_string()),
+        Property::new("DTSTAMP", part.stamped_at.strftime(UTC_STAMP).to_string()),
         Property::new("SEQUENCE", part.sequence.to_string()),
         moment("DTSTART", &details.start)?,
     ];
@@ -528,7 +498,7 @@ fn event(part: &Part<'_>, stamp: Timestamp) -> Result<Block, ExpandError> {
             .iter()
             .map(|person| address("ORGANIZER", person)),
     );
-    lines.extend(part.attendees.iter().map(guest));
+    lines.extend(part.attendees.iter().map(|person| guest(person, asks)));
     Ok(Block {
         name: "VEVENT",
         lines,
@@ -536,38 +506,75 @@ fn event(part: &Part<'_>, stamp: Timestamp) -> Result<Block, ExpandError> {
     })
 }
 
-pub fn write(method: Method, parts: &[Part<'_>], stamp: Timestamp) -> Result<String, ExpandError> {
-    let mut zones = BTreeSet::new();
-    let mut earliest = stamp;
-    for part in parts {
-        let details = &part.draft.details;
-        let times = [&details.start, &details.end]
-            .into_iter()
-            .chain(original(part.draft));
-        for time in times {
-            zones.extend(local_zone(time));
-            earliest = earliest.min(expand::instant(time)?);
-        }
-    }
-    let events = parts.iter().map(|part| event(part, stamp));
-    let blocks = zones
+fn times<'a>(part: &'a Part<'_>) -> impl Iterator<Item = &'a EventTime> {
+    let details = &part.draft.details;
+    [&details.start, &details.end]
         .into_iter()
-        .map(|name| zone::definition(name, earliest).ok_or(ExpandError::Time))
-        .chain(events)
-        .collect::<Result<_, _>>()?;
+        .chain(original(part.draft))
+}
+
+fn file(
+    head: Vec<Property>,
+    parts: &[Part<'_>],
+    events: Vec<Block>,
+) -> Result<String, ExpandError> {
+    let times: Vec<&EventTime> = parts.iter().flat_map(times).collect();
+    let mut moments = parts.iter().map(|part| part.stamped_at).collect::<Vec<_>>();
+    for time in &times {
+        moments.push(expand::instant(time)?);
+    }
+    let earliest = moments.iter().min().copied().unwrap_or_default();
+    let latest = moments.iter().max().copied().unwrap_or_default();
+    let zones: BTreeSet<_> = times.into_iter().filter_map(local_zone).collect();
+    let mut blocks = zones
+        .into_iter()
+        .map(|name| zone::definition(name, earliest, latest).ok_or(ExpandError::Time))
+        .collect::<Result<Vec<_>, _>>()?;
+    blocks.extend(events);
+    let mut lines = Property::from_array([
+        ("VERSION", "2.0"),
+        ("PRODID", PRODUCT),
+        ("CALSCALE", "GREGORIAN"),
+    ]);
+    lines.extend(head);
     let calendar = Block {
         name: "VCALENDAR",
-        lines: Property::from_array([
-            ("VERSION", "2.0"),
-            ("PRODID", PRODUCT),
-            ("CALSCALE", "GREGORIAN"),
-            ("METHOD", method.as_str()),
-        ]),
+        lines,
         blocks,
     };
     let mut file = String::new();
     calendar.write(&mut file).map_err(|_| ExpandError::Write)?;
     Ok(file)
+}
+
+pub fn write(method: Method, parts: &[Part<'_>]) -> Result<String, ExpandError> {
+    let events = parts
+        .iter()
+        .map(|part| event(part, method == Method::Request))
+        .collect::<Result<_, _>>()?;
+    let head = vec![Property::new("METHOD", method.as_str())];
+    file(head, parts, events)
+}
+
+pub fn publish(name: &str, parts: Vec<Part<'_>>) -> Result<String, ExpandError> {
+    let (parts, events): (Vec<_>, Vec<_>) = parts
+        .into_iter()
+        .filter_map(|part| match event(&part, false) {
+            Ok(written) => Some((part, written)),
+            Err(error) => {
+                tracing::error!(uid = part.draft.scheduling.uid.as_str(), %error, "an event was left out of its calendar's link");
+                None
+            }
+        })
+        .unzip();
+    let name = single_line(name);
+    let head = vec![
+        Property::new("NAME", name.clone())
+            .add_parameter("VALUE", "TEXT")
+            .done(),
+        Property::new("X-WR-CALNAME", name),
+    ];
+    file(head, &parts, events)
 }
 
 #[cfg(test)]

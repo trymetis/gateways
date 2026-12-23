@@ -137,7 +137,7 @@ Workspace rules are in [AGENTS.md](../AGENTS.md), the crates in [architecture.md
   - Consent is skipped when the grant already holds every requested scope.
 - **`/oauth/authorize` requires `state`**, the client's value tied to its user's session, so a code stolen from one sign-in cannot be planted in another.
 - **Access and refresh tokens are opaque random strings stored as sha256 hashes**, so revoking one deletes a row and no signing key exists.
-- **Every token and secret starts with a prefix naming its kind**: `mga_` access, `mgr_` refresh, `mgc_` client token, `mgo_` sign-in code, `mgs_` client secret, `mgk_` admin key and `link_` link token.
+- **Every token and secret starts with a prefix naming its kind**: `mga_` access, `mgr_` refresh, `mgc_` client token, `mgo_` sign-in code, `mgs_` client secret, `mgk_` admin key, `mgl_` calendar link and `link_` password link token.
   - A leaked one is recognisable, and a token of the wrong kind is refused before any lookup.
 - **A refresh token is replaced on every use.** For a short grace period after that, the replaced token answers with the same new pair, so two workers refreshing at once both succeed; after it, using it again revokes the whole grant.
   - The gateway derives each new pair from the old refresh token with its token key, a secret from its environment, so it can answer the same pair again while storing only hashes.
@@ -230,6 +230,7 @@ Workspace rules are in [AGENTS.md](../AGENTS.md), the crates in [architecture.md
   - `If-Match: *` matches whatever version is stored, as HTTP defines it (RFC 9110).
 - **A group is an id and a name no other group of the account has; a contact lists its groups' ids, and changing them is a `PUT` on the contact.**
   - Deleting a group keeps its contacts. Each one loses the id, gets a new `etag` and is in the change log as updated; renaming a group changes no contact.
+- **`GET /v2/contacts/export` answers every contact in one vCard 3.0 file**, with group names as `CATEGORIES`. A label that is one plain word is the value's `TYPE`; any other is an `X-ABLabel`, the way Apple's contacts write a custom label.
 
 ### Calendar
 
@@ -245,6 +246,13 @@ Workspace rules are in [AGENTS.md](../AGENTS.md), the crates in [architecture.md
   - A listing and a search take `group`, a list of slugs, and cover the whole calendar without it. Metis hides the groups a user switches off, so it asks for the visible ones.
   - Deleting a group deletes no event: its events are in `primary` again, which the change log records.
   - An occurrence always has its series' group, so only the series moves, and its changed occurrences move with it.
+- **The calendar and each of its groups, `primary` included, can have one private link**, `https://<gateway>/calendar/<secret>.ics`, that reads it without a token, so another calendar app can follow it.
+  - `/v2/calendar/link` and `/v2/calendar/groups/{slug}/link` manage it: `GET` answers it or `null`, `POST` creates it, `PUT` gives it a new secret and `DELETE` removes it. The group list carries each group's `link`.
+  - `POST` answers `409` where a link exists and leaves it as it is, so a repeated request never breaks one in use.
+  - The address has no version, because other apps keep it for years.
+  - The file holds every event of any age with its guests and their answers. It names no method, so an app that reads it asks no one to reply.
+  - A reset or a deletion stops the old address at once; so does deleting the group or the account. A new password or a disconnected app does not, because the link works without either.
+  - The secret is stored as it is: a stolen database already holds the events, and the client can show the link again.
 - **An event's meeting details are `conference: { url, name, meetingId, passcode, phones: [{ number, label, pin }] }` or `null`.** A client that has them sets them on create or patch, and the gateway stores them as given.
 - **On a gateway that serves mail, an account's own event with guests emails them, and no request asks for it**, as Google Calendar does for Metis.
   - The guests get an invitation when they are added, an update when what they see changes, and a cancellation when they are dropped or the event is cancelled or deleted. A change of group mails no one.
@@ -287,7 +295,7 @@ Workspace rules are in [AGENTS.md](../AGENTS.md), the crates in [architecture.md
   - `/v2/account` and every resource route take the account's access token;
   - `/v2/capabilities` and `/v2/subscriptions` take a client token;
   - `/oauth/token` and `/oauth/revoke` take the client's id and secret, in an `Authorization: Basic` header or as `client_id` and `client_secret` form fields;
-  - `/v2/health`, the OAuth metadata, the key set and the two pages are public.
+  - `/v2/health`, the OAuth metadata, the key set and the two pages are public, and a calendar link's address is its own credential.
 
 ## Deliberate limits
 

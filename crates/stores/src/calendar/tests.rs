@@ -444,3 +444,129 @@ async fn answering_a_series_answers_its_unanswered_occurrences_too() {
         ]
     );
 }
+
+fn link(group: Option<&str>, secret: &str) -> CalendarLink {
+    CalendarLink {
+        group: group.map(id),
+        secret: LinkSecret::try_from(secret.to_owned()).unwrap(),
+    }
+}
+
+async fn holder(store: &StoredCalendar, secret: &str) -> Option<(AccountId, Option<Slug>)> {
+    store.linked(&link(None, secret).secret).await.unwrap()
+}
+
+#[tokio::test]
+async fn the_calendar_and_each_group_hold_one_link_that_can_change() {
+    let studio = Studio::open().await;
+    let store = StoredCalendar::new(studio.sql.clone(), studio.platform.clone());
+    create(&store, "work", "Work").await;
+    for (index, group) in [None, Some("primary"), Some("work")]
+        .into_iter()
+        .enumerate()
+    {
+        let [first, second] = ["first", "second"].map(|name| format!("{name}-{index}"));
+        store
+            .create_link(&account(), link(group, &first))
+            .await
+            .unwrap();
+        let again = store.create_link(&account(), link(group, "again")).await;
+        assert!(matches!(again, Err(CalendarError::LinkExists)));
+        store
+            .reset_link(&account(), link(group, &second))
+            .await
+            .unwrap();
+        assert_eq!(holder(&store, &first).await, None);
+        assert_eq!(
+            holder(&store, &second).await,
+            Some((account(), group.map(id)))
+        );
+    }
+    assert_eq!(store.links(&account()).await.unwrap().len(), 3);
+    assert_eq!(store.groups(&account()).await.unwrap().len(), 2);
+    let work = id("work");
+    store.delete_link(&account(), Some(&work)).await.unwrap();
+    let gone = store.delete_link(&account(), Some(&work)).await;
+    let reset = store
+        .reset_link(&account(), link(Some("work"), "late"))
+        .await;
+    for refused in [gone, reset] {
+        assert!(matches!(refused, Err(CalendarError::NoLink)));
+    }
+    assert_eq!(store.links(&account()).await.unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn a_link_goes_with_its_group_and_with_its_account() {
+    let studio = Studio::open().await;
+    let store = StoredCalendar::new(studio.sql.clone(), studio.platform.clone());
+    create(&store, "work", "Work").await;
+    let bo = id("account-bo.tanaka");
+    let foreign = store.create_link(&bo, link(Some("work"), "foreign")).await;
+    assert!(matches!(foreign, Err(CalendarError::GroupNotFound)));
+    for (owner, group, secret) in [
+        (&account(), Some("work"), "work-link"),
+        (&account(), None, "whole-link"),
+        (&account(), Some("primary"), "primary-link"),
+        (&bo, None, "bo-link"),
+    ] {
+        store.create_link(owner, link(group, secret)).await.unwrap();
+    }
+    store.delete_group(&account(), &id("work")).await.unwrap();
+    let after_group = store.links(&account()).await.unwrap().len();
+    store.purge(&account()).await.unwrap();
+    let mut left = Vec::new();
+    for secret in ["work-link", "whole-link", "primary-link", "bo-link"] {
+        left.push(holder(&store, secret).await.is_some());
+    }
+    assert_eq!((after_group, left), (2, vec![false, false, false, true]));
+}
+
+#[tokio::test]
+async fn every_event_is_listed_page_by_page_whatever_its_year() {
+    let studio = Studio::open().await;
+    let store = StoredCalendar::new(studio.sql.clone(), studio.platform.clone());
+    create(&store, "work", "Work").await;
+    let mut wanted = Vec::new();
+    for (year, group) in [
+        ("1650", "primary"),
+        ("2026", "work"),
+        ("2026", "primary"),
+        ("2300", "work"),
+        ("9000", "primary"),
+    ] {
+        let mut draft = in_group(group, None);
+        draft.details.start = at(&format!("{year}-03-04T09:30:00Z"), None);
+        draft.details.end = at(&format!("{year}-03-04T10:30:00Z"), None);
+        let event = store.create(&account(), draft).await.unwrap();
+        wanted.push((event.id, group));
+    }
+    for group in [None, Some("primary"), Some("work")] {
+        let slug = group.map(id::<Slug>);
+        let mut found = Vec::new();
+        let mut cursor = None;
+        loop {
+            let page = store
+                .every(
+                    &account(),
+                    slug.as_ref(),
+                    cursor,
+                    Limit::try_from(2).unwrap(),
+                )
+                .await
+                .unwrap();
+            assert!(page.items.len() <= 2);
+            found.extend(page.items.into_iter().map(|event| event.id));
+            cursor = page.next;
+            if cursor.is_none() {
+                break;
+            }
+        }
+        let expected: Vec<EventId> = wanted
+            .iter()
+            .filter(|(_, held)| group.is_none_or(|group| group == *held))
+            .map(|(event, _)| event.clone())
+            .collect();
+        assert_eq!(found, expected, "{group:?}");
+    }
+}

@@ -80,6 +80,11 @@ impl Api {
     }
 
     #[must_use]
+    pub fn without_token(&self) -> Self {
+        Self::new(self.client.clone(), &self.base)
+    }
+
+    #[must_use]
     pub fn url(&self, path: &str) -> String {
         format!("{}{path}", self.base)
     }

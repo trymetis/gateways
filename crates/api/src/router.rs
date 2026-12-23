@@ -13,6 +13,7 @@ use metis_gateway_contract::mail::Mail;
 use metis_gateway_contract::meta::Resource;
 use tracing::Instrument;
 
+use crate::calendar::link;
 use crate::gateway::Gateway;
 use crate::{
     account, admin, auth, calendar, changes, contacts, discovery, drive, fonts, mail, oauth,
@@ -211,6 +212,20 @@ fn calendar_routes() -> Router<CalendarState> {
             "/v2/calendar/groups/{slug}",
             patch(calendar::update_group).delete(calendar::delete_group),
         )
+        .route(
+            "/v2/calendar/groups/{slug}/link",
+            get(link::get_group_link)
+                .post(link::create_group_link)
+                .put(link::reset_group_link)
+                .delete(link::delete_group_link),
+        )
+        .route(
+            "/v2/calendar/link",
+            get(link::get_link)
+                .post(link::create_link)
+                .put(link::reset_link)
+                .delete(link::delete_link),
+        )
         .route("/v2/calendar/search", post(calendar::search))
         .route("/v2/calendar/changes", get(changes::calendar_changes))
 }
@@ -227,6 +242,7 @@ fn contacts_routes() -> Router<ContactsState> {
                 .put(contacts::replace_card)
                 .delete(contacts::delete_card),
         )
+        .route("/v2/contacts/export", get(contacts::export))
         .route("/v2/contacts/lookup", post(contacts::lookup))
         .route(
             "/v2/contacts/groups",
@@ -261,6 +277,10 @@ pub fn build_router(gateway: Arc<Gateway>) -> Router {
             calendar: Arc::clone(calendar),
             gateway: Arc::clone(&gateway),
         };
+        let linked = Router::new()
+            .route("/calendar/{file}", get(link::linked_calendar))
+            .with_state(state.clone());
+        router = router.merge(linked);
         router = router.merge(scoped(
             calendar_routes(),
             &gateway,

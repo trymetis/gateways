@@ -112,6 +112,47 @@
         }
       }
     },
+    "/calendar/{file}": {
+      "get": {
+        "tags": [
+          "calendar"
+        ],
+        "operationId": "linked_calendar",
+        "parameters": [
+          {
+            "name": "file",
+            "in": "path",
+            "description": "The link's secret followed by .ics",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Every event the link covers, with its guests, as a calendar file",
+            "content": {
+              "text/calendar": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No calendar has that link",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/fonts/{file}": {
       "get": {
         "tags": [
@@ -1502,6 +1543,304 @@
         ]
       }
     },
+    "/v2/calendar/groups/{slug}/link": {
+      "get": {
+        "tags": [
+          "calendar"
+        ],
+        "operationId": "get_group_link",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "description": "The group's slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The group's private link, or null",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CalendarLinkView"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No group has that slug",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "account": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "calendar"
+        ],
+        "operationId": "reset_group_link",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "description": "The group's slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The link with a new secret; the old address stops working",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CalendarLinkView"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No group has that slug, or the group has no link",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "account": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "calendar"
+        ],
+        "operationId": "create_group_link",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "description": "The group's slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "The new link, which reads the group's events without a token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CalendarLinkView"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No group has that slug",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The group already has a link, which is unchanged",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "account": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "calendar"
+        ],
+        "operationId": "delete_group_link",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "description": "The group's slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The link is deleted and its address stops working"
+          },
+          "404": {
+            "description": "No group has that slug, or the group has no link",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "account": []
+          }
+        ]
+      }
+    },
+    "/v2/calendar/link": {
+      "get": {
+        "tags": [
+          "calendar"
+        ],
+        "operationId": "get_link",
+        "responses": {
+          "200": {
+            "description": "The whole calendar's private link, or null",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CalendarLinkView"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "account": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "calendar"
+        ],
+        "operationId": "reset_link",
+        "responses": {
+          "200": {
+            "description": "The link with a new secret; the old address stops working",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CalendarLinkView"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The calendar has no link",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "account": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "calendar"
+        ],
+        "operationId": "create_link",
+        "responses": {
+          "201": {
+            "description": "The new link, which reads the whole calendar without a token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CalendarLinkView"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The calendar already has a link, which is unchanged",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "account": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "calendar"
+        ],
+        "operationId": "delete_link",
+        "responses": {
+          "204": {
+            "description": "The link is deleted and its address stops working"
+          },
+          "404": {
+            "description": "The calendar has no link",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "account": []
+          }
+        ]
+      }
+    },
     "/v2/calendar/search": {
       "post": {
         "tags": [
@@ -1897,6 +2236,31 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ChangeList"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "account": []
+          }
+        ]
+      }
+    },
+    "/v2/contacts/export": {
+      "get": {
+        "tags": [
+          "contacts"
+        ],
+        "operationId": "export",
+        "responses": {
+          "200": {
+            "description": "Every contact in one vCard 3.0 file",
+            "content": {
+              "text/vcard": {
+                "schema": {
+                  "type": "string"
                 }
               }
             }
@@ -4402,6 +4766,17 @@
           }
         }
       },
+      "CalendarLinkView": {
+        "type": "object",
+        "properties": {
+          "link": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
       "CalendarSearchRequest": {
         "type": "object",
         "required": [
@@ -5261,6 +5636,12 @@
         ],
         "properties": {
           "color": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "link": {
             "type": [
               "string",
               "null"

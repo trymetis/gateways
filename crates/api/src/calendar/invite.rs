@@ -113,7 +113,7 @@ fn invited(me: &EmailAddress, before: &[EventDraft], after: &[EventDraft]) -> Ve
         .collect()
 }
 
-fn requested<'a>(drafts: &'a [EventDraft], wanted: &[usize]) -> Vec<Part<'a>> {
+fn requested<'a>(drafts: &'a [EventDraft], wanted: &[usize], now: Timestamp) -> Vec<Part<'a>> {
     let chosen = |wanted_in: bool| {
         (0..)
             .zip(drafts)
@@ -131,6 +131,7 @@ fn requested<'a>(drafts: &'a [EventDraft], wanted: &[usize]) -> Vec<Part<'a>> {
             } else {
                 Vec::new()
             },
+            stamped_at: now,
         })
         .collect()
 }
@@ -140,6 +141,7 @@ fn withdrawn<'a>(
     after: &[EventDraft],
     guest: &[usize],
     kept: &[usize],
+    now: Timestamp,
 ) -> Vec<Part<'a>> {
     let kept: Vec<_> = kept
         .iter()
@@ -163,6 +165,7 @@ fn withdrawn<'a>(
             sequence: draft.scheduling.sequence.saturating_add(1),
             status: EventStatus::Cancelled,
             excluded: Vec::new(),
+            stamped_at: now,
         })
         .collect()
 }
@@ -171,6 +174,7 @@ fn letters<'a>(
     me: &EmailAddress,
     before: &'a [EventDraft],
     after: &'a [EventDraft],
+    now: Timestamp,
 ) -> Vec<Letter<'a>> {
     let mut alike: BTreeMap<(Vec<usize>, Vec<usize>), Vec<Mailbox>> = BTreeMap::new();
     for guest in invited(me, before, after) {
@@ -187,7 +191,7 @@ fn letters<'a>(
                 to: to.clone(),
                 heading: "Cancelled",
                 opening: None,
-                parts: withdrawn(before, after, &had, &has),
+                parts: withdrawn(before, after, &had, &has, now),
             };
             let request = Letter {
                 method: Method::Request,
@@ -198,7 +202,7 @@ fn letters<'a>(
                     "Updated invitation"
                 },
                 opening: None,
-                parts: requested(after, &has),
+                parts: requested(after, &has, now),
             };
             [withdrawal, request]
         })
@@ -444,7 +448,7 @@ impl<'a> Host<'a> {
             let Some(draft) = letter.parts.first().map(|part| part.draft) else {
                 continue;
             };
-            let file = ics::write(letter.method, &letter.parts, now).map_err(super::expanded)?;
+            let file = ics::write(letter.method, &letter.parts).map_err(super::expanded)?;
             let text = described(&letter);
             let subject = format!("{}: {}", letter.heading, title(&draft.details));
             for to in letter.to.chunks(MAX_RECIPIENTS) {
@@ -479,7 +483,7 @@ impl<'a> Host<'a> {
         before: &[EventDraft],
         after: &[EventDraft],
     ) -> Result<(), ApiError> {
-        let letters = letters(&self.me.address, before, after);
+        let letters = letters(&self.me.address, before, after, self.gateway.platform.now());
         if self.gateway.mail.is_some() && !letters.is_empty() {
             for draft in after {
                 self.group_exists(&draft.details.group).await?;
@@ -560,6 +564,7 @@ impl<'a> Host<'a> {
                 sequence: draft.scheduling.sequence,
                 status: draft.details.status,
                 excluded: Vec::new(),
+                stamped_at: self.gateway.platform.now(),
             }],
         }])
         .await

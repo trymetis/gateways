@@ -485,8 +485,9 @@ fn a_group_keeps_its_slug_when_its_name_changes() {
     let path = format!("/v2/calendar/groups/{family}");
     let change = json!({"name": "Relatives", "color": "#3F8f6B"});
     let changed = answer(&gateway, "PATCH", &path, Some(&change)).json();
-    let relatives = json!({"slug": "family", "name": "Relatives", "color": "#3f8f6b"});
-    let primary = json!({"slug": "primary", "name": "Primary", "color": null});
+    let relatives =
+        json!({"slug": "family", "name": "Relatives", "color": "#3f8f6b", "link": null});
+    let primary = json!({"slug": "primary", "name": "Primary", "color": null, "link": null});
     let listed = answer(&gateway, "GET", "/v2/calendar/groups", None).json();
     assert_eq!(
         (changed, listed),

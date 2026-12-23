@@ -4,9 +4,9 @@ use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
 use metis_gateway_contract::address::EmailAddress;
 use metis_gateway_contract::calendar::{
-    Attendee, AttendeeResponse, CalendarError, CalendarTerm, Color, DateTimeValue, Event,
-    EventDetails, EventDraft, EventGroup, EventPatch, EventTime, EventUid, Invitee, PRIMARY_GROUP,
-    Reply, Scheduling, SeriesRef,
+    Attendee, AttendeeResponse, CalendarError, CalendarLink, CalendarTerm, Color, DateTimeValue,
+    Event, EventDetails, EventDraft, EventGroup, EventPatch, EventTime, EventUid, Invitee,
+    LinkSecret, PRIMARY_GROUP, Reply, Scheduling, SeriesRef,
 };
 use metis_gateway_contract::edit::Edit;
 use metis_gateway_contract::id::{AccountId, EventId};
@@ -271,6 +271,20 @@ fn primary() -> Result<EventGroup, DatabaseError> {
     })
 }
 
+fn link_group(row: &Row, index: usize) -> Result<Option<Slug>, DatabaseError> {
+    row.optional_text(index)?
+        .map(|slug| stored(slug, "a group slug"))
+        .transpose()
+}
+
+fn link_params(account: &AccountId, link: &CalendarLink) -> Vec<Value> {
+    vec![
+        Value::from(account.as_str()),
+        Value::from(link.group.as_ref().map_or("", Slug::as_str)),
+        Value::from(link.secret.expose()),
+    ]
+}
+
 fn taken(error: DatabaseError) -> CalendarError {
     match error {
         DatabaseError::Unique => CalendarError::GroupTaken,
@@ -376,6 +390,31 @@ impl SqlCalendar<'_> {
                     Value::from(to),
                     Value::from(after.key),
                     Value::from(after.seq),
+                    Value::from(i64::from(limit.get()) + 1),
+                ],
+            )
+            .await?;
+        self.paged(account, rows, limit).await
+    }
+
+    pub async fn every(
+        &self,
+        account: &AccountId,
+        group: Option<&Slug>,
+        cursor: Option<Cursor>,
+        limit: Limit,
+    ) -> Result<Page<Event>, CalendarError> {
+        let Some(after) = after(cursor.as_ref()) else {
+            return Ok(cursor::empty());
+        };
+        let rows = self
+            .sql
+            .query(
+                self.sql.statements().calendar.every,
+                vec![
+                    Value::from(account.as_str()),
+                    Value::from(after.seq),
+                    Value::from(group.map_or("", Slug::as_str)),
                     Value::from(i64::from(limit.get()) + 1),
                 ],
             )
@@ -750,10 +789,124 @@ impl SqlCalendar<'_> {
         Ok(events)
     }
 
+    pub async fn links(&self, account: &AccountId) -> Result<Vec<CalendarLink>, CalendarError> {
+        let rows = self
+            .sql
+            .query(
+                self.sql.statements().calendar.links,
+                vec![Value::from(account.as_str())],
+            )
+            .await?;
+        Ok(rows
+            .iter()
+            .map(|row| {
+                Ok(CalendarLink {
+                    group: link_group(row, 0)?,
+                    secret: stored(row.text(1)?, "a calendar link")?,
+                })
+            })
+            .collect::<Result<_, DatabaseError>>()?)
+    }
+
+    pub async fn linked(
+        &self,
+        secret: &LinkSecret,
+    ) -> Result<Option<(AccountId, Option<Slug>)>, CalendarError> {
+        let rows = self
+            .sql
+            .query(
+                self.sql.statements().calendar.linked,
+                vec![Value::from(secret.expose())],
+            )
+            .await?;
+        Ok(first(rows)
+            .map(|row| {
+                let account = stored(row.text(0)?, "an account id")?;
+                Ok::<_, DatabaseError>((account, link_group(&row, 1)?))
+            })
+            .transpose()?)
+    }
+
+    pub async fn create_link(
+        &self,
+        account: &AccountId,
+        link: &CalendarLink,
+    ) -> Result<(), CalendarError> {
+        let statements = &self.sql.statements().calendar;
+        let mut batch = Vec::new();
+        if let Some(slug) = &link.group {
+            let group = self.group(account, slug).await?;
+            if EventGroup::is_primary(slug) {
+                batch.push(Statement::new(
+                    statements.keep_primary,
+                    vec![
+                        Value::from(account.as_str()),
+                        Value::from(slug.as_str()),
+                        Value::from(group.name.as_str()),
+                    ],
+                ));
+            }
+        }
+        batch.push(Statement::new(
+            statements.insert_link,
+            link_params(account, link),
+        ));
+        self.sql.batch(batch).await.map_err(|error| match error {
+            DatabaseError::Unique => CalendarError::LinkExists,
+            DatabaseError::Reference => CalendarError::GroupNotFound,
+            error => error.into(),
+        })?;
+        Ok(())
+    }
+
+    async fn change_link(
+        &self,
+        account: &AccountId,
+        group: Option<&Slug>,
+        sql: &'static str,
+        params: Vec<Value>,
+    ) -> Result<(), CalendarError> {
+        if self.sql.execute(sql, params).await? > 0 {
+            return Ok(());
+        }
+        if let Some(slug) = group {
+            self.group(account, slug).await?;
+        }
+        Err(CalendarError::NoLink)
+    }
+
+    pub async fn reset_link(
+        &self,
+        account: &AccountId,
+        link: &CalendarLink,
+    ) -> Result<(), CalendarError> {
+        let sql = self.sql.statements().calendar.reset_link;
+        let params = link_params(account, link);
+        self.change_link(account, link.group.as_ref(), sql, params)
+            .await
+    }
+
+    pub async fn delete_link(
+        &self,
+        account: &AccountId,
+        group: Option<&Slug>,
+    ) -> Result<(), CalendarError> {
+        let sql = self.sql.statements().calendar.delete_link;
+        let params = vec![
+            Value::from(account.as_str()),
+            Value::from(group.map_or("", Slug::as_str)),
+        ];
+        self.change_link(account, group, sql, params).await
+    }
+
     pub async fn purge(&self, account: &AccountId) -> Result<(), CalendarError> {
         let statements = &self.sql.statements().calendar;
-        let batch = [statements.purge, statements.purge_groups]
-            .map(|sql| Statement::new(sql, vec![Value::from(account.as_str())]));
+        let batch = [
+            statements.purge_links,
+            statements.purge,
+            statements.purge_groups,
+        ]
+        .map(|sql| Statement::new(sql, vec![Value::from(account.as_str())]));
         self.sql.batch(batch.to_vec()).await?;
         Ok(())
     }

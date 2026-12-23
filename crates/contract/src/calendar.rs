@@ -6,6 +6,7 @@ use async_trait::async_trait;
 use jiff::Timestamp;
 use jiff::civil::{Date, DateTime};
 use jiff::tz::{TimeZone, TimeZoneDatabase};
+use metis_gateway_macros::DebugCustom;
 use strum::{EnumString, IntoStaticStr};
 
 use crate::address::EmailAddress;
@@ -21,6 +22,7 @@ use crate::slug::Slug;
 pub const MAX_RECURRENCE_LINE_BYTES: usize = 1024;
 pub const PRIMARY_GROUP: &str = "primary";
 pub const MAX_UID_BYTES: usize = 1024;
+pub const MAX_LINK_SECRET_BYTES: usize = 128;
 
 static ZONES: LazyLock<TimeZoneDatabase> = LazyLock::new(TimeZoneDatabase::bundled);
 
@@ -402,6 +404,42 @@ impl EventGroup {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error(
+    "a calendar link's secret is letters, digits, hyphens and underscores, at most {MAX_LINK_SECRET_BYTES}"
+)]
+pub struct LinkSecretError;
+
+#[derive(Clone, PartialEq, Eq, DebugCustom)]
+pub struct LinkSecret(#[debug(redact)] String);
+
+impl LinkSecret {
+    #[must_use]
+    pub const fn expose(&self) -> &str {
+        self.0.as_str()
+    }
+}
+
+impl TryFrom<String> for LinkSecret {
+    type Error = LinkSecretError;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        let plain = value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'));
+        if value.is_empty() || value.len() > MAX_LINK_SECRET_BYTES || !plain {
+            return Err(LinkSecretError);
+        }
+        Ok(Self(value))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CalendarLink {
+    pub group: Option<Slug>,
+    pub secret: LinkSecret,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CalendarTerm {
     Title(SearchText),
@@ -437,6 +475,10 @@ pub enum CalendarError {
     GroupTaken,
     #[error("the primary group cannot be deleted")]
     PrimaryGroup,
+    #[error("the calendar or group already has a link")]
+    LinkExists,
+    #[error("the calendar or group has no link")]
+    NoLink,
     #[error("the account is not invited to that event")]
     NotInvited,
     #[error(transparent)]
@@ -450,6 +492,13 @@ pub trait Calendar: Send + Sync {
         account: &AccountId,
         from: Timestamp,
         to: Timestamp,
+        cursor: Option<Cursor>,
+        limit: Limit,
+    ) -> Result<Page<Event>, CalendarError>;
+    async fn every(
+        &self,
+        account: &AccountId,
+        group: Option<&Slug>,
         cursor: Option<Cursor>,
         limit: Limit,
     ) -> Result<Page<Event>, CalendarError>;
@@ -519,6 +568,26 @@ pub trait Calendar: Send + Sync {
         account: &AccountId,
         slug: &Slug,
     ) -> Result<Vec<EventId>, CalendarError>;
+    async fn links(&self, account: &AccountId) -> Result<Vec<CalendarLink>, CalendarError>;
+    async fn linked(
+        &self,
+        secret: &LinkSecret,
+    ) -> Result<Option<(AccountId, Option<Slug>)>, CalendarError>;
+    async fn create_link(
+        &self,
+        account: &AccountId,
+        link: CalendarLink,
+    ) -> Result<(), CalendarError>;
+    async fn reset_link(
+        &self,
+        account: &AccountId,
+        link: CalendarLink,
+    ) -> Result<(), CalendarError>;
+    async fn delete_link(
+        &self,
+        account: &AccountId,
+        group: Option<&Slug>,
+    ) -> Result<(), CalendarError>;
     async fn purge(&self, account: &AccountId) -> Result<(), CalendarError>;
 }
 

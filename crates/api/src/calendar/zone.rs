@@ -7,9 +7,10 @@ use jiff::{SignedDuration, Timestamp, ToSpan};
 use metis_gateway_contract::calendar::TimeZoneName;
 
 use super::expand::LOCAL_STAMP;
-use super::ics::Block;
+use crate::lines::Block;
 
-const HORIZON_YEARS: i64 = 10;
+const HORIZON_YEARS: i32 = 10;
+const YEAR: SignedDuration = SignedDuration::from_hours(366 * 24);
 const NAME_SEGMENTS: [usize; 3] = [3, 2, 1];
 
 pub fn named(tzid: &str) -> Option<TimeZoneName> {
@@ -34,6 +35,7 @@ pub fn named(tzid: &str) -> Option<TimeZoneName> {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Change {
+    moment: Timestamp,
     at: DateTime,
     before: Offset,
     after: Offset,
@@ -82,10 +84,7 @@ fn offset(offset: Offset) -> String {
     }
 }
 
-fn changes(zone: &TimeZone, from: Timestamp) -> Vec<Change> {
-    let until = from
-        .checked_add(SignedDuration::from_hours(HORIZON_YEARS * 366 * 24))
-        .unwrap_or(Timestamp::MAX);
+fn changes(zone: &TimeZone, from: Timestamp, until: Timestamp) -> Vec<Change> {
     let mut found: Vec<_> = zone.preceding(from).take(2).collect();
     found.reverse();
     found.extend(
@@ -98,6 +97,7 @@ fn changes(zone: &TimeZone, from: Timestamp) -> Vec<Change> {
             let moment = change.timestamp();
             let before = zone.to_offset(moment.saturating_sub(1.nanosecond()).unwrap_or(moment));
             Change {
+                moment,
                 at: before.to_datetime(moment),
                 before,
                 after: change.offset(),
@@ -151,40 +151,59 @@ fn yearly(changes: &[&Change]) -> Option<String> {
     ))
 }
 
-fn parts(zone: &TimeZone, from: Timestamp) -> Vec<Block> {
-    let changes = changes(zone, from);
-    let ruled: Option<Vec<_>> = [0, 1]
+fn ruled(changes: &[Change]) -> Option<Vec<Block>> {
+    [0, 1]
         .into_iter()
         .map(|first| {
             let half: Vec<&Change> = changes.iter().skip(first).step_by(2).collect();
             Some(half.first()?.part(Some(yearly(&half)?)))
         })
-        .collect();
-    if let Some(ruled) = ruled {
-        return ruled;
-    }
-    if changes.is_empty() {
-        let info = zone.to_offset_info(from);
-        return vec![
-            Change {
-                at: DateTime::constant(1970, 1, 1, 0, 0, 0, 0),
-                before: info.offset(),
-                after: info.offset(),
-                daylight: false,
-                abbreviation: info.abbreviation().to_owned(),
-            }
-            .part(None),
-        ];
-    }
-    changes.iter().map(|change| change.part(None)).collect()
+        .collect()
 }
 
-pub fn definition(name: &TimeZoneName, from: Timestamp) -> Option<Block> {
+fn kept(zone: &TimeZone, from: Timestamp) -> Block {
+    let info = zone.to_offset_info(from);
+    Change {
+        moment: from,
+        at: DateTime::constant(1900, 1, 1, 0, 0, 0, 0),
+        before: info.offset(),
+        after: info.offset(),
+        daylight: false,
+        abbreviation: info.abbreviation().to_owned(),
+    }
+    .part(None)
+}
+
+fn parts(zone: &TimeZone, from: Timestamp, until: Timestamp) -> Vec<Block> {
+    let changes = changes(zone, from, until);
+    let first = changes
+        .first()
+        .is_none_or(|change| change.moment > from)
+        .then(|| kept(zone, from));
+    let Some(last) = changes.last() else {
+        return first.into_iter().collect();
+    };
+    let goes_on = until.duration_since(last.moment) < YEAR;
+    let tail = (0..changes.len())
+        .filter(|_| goes_on)
+        .find_map(|index| Some((index, ruled(changes.get(index..)?)?)));
+    let (listed, rules) = tail.unwrap_or_else(|| (changes.len(), Vec::new()));
+    first
+        .into_iter()
+        .chain(changes.iter().take(listed).map(|change| change.part(None)))
+        .chain(rules)
+        .collect()
+}
+
+pub fn definition(name: &TimeZoneName, earliest: Timestamp, latest: Timestamp) -> Option<Block> {
     let zone = name.zone().ok()?;
+    let until = latest
+        .checked_add(YEAR * HORIZON_YEARS)
+        .unwrap_or(Timestamp::MAX);
     Some(Block {
         name: "VTIMEZONE",
         lines: vec![Property::new("TZID", name.as_str())],
-        blocks: parts(&zone, from),
+        blocks: parts(&zone, earliest, until),
     })
 }
 

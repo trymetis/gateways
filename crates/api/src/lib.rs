@@ -13,6 +13,7 @@ mod extract;
 mod fakes;
 mod fonts;
 mod gateway;
+mod lines;
 mod mail;
 mod metrics;
 mod notify;

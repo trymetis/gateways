@@ -207,10 +207,13 @@ impl From<DriveError> for ApiError {
 impl From<CalendarError> for ApiError {
     fn from(error: CalendarError) -> Self {
         match error {
-            CalendarError::GroupNotFound | CalendarError::NotFound => Self::not_found(error),
-            CalendarError::GroupTaken | CalendarError::PrimaryGroup | CalendarError::NotInvited => {
-                Self::conflict(error)
+            CalendarError::GroupNotFound | CalendarError::NotFound | CalendarError::NoLink => {
+                Self::not_found(error)
             }
+            CalendarError::GroupTaken
+            | CalendarError::PrimaryGroup
+            | CalendarError::LinkExists
+            | CalendarError::NotInvited => Self::conflict(error),
             CalendarError::Backend(_) => Self::unavailable(&error),
         }
     }

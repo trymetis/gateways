@@ -6,8 +6,8 @@ use jiff::Timestamp;
 use metis_gateway_contract::address::EmailAddress;
 use metis_gateway_contract::backend::BackendError;
 use metis_gateway_contract::calendar::{
-    Calendar, CalendarError, CalendarTerm, Color, Event, EventDraft, EventGroup, EventPatch,
-    EventTime, EventUid, Reply, SeriesRef,
+    Calendar, CalendarError, CalendarLink, CalendarTerm, Color, Event, EventDraft, EventGroup,
+    EventPatch, EventTime, EventUid, LinkSecret, Reply, SeriesRef,
 };
 use metis_gateway_contract::edit::Edit;
 use metis_gateway_contract::id::{AccountId, EventId};
@@ -52,6 +52,19 @@ impl Calendar for StoredCalendar {
         self.sql
             .calendar()
             .list(account, from, to, cursor, limit)
+            .await
+    }
+
+    async fn every(
+        &self,
+        account: &AccountId,
+        group: Option<&Slug>,
+        cursor: Option<Cursor>,
+        limit: Limit,
+    ) -> Result<Page<Event>, CalendarError> {
+        self.sql
+            .calendar()
+            .every(account, group, cursor, limit)
             .await
     }
 
@@ -186,6 +199,41 @@ impl Calendar for StoredCalendar {
             .calendar()
             .delete_group(account, slug, self.platform.now())
             .await
+    }
+
+    async fn links(&self, account: &AccountId) -> Result<Vec<CalendarLink>, CalendarError> {
+        self.sql.calendar().links(account).await
+    }
+
+    async fn linked(
+        &self,
+        secret: &LinkSecret,
+    ) -> Result<Option<(AccountId, Option<Slug>)>, CalendarError> {
+        self.sql.calendar().linked(secret).await
+    }
+
+    async fn create_link(
+        &self,
+        account: &AccountId,
+        link: CalendarLink,
+    ) -> Result<(), CalendarError> {
+        self.sql.calendar().create_link(account, &link).await
+    }
+
+    async fn reset_link(
+        &self,
+        account: &AccountId,
+        link: CalendarLink,
+    ) -> Result<(), CalendarError> {
+        self.sql.calendar().reset_link(account, &link).await
+    }
+
+    async fn delete_link(
+        &self,
+        account: &AccountId,
+        group: Option<&Slug>,
+    ) -> Result<(), CalendarError> {
+        self.sql.calendar().delete_link(account, group).await
     }
 
     async fn purge(&self, account: &AccountId) -> Result<(), CalendarError> {

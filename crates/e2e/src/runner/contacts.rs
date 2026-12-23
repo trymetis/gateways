@@ -84,6 +84,18 @@ async fn cards(context: &Context) -> Result<(), Failure> {
         &view::string(&stored, "/organization")?,
         &"Lantern Works Ltd".to_owned(),
     )?;
+    let exported = ana
+        .api
+        .get("/v2/contacts/export")
+        .await?
+        .expect(StatusCode::OK)?;
+    let file = String::from_utf8_lossy(&exported.body).replace("\r\n ", "");
+    holds(
+        "the export holds the card",
+        file.contains(&format!(
+            "EMAIL;TYPE=WORK;TYPE=PREF:odile.{run}@lanternworks.test\r\n"
+        )) && file.contains("ORG:Lantern Works Ltd;Glaze lab\r\n"),
+    )?;
     let looked_up: Value = ana
         .api
         .post(

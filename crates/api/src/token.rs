@@ -17,6 +17,7 @@ pub const CLIENT_TOKEN_PREFIX: &str = "mgc_";
 pub const CODE_PREFIX: &str = "mgo_";
 pub const CLIENT_SECRET_PREFIX: &str = "mgs_";
 pub const ADMIN_KEY_PREFIX: &str = "mgk_";
+pub const CALENDAR_LINK_PREFIX: &str = "mgl_";
 
 pub const ACCESS_LIFETIME: SignedDuration = SignedDuration::from_mins(15);
 pub const CODE_LIFETIME: SignedDuration = SignedDuration::from_mins(5);

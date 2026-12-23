@@ -1,8 +1,10 @@
+mod vcard;
+
 use std::sync::Arc;
 
 use axum::Json;
 use axum::extract::State;
-use axum::http::header::{ETAG, IF_MATCH};
+use axum::http::header::{CONTENT_DISPOSITION, CONTENT_TYPE, ETAG, IF_MATCH};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum_extra::TypedHeader;
@@ -18,6 +20,7 @@ use metis_gateway_contract::contacts::{
 };
 use metis_gateway_contract::id::{AccountId, ContactId, GroupId};
 use metis_gateway_contract::name::ShortName;
+use metis_gateway_contract::page::{Limit, MAX_LIMIT};
 use metis_gateway_contract::search::parse_search;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -268,6 +271,40 @@ pub async fn list_cards(
         items: page.items.iter().map(ContactView::from).collect(),
         next: next(page.next),
     }))
+}
+
+#[utoipa::path(
+    get,
+    path = "/v2/contacts/export",
+    responses((status = 200, description = "Every contact in one vCard 3.0 file", body = String, content_type = "text/vcard")),
+    security(("account" = [])),
+    tag = "contacts"
+)]
+pub async fn export(
+    State(store): State<Arc<dyn Contacts>>,
+    Account(account): Account,
+) -> Result<Response, ApiError> {
+    let groups = store.groups(&account).await?;
+    let limit = Limit::try_from(MAX_LIMIT).unwrap_or_default();
+    let mut contacts = Vec::new();
+    let mut cursor = None;
+    loop {
+        let page = store.list(&account, cursor, limit).await?;
+        contacts.extend(page.items);
+        if page.next.is_none() {
+            break;
+        }
+        cursor = page.next;
+    }
+    let file = vcard::write(&contacts, &groups).map_err(|error| ApiError::unavailable(&error))?;
+    Ok((
+        [
+            (CONTENT_TYPE, "text/vcard; charset=utf-8"),
+            (CONTENT_DISPOSITION, "attachment; filename=\"contacts.vcf\""),
+        ],
+        file,
+    )
+        .into_response())
 }
 
 #[utoipa::path(

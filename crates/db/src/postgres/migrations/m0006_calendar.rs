@@ -12,6 +12,15 @@ pub const MIGRATION: Migration = Migration::new(
             color TEXT,
             PRIMARY KEY (account, slug)
         )",
+        "CREATE TABLE calendar_links (
+            secret TEXT PRIMARY KEY,
+            account TEXT NOT NULL REFERENCES accounts (id) ON DELETE CASCADE,
+            group_slug TEXT,
+            FOREIGN KEY (account, group_slug) REFERENCES calendar_groups (account, slug)
+                ON DELETE CASCADE
+        )",
+        "CREATE UNIQUE INDEX calendar_links_group
+            ON calendar_links (account, coalesce(group_slug, ''))",
         "CREATE TABLE calendar_events (
             seq BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
             account TEXT NOT NULL REFERENCES accounts (id) ON DELETE CASCADE,

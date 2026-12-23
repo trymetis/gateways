@@ -2,6 +2,7 @@ mod arrival;
 mod expand;
 mod ics;
 mod invite;
+pub mod link;
 mod zone;
 
 use std::collections::HashSet;
@@ -16,9 +17,10 @@ use jiff::Timestamp;
 use jiff::civil::Date;
 use metis_gateway_contract::address::EmailAddress;
 use metis_gateway_contract::calendar::{
-    Attendee, AttendeeResponse, Calendar, CalendarError, CalendarTerm, Conference, ConferencePhone,
-    DateTimeAt, DateTimeValue, Event, EventDetails, EventDraft, EventGroup, EventPatch,
-    EventStatus, EventTime, Invitee, PRIMARY_GROUP, RecurrenceLine, Reply, SeriesRef, TimeZoneName,
+    Attendee, AttendeeResponse, Calendar, CalendarError, CalendarLink, CalendarTerm, Conference,
+    ConferencePhone, DateTimeAt, DateTimeValue, Event, EventDetails, EventDraft, EventGroup,
+    EventPatch, EventStatus, EventTime, Invitee, PRIMARY_GROUP, RecurrenceLine, Reply, SeriesRef,
+    TimeZoneName,
 };
 use metis_gateway_contract::change::{Change, ItemChange, LocatedKind};
 use metis_gateway_contract::edit::Edit;
@@ -1120,15 +1122,18 @@ pub struct EventGroupView {
     pub slug: String,
     pub name: String,
     pub color: Option<String>,
+    pub link: Option<String>,
 }
 
-impl From<EventGroup> for EventGroupView {
-    fn from(group: EventGroup) -> Self {
-        Self {
-            slug: group.slug.into(),
-            name: group.name.into(),
-            color: group.color.map(Into::into),
-        }
+fn group_view(gateway: &Gateway, group: EventGroup, links: &[CalendarLink]) -> EventGroupView {
+    let link = links
+        .iter()
+        .find(|link| link.group.as_ref() == Some(&group.slug));
+    EventGroupView {
+        link: link.map(|link| link::address(gateway, &link.secret)),
+        slug: group.slug.into(),
+        name: group.name.into(),
+        color: group.color.map(Into::into),
     }
 }
 
@@ -1142,12 +1147,17 @@ list!(EventGroupList, EventGroupView);
     tag = "calendar"
 )]
 pub async fn groups(
+    State(gateway): State<Arc<Gateway>>,
     State(store): State<Arc<dyn Calendar>>,
     Account(account): Account,
 ) -> Result<Json<EventGroupList>, ApiError> {
     let groups = store.groups(&account).await?;
+    let links = store.links(&account).await?;
     Ok(Json(EventGroupList {
-        items: groups.into_iter().map(EventGroupView::from).collect(),
+        items: groups
+            .into_iter()
+            .map(|group| group_view(&gateway, group, &links))
+            .collect(),
         next: None,
     }))
 }
@@ -1187,7 +1197,7 @@ pub async fn create_group(
         .transpose()?;
     let group = EventGroup { slug, name, color };
     store.create_group(&account, group.clone()).await?;
-    Ok((StatusCode::CREATED, Json(group.into())))
+    Ok((StatusCode::CREATED, Json(group_view(&gateway, group, &[]))))
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
@@ -1212,6 +1222,7 @@ pub struct EventGroupPatch {
     tag = "calendar"
 )]
 pub async fn update_group(
+    State(gateway): State<Arc<Gateway>>,
     State(store): State<Arc<dyn Calendar>>,
     Account(account): Account,
     Segments(slug): Segments<String>,
@@ -1225,7 +1236,8 @@ pub async fn update_group(
         Field::Value(color) => Edit::Set(checked("color", color)?),
     };
     let updated = store.update_group(&account, &slug, name, color).await?;
-    Ok(Json(updated.into()))
+    let links = store.links(&account).await?;
+    Ok(Json(group_view(&gateway, updated, &links)))
 }
 
 #[utoipa::path(

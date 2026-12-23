@@ -35,7 +35,7 @@ fn onsets(definition: &Block) -> Vec<(Timestamp, SignedDuration)> {
                     .parse::<RRuleSet>()
                     .unwrap()
                     .into_iter()
-                    .take(14)
+                    .take(60)
                     .map(|zoned| zoned.timestamp())
                     .collect()
             },
@@ -55,34 +55,49 @@ fn at_utc(local: &str) -> Timestamp {
 }
 
 #[test]
-fn every_zone_is_defined_as_it_is_kept_for_the_next_nine_years() {
-    let from = at("2026-03-04T09:30:00Z");
+fn every_zone_is_defined_as_it_is_kept_from_any_year_until_nine_years_on() {
+    let latest = at("2026-03-04T09:30:00Z");
     let mut checked = 0;
     for name in jiff::tz::TimeZoneDatabase::bundled().available() {
         let name: TimeZoneName = id(name.as_str());
         let zone = name.zone().unwrap();
-        let onsets = onsets(&definition(&name, from).unwrap());
-        for month in 0..108 {
-            let moment = from.to_zoned_datetime(TimeZone::UTC) + Span::new().months(month);
-            let kept = zone.to_offset(moment.timestamp()).seconds();
-            let (_, defined) = onsets
-                .iter()
-                .rfind(|(onset, _)| *onset <= moment.timestamp())
-                .unwrap();
-            assert_eq!(
-                *defined,
-                SignedDuration::from_secs(kept.into()),
-                "{name} at {moment}"
-            );
+        for from in [
+            "1998-01-01T00:00:00Z",
+            "2013-07-01T00:00:00Z",
+            "2021-05-01T00:00:00Z",
+        ] {
+            let from = at(from);
+            let onsets = onsets(&definition(&name, from, latest).unwrap());
+            for month in (0..).step_by(5) {
+                let moment = from.to_zoned_datetime(TimeZone::UTC) + Span::new().months(month);
+                if moment.timestamp() > latest + SignedDuration::from_hours(9 * 365 * 24) {
+                    break;
+                }
+                let kept = zone.to_offset(moment.timestamp()).seconds();
+                let (_, defined) = onsets
+                    .iter()
+                    .rfind(|(onset, _)| *onset <= moment.timestamp())
+                    .unwrap();
+                assert_eq!(
+                    *defined,
+                    SignedDuration::from_secs(kept.into()),
+                    "{name} from {from} at {moment}"
+                );
+            }
+            checked += 1;
         }
-        checked += 1;
     }
-    assert!(checked > 400);
+    assert!(checked > 1200);
 }
 
 #[test]
 fn a_zone_with_summer_time_is_two_yearly_rules() {
-    let definition = definition(&id("Europe/Lisbon"), at("2026-03-04T09:30:00Z")).unwrap();
+    let definition = definition(
+        &id("Europe/Lisbon"),
+        at("2026-03-04T09:30:00Z"),
+        at("2026-03-04T09:30:00Z"),
+    )
+    .unwrap();
     let mut file = String::new();
     definition.write(&mut file).unwrap();
     assert_eq!(

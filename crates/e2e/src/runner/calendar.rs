@@ -299,8 +299,8 @@ async fn groups(context: &Context) -> Result<(), Failure> {
         "the calendar's groups",
         &view::items(&found)?,
         &vec![
-            json!({ "slug": "primary", "name": "Primary", "color": null }),
-            json!({ "slug": "work", "name": "Studio", "color": "#3f8f6b" }),
+            json!({ "slug": "primary", "name": "Primary", "color": null, "link": null }),
+            json!({ "slug": "work", "name": "Studio", "color": "#3f8f6b", "link": null }),
         ],
     )?;
     let mut events = Vec::new();
@@ -531,6 +531,60 @@ async fn invitations(context: &Context) -> Result<(), Failure> {
         .map(|_| ())
 }
 
+fn path_of(link: &str) -> Result<String, Failure> {
+    url::Url::parse(link)
+        .map(|link| link.path().to_owned())
+        .map_err(|error| Failure::new(format!("{link} is no address: {error}")))
+}
+
+async fn links(context: &Context) -> Result<(), Failure> {
+    let ana = &context.world.accounts[0];
+    let title = format!("Kiln inspection {}", context.world.run);
+    ana.api
+        .post(
+            "/v2/calendar/events",
+            &json!({
+                "title": title,
+                "start": { "dateTime": "2031-05-08T09:00:00", "timeZone": "Europe/Lisbon" },
+                "end": { "dateTime": "2031-05-08T10:00:00", "timeZone": "Europe/Lisbon" },
+            }),
+        )
+        .await?
+        .expect(StatusCode::CREATED)?;
+    let anyone = ana.api.without_token();
+    for route in ["/v2/calendar/link", "/v2/calendar/groups/primary/link"] {
+        let made: Value = ana
+            .api
+            .post(route, &Value::Null)
+            .await?
+            .expect(StatusCode::CREATED)?
+            .json()?;
+        let first = path_of(&view::string(&made, "/link")?)?;
+        let file = anyone.get(&first).await?.expect(StatusCode::OK)?.body;
+        holds(
+            "the linked calendar carries the event",
+            String::from_utf8_lossy(&file)
+                .replace("\r\n ", "")
+                .contains(&title),
+        )?;
+        let reset: Value = ana
+            .api
+            .put(route, &Value::Null)
+            .await?
+            .expect(StatusCode::OK)?
+            .json()?;
+        let second = path_of(&view::string(&reset, "/link")?)?;
+        anyone.get(&first).await?.expect(StatusCode::NOT_FOUND)?;
+        anyone.get(&second).await?.expect(StatusCode::OK)?;
+        ana.api
+            .delete(route)
+            .await?
+            .expect(StatusCode::NO_CONTENT)?;
+        anyone.get(&second).await?.expect(StatusCode::NOT_FOUND)?;
+    }
+    Ok(())
+}
+
 pub async fn run(context: &Context, report: &mut Report) {
     report.record(
         "calendar: an event is created, answered, found and deleted",
@@ -547,6 +601,10 @@ pub async fn run(context: &Context, report: &mut Report) {
     report.record(
         "calendar: a group holds events and gives them back to primary",
         groups(context).await,
+    );
+    report.record(
+        "calendar: a private link reads the calendar until it is reset or deleted",
+        links(context).await,
     );
     if context.world.serves("mail") {
         report.record(

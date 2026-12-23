@@ -1,6 +1,7 @@
 use utoipa::openapi::security::{Http, HttpAuthScheme, SecurityScheme};
 use utoipa::{Modify, OpenApi};
 
+use crate::calendar::link;
 use crate::{
     account, admin, calendar, changes, contacts, discovery, drive, fonts, mail, notify, oauth,
     subscription,
@@ -113,8 +114,18 @@ impl Modify for Security {
         calendar::create_group,
         calendar::update_group,
         calendar::delete_group,
+        link::get_link,
+        link::create_link,
+        link::reset_link,
+        link::delete_link,
+        link::get_group_link,
+        link::create_group_link,
+        link::reset_group_link,
+        link::delete_group_link,
+        link::linked_calendar,
         changes::calendar_changes,
         contacts::list_cards,
+        contacts::export,
         contacts::create_card,
         contacts::get_card,
         contacts::replace_card,

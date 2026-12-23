@@ -29,6 +29,7 @@ The crates, how a gateway picks them and the traits it implements with these vie
   - `messages`, `drive_files`, `drive_entries` and `drive_uploads` do not cascade from the account or a folder, because their blobs are removed by key; a delete that would lose a key is refused.
   - `changes.item` and the columns beside it are plain text, because a change outlives its item; `subscriptions.location` is too, because it holds a mail folder, a drive entry or a calendar group.
   - A series' changed occurrences do not cascade, because Turso refuses a cascade into the FTS-indexed table being deleted from; one statement deletes the series with them.
+  - `calendar_links.group_slug` is `NULL` for the whole calendar, and a link for `primary` first writes that group's row, so the reference holds.
   - A calendar event's group does not cascade, because deleting a group returns its events to `primary` first.
   - A root drive entry's `parent` is `NULL`, so its unique name index is on `coalesce(parent, '')`, and the statements read and bind the root as `''`.
 - **A component is migrated together with the ones its tables reference**: every component needs `Accounts`, and `Subscriptions` needs `OAuth`.
