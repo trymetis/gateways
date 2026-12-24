@@ -1,14 +1,14 @@
 use metis_gateway_contract::subscription::SubscriptionTarget;
 
 use super::*;
-use crate::studio::{NOW, Studio, account, id};
+use crate::test_store::{NOW, TestStore, account, id};
 
 const MISSED: &str = "2026-03-04T11:00:00Z";
 const EARLIER: &str = "2026-03-04T10:30:00Z";
 const LATER: &str = "2026-03-04T11:45:00Z";
 
-async fn watched(studio: &Studio) -> StoredSubscriptions {
-    let store = StoredSubscriptions::new(studio.sql.clone());
+async fn watched(test_store: &TestStore) -> StoredSubscriptions {
+    let store = StoredSubscriptions::new(test_store.sql.clone());
     store
         .create(Subscription {
             id: id("subscription-inbox"),
@@ -35,8 +35,8 @@ async fn failing_since(store: &StoredSubscriptions) -> Option<String> {
 
 #[tokio::test]
 async fn the_earliest_missed_change_is_the_failing_time() {
-    let studio = Studio::open().await;
-    let store = watched(&studio).await;
+    let test_store = TestStore::open().await;
+    let store = watched(&test_store).await;
     for at in [MISSED, EARLIER, LATER] {
         store
             .mark_failing(&id("subscription-inbox"), at.parse().unwrap())
@@ -48,8 +48,8 @@ async fn the_earliest_missed_change_is_the_failing_time() {
 
 #[tokio::test]
 async fn only_the_missed_time_that_was_told_is_cleared() {
-    let studio = Studio::open().await;
-    let store = watched(&studio).await;
+    let test_store = TestStore::open().await;
+    let store = watched(&test_store).await;
     let subscription = id("subscription-inbox");
     store
         .mark_failing(&subscription, MISSED.parse().unwrap())
@@ -72,8 +72,8 @@ async fn only_the_missed_time_that_was_told_is_cleared() {
 
 #[tokio::test]
 async fn a_calendar_is_watched_whole_or_one_group_of_it() {
-    let studio = Studio::open().await;
-    let store = StoredSubscriptions::new(studio.sql.clone());
+    let test_store = TestStore::open().await;
+    let store = StoredSubscriptions::new(test_store.sql.clone());
     let scopes = [None, Some(id("work"))];
     for (index, scope) in scopes.iter().enumerate() {
         store

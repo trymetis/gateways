@@ -10,9 +10,9 @@ mod oauth;
 mod policy;
 mod settings;
 mod slugger;
-#[cfg(test)]
-mod studio;
 mod subscriptions;
+#[cfg(test)]
+mod test_store;
 
 pub use accounts::LocalAccounts;
 pub use calendar::StoredCalendar;

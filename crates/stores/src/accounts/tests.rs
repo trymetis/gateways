@@ -4,7 +4,7 @@ use metis_gateway_contract::account::CREDENTIAL_STAMP_BYTES;
 use metis_gateway_db::{Database, DatabaseError, Statement};
 
 use super::*;
-use crate::studio::{Studio, id};
+use crate::test_store::{TestStore, id};
 
 struct Plain;
 
@@ -25,11 +25,11 @@ impl PasswordHasher for Plain {
 
 #[tokio::test]
 async fn setting_a_password_ends_every_other_link() {
-    let studio = Studio::open().await;
+    let test_store = TestStore::open().await;
     let accounts = LocalAccounts::new(
-        studio.sql.clone(),
+        test_store.sql.clone(),
         Arc::new(Plain),
-        studio.platform.clone(),
+        test_store.platform.clone(),
         Policy::default(),
     );
     let name: AccountName = id("odile.marchetti");
@@ -76,50 +76,50 @@ const OF_AN_ACCOUNT: [&str; 7] = [
 const FILE: &str = "INSERT INTO drive_files (account, id, blob_key, size, refs)
     VALUES ('account-ana.rivas', 'file-3', 'files/3', 5, 1)";
 
-async fn run(studio: &Studio, sql: &'static str) -> Result<u64, DatabaseError> {
-    studio
+async fn run(test_store: &TestStore, sql: &'static str) -> Result<u64, DatabaseError> {
+    test_store
         .database
         .execute(Statement::new(sql, Vec::new()))
         .await
 }
 
-async fn purge(studio: &Studio) -> Result<AccountId, AccountsError> {
+async fn purge(test_store: &TestStore) -> Result<AccountId, AccountsError> {
     let stamp = CredentialStamp::new([8; CREDENTIAL_STAMP_BYTES]);
-    let accounts = studio.sql.accounts();
+    let accounts = test_store.sql.accounts();
     let _ = accounts.delete(&id("ana.rivas"), stamp).await;
     accounts.purge(&id("ana.rivas")).await
 }
 
 #[tokio::test]
 async fn a_purged_account_leaves_no_row_behind() {
-    let studio = Studio::open().await;
+    let test_store = TestStore::open().await;
     for sql in OF_AN_ACCOUNT {
-        assert_eq!(run(&studio, sql).await.unwrap(), 1, "{sql}");
+        assert_eq!(run(&test_store, sql).await.unwrap(), 1, "{sql}");
     }
-    purge(&studio).await.unwrap();
+    purge(&test_store).await.unwrap();
     for sql in OF_AN_ACCOUNT {
         let table = sql.split(' ').nth(2).unwrap();
-        assert_eq!(studio.rows(table).await, 0, "{table}");
+        assert_eq!(test_store.rows(table).await, 0, "{table}");
     }
 }
 
 #[tokio::test]
 async fn an_account_whose_files_are_still_stored_cannot_be_purged() {
-    let studio = Studio::open().await;
-    run(&studio, FILE).await.unwrap();
-    let refused = purge(&studio).await;
-    run(&studio, "DELETE FROM drive_files").await.unwrap();
+    let test_store = TestStore::open().await;
+    run(&test_store, FILE).await.unwrap();
+    let refused = purge(&test_store).await;
+    run(&test_store, "DELETE FROM drive_files").await.unwrap();
     assert!(refused.is_err());
-    assert!(purge(&studio).await.is_ok());
+    assert!(purge(&test_store).await.is_ok());
 }
 
 #[tokio::test]
 async fn a_repeated_row_and_a_missing_parent_are_told_apart() {
-    let studio = Studio::open().await;
-    run(&studio, FILE).await.unwrap();
-    let repeated = run(&studio, FILE).await;
+    let test_store = TestStore::open().await;
+    run(&test_store, FILE).await.unwrap();
+    let repeated = run(&test_store, FILE).await;
     let orphan = run(
-        &studio,
+        &test_store,
         "INSERT INTO calendar_groups (account, slug, name)
             VALUES ('account-odile', 'family', 'Family')",
     )

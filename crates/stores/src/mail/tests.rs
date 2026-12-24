@@ -3,7 +3,7 @@ use metis_gateway_contract::search::parse_search;
 use metis_gateway_db::{Database, Statement};
 
 use super::*;
-use crate::studio::{NOW, Studio, account, id};
+use crate::test_store::{NOW, TestStore, account, id};
 
 const BUILT: &[u8] = b"From: Ana Rivas <ana.rivas@quillfeather.org>\r\n\
 To: odile@lanternworks.net\r\n\
@@ -45,11 +45,11 @@ impl Sender for Post {
     }
 }
 
-fn mail(studio: &Studio, blobs: Arc<dyn BlobStore>) -> StoredMail {
+fn mail(test_store: &TestStore, blobs: Arc<dyn BlobStore>) -> StoredMail {
     StoredMail::new(
-        studio.sql.clone(),
+        test_store.sql.clone(),
         blobs,
-        studio.platform.clone(),
+        test_store.platform.clone(),
         Arc::new(Post),
     )
 }
@@ -95,8 +95,8 @@ async fn status_of(mail: &StoredMail, message: &MessageId) -> Option<DeliverySta
 
 #[tokio::test]
 async fn a_message_that_was_sent_but_not_kept_is_still_sent() {
-    let studio = Studio::open().await;
-    let mail = mail(&studio, studio.full_disk());
+    let test_store = TestStore::open().await;
+    let mail = mail(&test_store, test_store.full_disk());
     assert_eq!(
         mail.send(
             &account(),
@@ -115,8 +115,8 @@ async fn a_message_that_was_sent_but_not_kept_is_still_sent() {
 
 #[tokio::test]
 async fn a_sent_copy_does_not_count_as_a_received_one() {
-    let studio = Studio::open().await;
-    let mail = mail(&studio, studio.blobs.clone());
+    let test_store = TestStore::open().await;
+    let mail = mail(&test_store, test_store.blobs.clone());
     let header = id("<kiln-7@quillfeather.org>");
     let raw = Bytes::from_static(BUILT);
     mail.send(&account(), raw.clone(), placed(Folder::Sent, None), None)
@@ -136,8 +136,8 @@ async fn a_sent_copy_does_not_count_as_a_received_one() {
 
 #[tokio::test]
 async fn a_message_without_a_date_is_dated_by_its_arrival() {
-    let studio = Studio::open().await;
-    let mail = mail(&studio, studio.blobs.clone());
+    let test_store = TestStore::open().await;
+    let mail = mail(&test_store, test_store.blobs.clone());
     let raw =
         Bytes::from_static(b"From: odile@lanternworks.net\r\nSubject: Rota\r\n\r\nHello.\r\n");
     let arrived = placed(Folder::Inbox, Some("2026-03-04T11:59:58Z"));
@@ -155,8 +155,8 @@ async fn a_message_without_a_date_is_dated_by_its_arrival() {
 
 #[tokio::test]
 async fn an_older_delivery_event_leaves_the_newer_status() {
-    let studio = Studio::open().await;
-    let mail = mail(&studio, studio.blobs.clone());
+    let test_store = TestStore::open().await;
+    let mail = mail(&test_store, test_store.blobs.clone());
     let raw = Bytes::from_static(BUILT);
     let sent = mail
         .send(&account(), raw, placed(Folder::Sent, None), None)
@@ -189,8 +189,8 @@ async fn an_older_delivery_event_leaves_the_newer_status() {
 
 #[tokio::test]
 async fn a_delivery_event_before_the_sent_copy_reaches_it_once_kept() {
-    let studio = Studio::open().await;
-    let mail = mail(&studio, studio.blobs.clone());
+    let test_store = TestStore::open().await;
+    let mail = mail(&test_store, test_store.blobs.clone());
     let mut early = Vec::new();
     for (status, at) in [
         (DeliveryStatus::Delivered, "2026-03-04T12:00:09Z"),
@@ -217,8 +217,8 @@ async fn a_delivery_event_before_the_sent_copy_reaches_it_once_kept() {
 
 #[tokio::test]
 async fn a_conversation_leaves_out_its_trash_and_spam_except_in_those_folders() {
-    let studio = Studio::open().await;
-    let mail = mail(&studio, studio.blobs.clone());
+    let test_store = TestStore::open().await;
+    let mail = mail(&test_store, test_store.blobs.clone());
     for (number, folder, body) in [
         (1, Folder::Inbox, "Noon works."),
         (2, Folder::Archive, "Bring tiles."),
@@ -292,8 +292,8 @@ fn marker(date: &str) -> DeletedMarker {
     }
 }
 
-async fn stored_markers(studio: &Studio) -> usize {
-    studio
+async fn stored_markers(test_store: &TestStore) -> usize {
+    test_store
         .database
         .query(Statement::new(
             "SELECT thread FROM deleted_messages",
@@ -306,8 +306,8 @@ async fn stored_markers(studio: &Studio) -> usize {
 
 #[tokio::test]
 async fn a_message_deleted_for_good_leaves_its_date_in_the_conversation() {
-    let studio = Studio::open().await;
-    let mail = mail(&studio, studio.blobs.clone());
+    let test_store = TestStore::open().await;
+    let mail = mail(&test_store, test_store.blobs.clone());
     let kept = arrive(&mail, 2).await;
     let (later, earlier) = (arrive(&mail, 3).await, arrive(&mail, 1).await);
     let thread = thread_of(&mail, &kept).await;
@@ -335,19 +335,19 @@ async fn a_message_deleted_for_good_leaves_its_date_in_the_conversation() {
 
 #[tokio::test]
 async fn a_conversation_with_no_message_left_keeps_no_marker() {
-    let studio = Studio::open().await;
-    let mail = mail(&studio, studio.blobs.clone());
+    let test_store = TestStore::open().await;
+    let mail = mail(&test_store, test_store.blobs.clone());
     let (first, second) = (arrive(&mail, 1).await, arrive(&mail, 2).await);
     delete(&mail, &[&first]).await;
-    let before = stored_markers(&studio).await;
+    let before = stored_markers(&test_store).await;
     delete(&mail, &[&second]).await;
-    assert_eq!((before, stored_markers(&studio).await), (1, 0));
+    assert_eq!((before, stored_markers(&test_store).await), (1, 0));
 }
 
 #[tokio::test]
 async fn a_conversation_its_last_draft_leaves_keeps_no_marker() {
-    let studio = Studio::open().await;
-    let mail = mail(&studio, studio.blobs.clone());
+    let test_store = TestStore::open().await;
+    let mail = mail(&test_store, test_store.blobs.clone());
     let other = mail
         .store(
             &account(),
@@ -381,7 +381,7 @@ async fn a_conversation_its_last_draft_leaves_keeps_no_marker() {
         .await
         .unwrap();
     delete(&mail, &[&gone]).await;
-    let before = stored_markers(&studio).await;
+    let before = stored_markers(&test_store).await;
     mail.replace(
         &account(),
         &draft,
@@ -393,7 +393,7 @@ async fn a_conversation_its_last_draft_leaves_keeps_no_marker() {
     assert_eq!(
         (
             before,
-            stored_markers(&studio).await,
+            stored_markers(&test_store).await,
             thread_of(&mail, &draft).await
         ),
         (1, 0, thread_of(&mail, &other).await)
@@ -402,19 +402,19 @@ async fn a_conversation_its_last_draft_leaves_keeps_no_marker() {
 
 #[tokio::test]
 async fn purging_an_account_removes_its_markers() {
-    let studio = Studio::open().await;
-    let mail = mail(&studio, studio.blobs.clone());
+    let test_store = TestStore::open().await;
+    let mail = mail(&test_store, test_store.blobs.clone());
     arrive(&mail, 1).await;
     delete(&mail, &[&arrive(&mail, 2).await]).await;
-    let before = stored_markers(&studio).await;
+    let before = stored_markers(&test_store).await;
     mail.purge(&account()).await.unwrap();
-    assert_eq!((before, stored_markers(&studio).await), (1, 0));
+    assert_eq!((before, stored_markers(&test_store).await), (1, 0));
 }
 
 #[tokio::test]
 async fn a_reply_that_was_never_sent_leaves_no_marker() {
-    let studio = Studio::open().await;
-    let mail = mail(&studio, studio.blobs.clone());
+    let test_store = TestStore::open().await;
+    let mail = mail(&test_store, test_store.blobs.clone());
     let received = arrive(&mail, 1).await;
     let thread = thread_of(&mail, &received).await;
     let draft = mail
@@ -453,8 +453,8 @@ async fn a_reply_that_was_never_sent_leaves_no_marker() {
 
 #[tokio::test]
 async fn unread_messages_are_counted_in_one_folder_of_one_account() {
-    let studio = Studio::open().await;
-    let mail = mail(&studio, studio.blobs.clone());
+    let test_store = TestStore::open().await;
+    let mail = mail(&test_store, test_store.blobs.clone());
     let mut inbox = Vec::new();
     for (number, folder) in [
         (1, Folder::Inbox),
@@ -489,8 +489,8 @@ async fn unread_messages_are_counted_in_one_folder_of_one_account() {
 
 #[tokio::test]
 async fn messages_are_looked_up_by_id_newest_first_in_one_account() {
-    let studio = Studio::open().await;
-    let mail = mail(&studio, studio.blobs.clone());
+    let test_store = TestStore::open().await;
+    let mail = mail(&test_store, test_store.blobs.clone());
     let mut stored = Vec::new();
     for (owner, number, folder) in [
         (account(), 1, Folder::Archive),
@@ -525,8 +525,8 @@ async fn messages_are_looked_up_by_id_newest_first_in_one_account() {
 
 #[tokio::test]
 async fn a_message_is_found_by_the_tag_of_the_address_it_was_sent_to() {
-    let studio = Studio::open().await;
-    let mail = mail(&studio, studio.blobs.clone());
+    let test_store = TestStore::open().await;
+    let mail = mail(&test_store, test_store.blobs.clone());
     let tagged = Bytes::from(
         String::from_utf8(reply(1, "Noon works.").to_vec())
             .unwrap()
@@ -568,8 +568,8 @@ async fn a_message_is_found_by_the_tag_of_the_address_it_was_sent_to() {
 
 #[tokio::test]
 async fn a_message_is_found_by_an_address_its_headers_never_name() {
-    let studio = Studio::open().await;
-    let mail = mail(&studio, studio.blobs.clone());
+    let test_store = TestStore::open().await;
+    let mail = mail(&test_store, test_store.blobs.clone());
     let arrived = |address: &str| Placement {
         delivered_to: vec![id(address)],
         ..placed(Folder::Inbox, Some("2026-03-04T12:00:00Z"))
@@ -633,20 +633,23 @@ async fn a_message_is_found_by_an_address_its_headers_never_name() {
 
 #[tokio::test]
 async fn a_delivery_event_for_a_purged_account_is_dropped() {
-    let studio = Studio::open().await;
-    let mail = mail(&studio, studio.blobs.clone());
+    let test_store = TestStore::open().await;
+    let mail = mail(&test_store, test_store.blobs.clone());
     let event = delivery(DeliveryStatus::Delivered, "2026-03-04T12:00:09Z");
     let found = mail
         .record_delivery(&id("account-odile"), "send-7", event)
         .await
         .unwrap();
-    assert_eq!((found, studio.rows("pending_deliveries").await), (None, 0));
+    assert_eq!(
+        (found, test_store.rows("pending_deliveries").await),
+        (None, 0)
+    );
 }
 
 #[tokio::test]
 async fn a_message_is_emptied_by_the_time_it_was_put_away() {
-    let studio = Studio::open().await;
-    let mail = mail(&studio, studio.blobs.clone());
+    let test_store = TestStore::open().await;
+    let mail = mail(&test_store, test_store.blobs.clone());
     let mut stored = Vec::new();
     for (number, folder) in [(1, Folder::Trash), (2, Folder::Spam), (3, Folder::Inbox)] {
         let old = placed(folder, Some("2025-01-01T12:00:00Z"));
@@ -660,7 +663,7 @@ async fn a_message_is_emptied_by_the_time_it_was_put_away() {
     };
     let moved = async |message: &MessageId, folder, at: &str| {
         let ids = MessageIds::try_from(vec![message.clone()]).unwrap();
-        let sql = studio.sql.mail();
+        let sql = test_store.sql.mail();
         sql.move_to(&account(), &ids, folder, at.parse().unwrap())
             .await
             .unwrap();
@@ -670,15 +673,18 @@ async fn a_message_is_emptied_by_the_time_it_was_put_away() {
     moved(&stored[1], Folder::Trash, "2026-03-09T12:00:00Z").await;
     moved(&stored[2], Folder::Trash, "2026-03-08T12:00:00Z").await;
     assert_eq!(empty("2026-03-08T00:00:00Z").await, stored[..1]);
-    assert_eq!(stored_markers(&studio).await, 1);
+    assert_eq!(stored_markers(&test_store).await, 1);
     assert_eq!(empty("2026-03-09T00:00:00Z").await, stored[2..]);
-    assert_eq!((studio.rows("messages").await, studio.files()), (1, 1));
+    assert_eq!(
+        (test_store.rows("messages").await, test_store.files()),
+        (1, 1)
+    );
 }
 
 #[tokio::test]
 async fn a_message_taken_out_as_the_trash_is_emptied_is_kept_whole() {
-    let studio = Studio::open().await;
-    let mail = mail(&studio, studio.blobs.clone());
+    let test_store = TestStore::open().await;
+    let mail = mail(&test_store, test_store.blobs.clone());
     let mut stored = Vec::new();
     for number in 0..2 {
         let raw = reply(number, "Noon works.");
@@ -686,12 +692,12 @@ async fn a_message_taken_out_as_the_trash_is_emptied_is_kept_whole() {
         stored.push(mail.store(&account(), raw, arrived, None).await.unwrap());
     }
     let meddled = StoredMail::new(
-        studio.interrupted(&format!(
+        test_store.interrupted(&format!(
             "UPDATE messages SET folder = 'inbox' WHERE id = '{}'",
             stored[0]
         )),
-        studio.blobs.clone(),
-        studio.platform.clone(),
+        test_store.blobs.clone(),
+        test_store.platform.clone(),
         Arc::new(Post),
     );
     let before = "2026-03-05T00:00:00Z".parse().unwrap();
@@ -701,5 +707,8 @@ async fn a_message_taken_out_as_the_trash_is_emptied_is_kept_whole() {
         stored[1..]
     );
     assert!(mail.raw(&account(), &stored[0]).await.is_ok());
-    assert_eq!((stored_markers(&studio).await, studio.files()), (1, 1));
+    assert_eq!(
+        (stored_markers(&test_store).await, test_store.files()),
+        (1, 1)
+    );
 }

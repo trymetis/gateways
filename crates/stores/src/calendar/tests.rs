@@ -9,7 +9,7 @@ use metis_gateway_contract::edit::Edit;
 use metis_gateway_contract::search::parse_search;
 
 use super::*;
-use crate::studio::{Studio, account, id};
+use crate::test_store::{TestStore, account, id};
 
 static FIRINGS: AtomicU64 = AtomicU64::new(1);
 
@@ -67,8 +67,8 @@ fn firing(series: Option<SeriesRef>) -> EventDraft {
 
 #[tokio::test]
 async fn a_changed_occurrence_is_found_by_its_moment_in_any_zone() {
-    let studio = Studio::open().await;
-    let store = StoredCalendar::new(studio.sql.clone(), studio.platform.clone());
+    let test_store = TestStore::open().await;
+    let store = StoredCalendar::new(test_store.sql.clone(), test_store.platform.clone());
     let weekly = store.create(&account(), firing(None)).await.unwrap().id;
     let series = SeriesRef {
         series: weekly.clone(),
@@ -99,8 +99,8 @@ async fn a_changed_occurrence_is_found_by_its_moment_in_any_zone() {
 
 #[tokio::test]
 async fn an_invitation_is_answered_whatever_the_case_of_its_address() {
-    let studio = Studio::open().await;
-    let store = StoredCalendar::new(studio.sql.clone(), studio.platform.clone());
+    let test_store = TestStore::open().await;
+    let store = StoredCalendar::new(test_store.sql.clone(), test_store.platform.clone());
     let event = store.create(&account(), firing(None)).await.unwrap();
     store
         .respond(
@@ -146,8 +146,8 @@ async fn create(store: &StoredCalendar, slug: &str, name: &str) {
 
 #[tokio::test]
 async fn a_series_moves_to_a_group_with_its_changed_occurrences() {
-    let studio = Studio::open().await;
-    let store = StoredCalendar::new(studio.sql.clone(), studio.platform.clone());
+    let test_store = TestStore::open().await;
+    let store = StoredCalendar::new(test_store.sql.clone(), test_store.platform.clone());
     create(&store, "work", "Work").await;
     let series = store.create(&account(), firing(None)).await.unwrap();
     let changed = firing(Some(first_firing(&series)));
@@ -169,8 +169,8 @@ async fn a_series_moves_to_a_group_with_its_changed_occurrences() {
 
 #[tokio::test]
 async fn deleting_a_group_brings_its_events_back_to_primary() {
-    let studio = Studio::open().await;
-    let store = StoredCalendar::new(studio.sql.clone(), studio.platform.clone());
+    let test_store = TestStore::open().await;
+    let store = StoredCalendar::new(test_store.sql.clone(), test_store.platform.clone());
     create(&store, "work", "Work").await;
     create(&store, "family", "Family").await;
     let mut events = Vec::new();
@@ -198,8 +198,8 @@ async fn deleting_a_group_brings_its_events_back_to_primary() {
 
 #[tokio::test]
 async fn an_event_needs_a_group_its_own_account_has() {
-    let studio = Studio::open().await;
-    let store = StoredCalendar::new(studio.sql.clone(), studio.platform.clone());
+    let test_store = TestStore::open().await;
+    let store = StoredCalendar::new(test_store.sql.clone(), test_store.platform.clone());
     let bo = id("account-bo.tanaka");
     store
         .create_group(&bo, named("work", "Work", None))
@@ -228,8 +228,8 @@ async fn an_event_needs_a_group_its_own_account_has() {
 
 #[tokio::test]
 async fn a_slug_names_one_group_of_an_account() {
-    let studio = Studio::open().await;
-    let store = StoredCalendar::new(studio.sql.clone(), studio.platform.clone());
+    let test_store = TestStore::open().await;
+    let store = StoredCalendar::new(test_store.sql.clone(), test_store.platform.clone());
     create(&store, "family", "Family").await;
     for (slug, name) in [("family", "FAMILY"), ("primary", "Primary")] {
         let again = store
@@ -244,8 +244,8 @@ async fn a_slug_names_one_group_of_an_account() {
 
 #[tokio::test]
 async fn any_group_can_be_renamed_and_coloured_until_the_account_is_purged() {
-    let studio = Studio::open().await;
-    let store = StoredCalendar::new(studio.sql.clone(), studio.platform.clone());
+    let test_store = TestStore::open().await;
+    let store = StoredCalendar::new(test_store.sql.clone(), test_store.platform.clone());
     create(&store, "work", "Work").await;
     for (group, name, color) in [
         ("primary", None, Edit::Set(id("#3F8F6B"))),
@@ -295,16 +295,16 @@ async fn titled(store: &StoredCalendar, word: &str) -> Vec<EventId> {
 
 #[tokio::test]
 async fn a_deleted_series_takes_its_changed_occurrences_out_of_the_search() {
-    let studio = Studio::open().await;
-    let store = StoredCalendar::new(studio.sql.clone(), studio.platform.clone());
+    let test_store = TestStore::open().await;
+    let store = StoredCalendar::new(test_store.sql.clone(), test_store.platform.clone());
     let weekly = store.create(&account(), firing(None)).await.unwrap();
     let changed = firing(Some(first_firing(&weekly)));
     store.create(&account(), changed).await.unwrap();
     let before = titled(&store, "kiln").await.len();
     store.delete(&account(), &weekly.id).await.unwrap();
     let left = (
-        studio.rows("calendar_events").await,
-        studio.rows("calendar_attendees").await,
+        test_store.rows("calendar_events").await,
+        test_store.rows("calendar_attendees").await,
     );
     let mut glaze = firing(None);
     glaze.details.title = "Glaze mixing".to_owned();
@@ -316,8 +316,8 @@ async fn a_deleted_series_takes_its_changed_occurrences_out_of_the_search() {
 
 #[tokio::test]
 async fn a_changed_occurrence_needs_its_series() {
-    let studio = Studio::open().await;
-    let store = StoredCalendar::new(studio.sql.clone(), studio.platform.clone());
+    let test_store = TestStore::open().await;
+    let store = StoredCalendar::new(test_store.sql.clone(), test_store.platform.clone());
     let orphan = SeriesRef {
         series: id("series-7"),
         original_start: at("2026-03-04T09:30:00Z", None),
@@ -328,25 +328,25 @@ async fn a_changed_occurrence_needs_its_series() {
             .await
             .is_err()
     );
-    assert_eq!(studio.rows("calendar_events").await, 0);
+    assert_eq!(test_store.rows("calendar_events").await, 0);
 }
 
 #[tokio::test]
 async fn purging_a_calendar_removes_its_series_and_their_changed_occurrences() {
-    let studio = Studio::open().await;
-    let store = StoredCalendar::new(studio.sql.clone(), studio.platform.clone());
+    let test_store = TestStore::open().await;
+    let store = StoredCalendar::new(test_store.sql.clone(), test_store.platform.clone());
     let weekly = store.create(&account(), firing(None)).await.unwrap();
     let changed = firing(Some(first_firing(&weekly)));
     store.create(&account(), changed).await.unwrap();
-    let before = studio.rows("calendar_events").await;
+    let before = test_store.rows("calendar_events").await;
     store.purge(&account()).await.unwrap();
-    assert_eq!((before, studio.rows("calendar_events").await), (2, 0));
+    assert_eq!((before, test_store.rows("calendar_events").await), (2, 0));
 }
 
 #[tokio::test]
 async fn an_event_is_found_by_its_shared_id_with_every_field_it_was_given() {
-    let studio = Studio::open().await;
-    let store = StoredCalendar::new(studio.sql.clone(), studio.platform.clone());
+    let test_store = TestStore::open().await;
+    let store = StoredCalendar::new(test_store.sql.clone(), test_store.platform.clone());
     let draft = firing(None);
     let mut lone = firing(None);
     lone.scheduling.uid = draft.scheduling.uid.clone();
@@ -371,8 +371,8 @@ async fn an_event_is_found_by_its_shared_id_with_every_field_it_was_given() {
 
 #[tokio::test]
 async fn a_replaced_event_joins_a_series_and_keeps_its_id() {
-    let studio = Studio::open().await;
-    let store = StoredCalendar::new(studio.sql.clone(), studio.platform.clone());
+    let test_store = TestStore::open().await;
+    let store = StoredCalendar::new(test_store.sql.clone(), test_store.platform.clone());
     let series = store.create(&account(), firing(None)).await.unwrap();
     let mut lone = firing(None);
     lone.scheduling.occurrence = Some(at("2026-03-11T09:30:00Z", None));
@@ -394,8 +394,8 @@ async fn a_replaced_event_joins_a_series_and_keeps_its_id() {
 
 #[tokio::test]
 async fn one_shared_id_names_one_event_of_an_account() {
-    let studio = Studio::open().await;
-    let store = StoredCalendar::new(studio.sql.clone(), studio.platform.clone());
+    let test_store = TestStore::open().await;
+    let store = StoredCalendar::new(test_store.sql.clone(), test_store.platform.clone());
     let draft = firing(None);
     store.create(&account(), draft.clone()).await.unwrap();
     assert!(store.create(&account(), draft.clone()).await.is_err());
@@ -404,8 +404,8 @@ async fn one_shared_id_names_one_event_of_an_account() {
 
 #[tokio::test]
 async fn answering_a_series_answers_its_unanswered_occurrences_too() {
-    let studio = Studio::open().await;
-    let store = StoredCalendar::new(studio.sql.clone(), studio.platform.clone());
+    let test_store = TestStore::open().await;
+    let store = StoredCalendar::new(test_store.sql.clone(), test_store.platform.clone());
     let mut draft = firing(None);
     draft.attendees[0].response = AttendeeResponse::NeedsAction;
     let series = store.create(&account(), draft.clone()).await.unwrap();
@@ -458,8 +458,8 @@ async fn holder(store: &StoredCalendar, secret: &str) -> Option<(AccountId, Opti
 
 #[tokio::test]
 async fn the_calendar_and_each_group_hold_one_link_that_can_change() {
-    let studio = Studio::open().await;
-    let store = StoredCalendar::new(studio.sql.clone(), studio.platform.clone());
+    let test_store = TestStore::open().await;
+    let store = StoredCalendar::new(test_store.sql.clone(), test_store.platform.clone());
     create(&store, "work", "Work").await;
     for (index, group) in [None, Some("primary"), Some("work")]
         .into_iter()
@@ -498,8 +498,8 @@ async fn the_calendar_and_each_group_hold_one_link_that_can_change() {
 
 #[tokio::test]
 async fn a_link_goes_with_its_group_and_with_its_account() {
-    let studio = Studio::open().await;
-    let store = StoredCalendar::new(studio.sql.clone(), studio.platform.clone());
+    let test_store = TestStore::open().await;
+    let store = StoredCalendar::new(test_store.sql.clone(), test_store.platform.clone());
     create(&store, "work", "Work").await;
     let bo = id("account-bo.tanaka");
     let foreign = store.create_link(&bo, link(Some("work"), "foreign")).await;
@@ -524,8 +524,8 @@ async fn a_link_goes_with_its_group_and_with_its_account() {
 
 #[tokio::test]
 async fn every_event_is_listed_page_by_page_whatever_its_year() {
-    let studio = Studio::open().await;
-    let store = StoredCalendar::new(studio.sql.clone(), studio.platform.clone());
+    let test_store = TestStore::open().await;
+    let store = StoredCalendar::new(test_store.sql.clone(), test_store.platform.clone());
     create(&store, "work", "Work").await;
     let mut wanted = Vec::new();
     for (year, group) in [

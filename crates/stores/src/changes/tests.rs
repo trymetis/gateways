@@ -1,7 +1,7 @@
 use metis_gateway_contract::change::{ItemChange, LocatedKind};
 
 use super::*;
-use crate::studio::{NOW, Studio, account, id};
+use crate::test_store::{NOW, TestStore, account, id};
 
 fn moved(location: Folder, previous: Folder) -> Change {
     Change::Mail(ItemChange {
@@ -13,8 +13,8 @@ fn moved(location: Folder, previous: Folder) -> Change {
 
 #[tokio::test]
 async fn marking_a_trashed_message_read_keeps_the_folder_it_left() {
-    let studio = Studio::open().await;
-    let changes = StoredChanges::new(studio.sql.clone());
+    let test_store = TestStore::open().await;
+    let changes = StoredChanges::new(test_store.sql.clone());
     for change in [
         moved(Folder::Trash, Folder::Spam),
         moved(Folder::Spam, Folder::Trash),
@@ -34,8 +34,8 @@ async fn marking_a_trashed_message_read_keeps_the_folder_it_left() {
 
 #[tokio::test]
 async fn an_event_change_keeps_the_groups_it_names() {
-    let studio = Studio::open().await;
-    let changes = StoredChanges::new(studio.sql.clone());
+    let test_store = TestStore::open().await;
+    let changes = StoredChanges::new(test_store.sql.clone());
     let recorded = [
         LocatedKind::Created(id("family")),
         LocatedKind::Updated {

@@ -3,7 +3,7 @@ use metis_gateway_contract::contacts::{LabeledEmail, Name};
 use super::*;
 use metis_gateway_contract::search::parse_search;
 
-use crate::studio::{Studio, account, id};
+use crate::test_store::{TestStore, account, id};
 
 fn card() -> ContactCard {
     ContactCard {
@@ -35,8 +35,8 @@ fn card() -> ContactCard {
 
 #[tokio::test]
 async fn an_address_is_looked_up_in_any_case() {
-    let studio = Studio::open().await;
-    let store = StoredContacts::new(studio.sql.clone(), studio.platform.clone());
+    let test_store = TestStore::open().await;
+    let store = StoredContacts::new(test_store.sql.clone(), test_store.platform.clone());
     let contact = store.create(&account(), card()).await.unwrap();
     let wanted = LookupEmails::try_from(vec![id("odile.MARCHETTI@lanternworks.net")]).unwrap();
     assert_eq!(
@@ -54,8 +54,8 @@ fn named(groups: &[&Group]) -> ContactCard {
 
 #[tokio::test]
 async fn a_deleted_group_leaves_its_contacts_which_change() {
-    let studio = Studio::open().await;
-    let store = StoredContacts::new(studio.sql.clone(), studio.platform.clone());
+    let test_store = TestStore::open().await;
+    let store = StoredContacts::new(test_store.sql.clone(), test_store.platform.clone());
     let crew = store
         .create_group(&account(), id("Kiln crew"))
         .await
@@ -99,8 +99,8 @@ async fn a_deleted_group_leaves_its_contacts_which_change() {
 
 #[tokio::test]
 async fn two_groups_of_one_account_cannot_share_a_name() {
-    let studio = Studio::open().await;
-    let store = StoredContacts::new(studio.sql.clone(), studio.platform.clone());
+    let test_store = TestStore::open().await;
+    let store = StoredContacts::new(test_store.sql.clone(), test_store.platform.clone());
     let crew = store
         .create_group(&account(), id("Kiln crew"))
         .await
@@ -122,8 +122,8 @@ async fn two_groups_of_one_account_cannot_share_a_name() {
 
 #[tokio::test]
 async fn a_group_of_another_account_cannot_be_changed() {
-    let studio = Studio::open().await;
-    let store = StoredContacts::new(studio.sql.clone(), studio.platform.clone());
+    let test_store = TestStore::open().await;
+    let store = StoredContacts::new(test_store.sql.clone(), test_store.platform.clone());
     let crew = store
         .create_group(&account(), id("Kiln crew"))
         .await

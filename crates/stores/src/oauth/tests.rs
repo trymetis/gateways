@@ -2,8 +2,8 @@ use metis_gateway_contract::oauth::Authorization;
 use metis_gateway_contract::subscription::{Subscription, SubscriptionStore, SubscriptionTarget};
 
 use super::*;
-use crate::studio::{NOW, Studio, account, id};
 use crate::subscriptions::StoredSubscriptions;
+use crate::test_store::{NOW, TestStore, account, id};
 
 const TABLES: [&str; 6] = [
     "oauth_codes",
@@ -14,8 +14,8 @@ const TABLES: [&str; 6] = [
     "subscriptions",
 ];
 
-async fn signed_in(studio: &Studio) -> StoredOAuth {
-    let store = StoredOAuth::new(studio.sql.clone());
+async fn signed_in(test_store: &TestStore) -> StoredOAuth {
+    let store = StoredOAuth::new(test_store.sql.clone());
     let authorization = Authorization {
         client: id("client-metis"),
         account: account(),
@@ -55,7 +55,7 @@ async fn signed_in(studio: &Studio) -> StoredOAuth {
         })
         .await
         .unwrap();
-    StoredSubscriptions::new(studio.sql.clone())
+    StoredSubscriptions::new(test_store.sql.clone())
         .create(Subscription {
             id: id("subscription-inbox"),
             client: id("client-metis"),
@@ -70,35 +70,38 @@ async fn signed_in(studio: &Studio) -> StoredOAuth {
     store
 }
 
-async fn counted(studio: &Studio) -> Vec<i64> {
+async fn counted(test_store: &TestStore) -> Vec<i64> {
     let mut counts = Vec::new();
     for table in TABLES {
-        counts.push(studio.rows(table).await);
+        counts.push(test_store.rows(table).await);
     }
     counts
 }
 
 #[tokio::test]
 async fn deleting_a_client_ends_everything_it_was_given() {
-    let studio = Studio::open().await;
-    let store = signed_in(&studio).await;
-    let before = counted(&studio).await;
+    let test_store = TestStore::open().await;
+    let store = signed_in(&test_store).await;
+    let before = counted(&test_store).await;
     store.delete_client(&id("client-metis")).await.unwrap();
-    assert_eq!((before, counted(&studio).await), (vec![1; 6], vec![0; 6]));
+    assert_eq!(
+        (before, counted(&test_store).await),
+        (vec![1; 6], vec![0; 6])
+    );
 }
 
 #[tokio::test]
 async fn revoking_a_grant_ends_its_tokens() {
-    let studio = Studio::open().await;
-    let store = signed_in(&studio).await;
+    let test_store = TestStore::open().await;
+    let store = signed_in(&test_store).await;
     store.revoke_grant(&id("grant-4")).await.unwrap();
-    assert_eq!(counted(&studio).await, [1, 0, 0, 0, 1, 1]);
+    assert_eq!(counted(&test_store).await, [1, 0, 0, 0, 1, 1]);
 }
 
 #[tokio::test]
 async fn revoking_an_account_leaves_the_clients_own_token() {
-    let studio = Studio::open().await;
-    let store = signed_in(&studio).await;
+    let test_store = TestStore::open().await;
+    let store = signed_in(&test_store).await;
     store.revoke_account(&account()).await.unwrap();
-    assert_eq!(counted(&studio).await, [0, 0, 0, 0, 1, 1]);
+    assert_eq!(counted(&test_store).await, [0, 0, 0, 0, 1, 1]);
 }

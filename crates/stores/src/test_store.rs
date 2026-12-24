@@ -20,17 +20,17 @@ use metis_gateway_db::{
 };
 use metis_gateway_db_sqlite::SqliteDatabase;
 
-static STUDIOS: AtomicU64 = AtomicU64::new(0);
+static OPENED: AtomicU64 = AtomicU64::new(0);
 
 pub const NOW: &str = "2026-03-04T12:00:00Z";
 
 #[derive(Debug, Default)]
-pub struct Bench {
+pub struct FixedPlatform {
     drawn: AtomicU64,
 }
 
 #[async_trait]
-impl Platform for Bench {
+impl Platform for FixedPlatform {
     fn now(&self) -> Timestamp {
         NOW.parse().unwrap()
     }
@@ -53,20 +53,20 @@ impl Platform for Bench {
     fn defer(&self, _: Task) {}
 }
 
-pub struct Studio {
+pub struct TestStore {
     folder: PathBuf,
     pub database: Arc<SqliteDatabase>,
     pub sql: Sql,
-    pub platform: Arc<Bench>,
+    pub platform: Arc<FixedPlatform>,
     pub blobs: Arc<dyn BlobStore>,
 }
 
-impl Studio {
+impl TestStore {
     pub async fn open() -> Self {
         let folder = std::env::temp_dir().join(format!(
             "metis-stores-{}-{}",
             std::process::id(),
-            STUDIOS.fetch_add(1, Ordering::Relaxed)
+            OPENED.fetch_add(1, Ordering::Relaxed)
         ));
         std::fs::create_dir_all(&folder).unwrap();
         let database = Arc::new(
@@ -117,7 +117,7 @@ impl Studio {
             .unwrap();
         Self {
             blobs: Arc::new(LocalBlobs::new(folder.join("blobs"))),
-            platform: Arc::new(Bench::default()),
+            platform: Arc::new(FixedPlatform::default()),
             folder,
             database,
             sql,
@@ -195,7 +195,7 @@ impl Database for Interrupted {
     }
 }
 
-impl Drop for Studio {
+impl Drop for TestStore {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.folder);
     }
