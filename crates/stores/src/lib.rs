@@ -3,7 +3,6 @@ mod calendar;
 mod changes;
 mod contacts;
 mod drive;
-mod hasher;
 mod ids;
 mod mail;
 mod oauth;
@@ -19,9 +18,7 @@ pub use calendar::StoredCalendar;
 pub use changes::StoredChanges;
 pub use contacts::StoredContacts;
 pub use drive::{DriveStoreError, StoredDrive};
-pub use hasher::PasswordHasher;
 pub use mail::{MailStoreError, Receipt, SendError, Sender, StoredMail};
-pub use metis_gateway_db::PasswordHash;
 pub use oauth::StoredOAuth;
 pub use policy::{
     DEFAULT_FIRST_WAIT, DEFAULT_FREE_ATTEMPTS, DEFAULT_LINK_LIFETIME, DEFAULT_LONGEST_WAIT, Policy,

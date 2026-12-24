@@ -16,6 +16,7 @@ metis-gateway-blob.workspace = true
 metis-gateway-config.workspace = true
 metis-gateway-contract.workspace = true
 metis-gateway-db.workspace = true
+metis-gateway-hasher.workspace = true
 metis-gateway-macros.workspace = true
 sha2.workspace = true
 slug = "0.1.6"

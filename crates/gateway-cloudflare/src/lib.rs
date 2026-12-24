@@ -1,5 +1,4 @@
 mod console;
-mod hasher;
 mod platform;
 mod send;
 mod settings;
@@ -37,10 +36,10 @@ use worker::{
 };
 
 use crate::console::Console;
-use crate::hasher::Pbkdf2Hasher;
 use crate::platform::{Lifetime, WorkerPlatform};
 use crate::send::WorkerSender;
 use crate::settings::{PartialSigner, R2Settings};
+use metis_gateway_hasher_webcrypto::Pbkdf2Hasher;
 
 const DATABASE: &str = "DB";
 const BLOBS: &str = "BLOBS";

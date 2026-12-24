@@ -1,5 +1,3 @@
-use metis_gateway_db::PasswordHash;
-
 use metis_gateway_contract::account::CREDENTIAL_STAMP_BYTES;
 use metis_gateway_db::{Database, DatabaseError, Statement};
 

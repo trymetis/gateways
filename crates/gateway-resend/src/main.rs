@@ -1,6 +1,5 @@
 mod blobs;
 mod database;
-mod hasher;
 mod inbound;
 mod platform;
 mod send;
@@ -29,9 +28,9 @@ use tracing::level_filters::LevelFilter;
 
 use crate::blobs::BlobOpenError;
 use crate::database::DatabaseOpenError;
-use crate::hasher::Argon2Hasher;
 use crate::inbound::Inbound;
 use crate::platform::TokioPlatform;
+use metis_gateway_hasher_argon2::Argon2Hasher;
 use resend_rs::{ConfigBuilder, Resend};
 
 use crate::send::ResendSender;

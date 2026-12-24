@@ -14,7 +14,6 @@ workspace = true
 [dependencies]
 async-trait.workspace = true
 axum.workspace = true
-base64.workspace = true
 bytes.workspace = true
 futures-util.workspace = true
 getrandom = { workspace = true, features = ["wasm_js"] }
@@ -26,11 +25,11 @@ metis-gateway-config.workspace = true
 metis-gateway-contract.workspace = true
 metis-gateway-db.workspace = true
 metis-gateway-db-d1 = { version = "0.0.0", path = "../db-d1" }
+metis-gateway-hasher-webcrypto = { version = "0.0.0", path = "../hasher-webcrypto" }
 metis-gateway-macros.workspace = true
 metis-gateway-stores.workspace = true
 thiserror.workspace = true
 tower-service = "0.3.3"
 tracing.workspace = true
 tracing-subscriber.workspace = true
-web-sys = { version = "0.3.107", features = ["Crypto", "SubtleCrypto", "CryptoKey", "Pbkdf2Params"] }
 worker = { workspace = true, features = ["http", "axum", "d1"] }

@@ -2,7 +2,7 @@ use argon2::{Argon2, PasswordHasher as _, PasswordVerifier as _};
 use async_trait::async_trait;
 use metis_gateway_contract::account::Password;
 use metis_gateway_contract::backend::BackendError;
-use metis_gateway_stores::{PasswordHash, PasswordHasher};
+use metis_gateway_hasher::{PasswordHash, PasswordHasher};
 
 #[derive(Debug, thiserror::Error)]
 pub enum HashError {

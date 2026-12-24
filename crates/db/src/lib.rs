@@ -18,7 +18,7 @@ pub mod postgres;
 pub mod sqlite;
 pub mod turso;
 
-pub use accounts::{Credentials, NewAccount, NewPassword, PasswordHash, Secret, SqlAccounts};
+pub use accounts::{Credentials, NewAccount, NewPassword, Secret, SqlAccounts};
 pub use calendar::SqlCalendar;
 pub use changes::SqlChangeLog;
 pub use contacts::SqlContacts;

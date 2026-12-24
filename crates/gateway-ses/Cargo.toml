@@ -9,7 +9,6 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-argon2.workspace = true
 async-trait.workspace = true
 aws-config.workspace = true
 aws-sdk-s3.workspace = true
@@ -31,6 +30,7 @@ metis-gateway-db-libsql = { workspace = true, optional = true }
 metis-gateway-db-postgres = { workspace = true, optional = true }
 metis-gateway-db-sqlite = { workspace = true, optional = true }
 metis-gateway-db-turso = { workspace = true, optional = true }
+metis-gateway-hasher-argon2.workspace = true
 metis-gateway-macros.workspace = true
 metis-gateway-stores.workspace = true
 reqwest.workspace = true

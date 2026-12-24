@@ -1,7 +1,6 @@
 mod blobs;
 mod database;
 mod events;
-mod hasher;
 mod platform;
 mod send;
 mod settings;
@@ -28,10 +27,10 @@ use tracing::level_filters::LevelFilter;
 use crate::blobs::BlobOpenError;
 use crate::database::DatabaseOpenError;
 use crate::events::Events;
-use crate::hasher::Argon2Hasher;
 use crate::platform::LambdaPlatform;
 use crate::send::SesSender;
 use crate::settings::SesSettings;
+use metis_gateway_hasher_argon2::Argon2Hasher;
 
 exactly_one!(
     ["db-sqlite", "db-libsql", "db-turso", "db-postgres"],

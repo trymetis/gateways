@@ -3,7 +3,7 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD_NO_PAD;
 use metis_gateway_contract::account::Password;
 use metis_gateway_contract::backend::BackendError;
-use metis_gateway_stores::{PasswordHash, PasswordHasher};
+use metis_gateway_hasher::{PasswordHash, PasswordHasher};
 use web_sys::{Crypto, CryptoKey, Pbkdf2Params, SubtleCrypto};
 use worker::js_sys::{Array, Reflect, Uint8Array, global};
 use worker::send::SendFuture;

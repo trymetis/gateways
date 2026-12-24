@@ -10,7 +10,7 @@ The crates it assembles and the Worker's `Send` rule are in [architecture.md](ar
 | Entry points         | `crates/gateway-cloudflare/src/lib.rs` → `fetch`, `email`, `assemble` |
 | Settings             | `crates/gateway-cloudflare/src/settings.rs` → `R2Settings`            |
 | Sending              | `crates/gateway-cloudflare/src/send.rs` → `WorkerSender`              |
-| Password hashing     | `crates/gateway-cloudflare/src/hasher.rs` → `Pbkdf2Hasher`            |
+| Password hashing     | `crates/hasher-webcrypto/src/lib.rs` → `Pbkdf2Hasher`                 |
 | Platform             | `crates/gateway-cloudflare/src/platform.rs` → `WorkerPlatform`        |
 | Deployment           | `crates/gateway-cloudflare/wrangler.toml`                             |
 

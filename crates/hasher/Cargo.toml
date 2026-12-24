@@ -1,0 +1,13 @@
+[package]
+name = "metis-gateway-hasher"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+async-trait.workspace = true
+metis-gateway-contract.workspace = true
+metis-gateway-macros.workspace = true

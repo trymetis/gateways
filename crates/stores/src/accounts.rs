@@ -13,9 +13,9 @@ use metis_gateway_contract::backend::BackendError;
 use metis_gateway_contract::id::AccountId;
 use metis_gateway_contract::oauth::TokenHash;
 use metis_gateway_contract::platform::Platform;
+use metis_gateway_hasher::{PasswordHash, PasswordHasher};
 use sha2::{Digest, Sha256};
 
-use crate::hasher::PasswordHasher;
 use crate::ids;
 use crate::policy::Policy;
 use metis_gateway_db::{Credentials, NewAccount, NewPassword, Secret, Sql};
@@ -81,7 +81,7 @@ impl LocalAccounts {
         &self,
         password: &Password,
     ) -> Result<(NewPassword, RecoveryCodes), AccountsError> {
-        let hash = self.hasher.hash(password).await?;
+        let hash = self.hasher.hash(password).await?.into();
         let random = self.random::<{ RECOVERY_CODE_COUNT * RECOVERY_CODE_BYTES }>()?;
         let (chunks, _) = random.as_chunks::<RECOVERY_CODE_BYTES>();
         let codes: [RecoveryCode; RECOVERY_CODE_COUNT] = std::array::from_fn(|index| {
@@ -194,7 +194,8 @@ impl Accounts for LocalAccounts {
             return Err(AccountsError::Deleted);
         }
         let verified = if let Some(stored) = &credentials.password {
-            self.hasher.verify(password, stored).await?
+            let stored = PasswordHash::new(stored.clone());
+            self.hasher.verify(password, &stored).await?
         } else {
             self.hasher.hash(password).await?;
             false

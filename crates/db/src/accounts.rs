@@ -12,23 +12,9 @@ use crate::database::{DatabaseError, Row, Statement, Value};
 use crate::sql::{Sql, one};
 
 #[derive(Clone, PartialEq, Eq, DebugCustom)]
-pub struct PasswordHash(#[debug(redact)] String);
-
-impl PasswordHash {
-    #[must_use]
-    pub const fn new(phc: String) -> Self {
-        Self(phc)
-    }
-
-    #[must_use]
-    pub const fn as_str(&self) -> &str {
-        self.0.as_str()
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewPassword {
-    pub hash: PasswordHash,
+    #[debug(redact)]
+    pub hash: String,
     pub recovery: [TokenHash; RECOVERY_CODE_COUNT],
 }
 
@@ -40,10 +26,11 @@ pub struct NewAccount {
     pub created_at: Timestamp,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, DebugCustom)]
 pub struct Credentials {
     pub account: AccountId,
-    pub password: Option<PasswordHash>,
+    #[debug(redact)]
+    pub password: Option<String>,
     pub deleted: bool,
     pub failures: u32,
     pub refused_until: Option<Timestamp>,
@@ -163,7 +150,7 @@ impl SqlAccounts<'_> {
             .map(|row| {
                 Ok::<_, DatabaseError>(Credentials {
                     account: row.parsed(0)?,
-                    password: row.optional_text(1)?.map(PasswordHash::new),
+                    password: row.optional_text(1)?,
                     deleted: row.boolean(2)?,
                     failures: u32::try_from(row.integer(3)?)
                         .map_err(|_| DatabaseError::Stored("a failure count"))?,

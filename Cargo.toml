@@ -8,7 +8,6 @@ license = "AGPL-3.0-or-later"
 publish = false
 
 [workspace.dependencies]
-argon2 = "0.6.0"
 async-trait = "0.1.92"
 aws-config = "1.15.0"
 aws-sdk-s3 = "1.166.0"
@@ -33,6 +32,8 @@ metis-gateway-db-libsql = { path = "crates/db-libsql" }
 metis-gateway-db-postgres = { path = "crates/db-postgres" }
 metis-gateway-db-sqlite = { path = "crates/db-sqlite" }
 metis-gateway-db-turso = { path = "crates/db-turso" }
+metis-gateway-hasher = { path = "crates/hasher" }
+metis-gateway-hasher-argon2 = { path = "crates/hasher-argon2" }
 metis-gateway-macros = { path = "crates/macros" }
 metis-gateway-stores = { path = "crates/stores" }
 metis-gateway-utoipa-config = { path = "crates/utoipa-config" }

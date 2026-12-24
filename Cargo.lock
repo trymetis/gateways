@@ -3707,7 +3707,6 @@ version = "0.2.0"
 dependencies = [
  "async-trait",
  "axum",
- "base64 0.23.1",
  "bytes",
  "futures-util",
  "getrandom 0.4.4",
@@ -3719,13 +3718,13 @@ dependencies = [
  "metis-gateway-contract",
  "metis-gateway-db",
  "metis-gateway-db-d1",
+ "metis-gateway-hasher-webcrypto",
  "metis-gateway-macros",
  "metis-gateway-stores",
  "thiserror",
  "tower-service",
  "tracing",
  "tracing-subscriber",
- "web-sys",
  "worker",
 ]
 
@@ -3882,6 +3881,41 @@ dependencies = [
 ]
 
 [[package]]
+name = "metis-gateway-hasher"
+version = "0.0.0"
+dependencies = [
+ "async-trait",
+ "metis-gateway-contract",
+ "metis-gateway-macros",
+]
+
+[[package]]
+name = "metis-gateway-hasher-argon2"
+version = "0.0.0"
+dependencies = [
+ "argon2",
+ "async-trait",
+ "metis-gateway-contract",
+ "metis-gateway-hasher",
+ "thiserror",
+ "tokio",
+]
+
+[[package]]
+name = "metis-gateway-hasher-webcrypto"
+version = "0.0.0"
+dependencies = [
+ "async-trait",
+ "base64 0.23.1",
+ "getrandom 0.4.4",
+ "metis-gateway-contract",
+ "metis-gateway-hasher",
+ "thiserror",
+ "web-sys",
+ "worker",
+]
+
+[[package]]
 name = "metis-gateway-macros"
 version = "0.0.0"
 dependencies = [
@@ -3894,7 +3928,6 @@ dependencies = [
 name = "metis-gateway-resend"
 version = "0.2.0"
 dependencies = [
- "argon2",
  "async-trait",
  "axum",
  "base64 0.23.1",
@@ -3913,6 +3946,7 @@ dependencies = [
  "metis-gateway-db-postgres",
  "metis-gateway-db-sqlite",
  "metis-gateway-db-turso",
+ "metis-gateway-hasher-argon2",
  "metis-gateway-macros",
  "metis-gateway-stores",
  "reqwest",
@@ -3930,7 +3964,6 @@ dependencies = [
 name = "metis-gateway-ses"
 version = "0.2.0"
 dependencies = [
- "argon2",
  "async-trait",
  "aws-config",
  "aws-sdk-s3",
@@ -3952,6 +3985,7 @@ dependencies = [
  "metis-gateway-db-postgres",
  "metis-gateway-db-sqlite",
  "metis-gateway-db-turso",
+ "metis-gateway-hasher-argon2",
  "metis-gateway-macros",
  "metis-gateway-stores",
  "reqwest",
@@ -3978,6 +4012,7 @@ dependencies = [
  "metis-gateway-contract",
  "metis-gateway-db",
  "metis-gateway-db-sqlite",
+ "metis-gateway-hasher",
  "metis-gateway-macros",
  "proptest",
  "sha2",

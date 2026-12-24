@@ -19,6 +19,8 @@ The `/v2` contract is in [contract.md](contract.md), the `Sql*` structs and migr
 | `metis-gateway-blob-{local,s3,r2}`             | `crates/blob-local`, `blob-s3`, `blob-r2`  | `BlobStore` over a local directory, the S3 API, and the R2 binding                                     |
 | `metis-gateway-db`                             | `crates/db`                                | `Database`, `Sql` and its `Sql*` views, the SQLite, Turso and Postgres dialects, and the migration runner ([db.md](db.md)) |
 | `metis-gateway-db-{sqlite,libsql,d1,turso,postgres}` | `crates/db-sqlite`, `db-libsql`, `db-d1`, `db-turso`, `db-postgres` | `Database` over a SQLite file, a remote libSQL server, the D1 binding, a local Turso file and a Postgres server |
+| `metis-gateway-hasher` | `crates/hasher` | `PasswordHasher` and `PasswordHash`, a PHC string its `Debug` hides |
+| `metis-gateway-hasher-{argon2,webcrypto}` | `crates/hasher-argon2`, `hasher-webcrypto` | `PasswordHasher` with Argon2id, and with PBKDF2 through a Worker's Web Crypto |
 | `metis-gateway-resend` | `crates/gateway-resend` | the container gateway, with one database and one blob store chosen by feature ([resend.md](resend.md)) |
 | `metis-gateway-ses` | `crates/gateway-ses` | the Lambda gateway, with one database and one blob store chosen by feature ([ses.md](ses.md)) |
 | `metis-gateway-e2e` | `crates/e2e` | the end-to-end runner, which tests any gateway through `/v2` given its URL and admin key, and one local per gateway playing its provider ([e2e.md](e2e.md)) |
@@ -81,13 +83,14 @@ The `/v2` contract is in [contract.md](contract.md), the `Sql*` structs and migr
   - An implementor may fill `Calendar` from a directory of `.ics` files and never link `db` or `stores`.
 - **`stores` holds the password rules once: `LocalAccounts` implements `Accounts` over `db`'s `Sql` and a `PasswordHasher` the gateway supplies** (`crates/stores/src/accounts.rs` → `LocalAccounts`).
   - `Accounts` keeps `sign_in(name, password)`, so a gateway can implement it over LDAP or PAM, which check a password but never hand out its hash; such a gateway uses `stores` for its other traits and leaves `LocalAccounts` out.
-  - The hasher is the gateway's, so the Worker can hash with Web Crypto and the others with Argon2id; a stored hash is a PHC string that names its algorithm.
+  - The gateway picks the hasher: `hasher-webcrypto` in the Worker, whose Web Crypto has no Argon2, and `hasher-argon2` in the others. A stored hash is a PHC string that names its algorithm.
+  - `db` keeps the hash as text and hides it from `Debug`; `stores` turns it into a `PasswordHash` and back.
   - `LocalAccounts` generates ids, credential stamps, recovery codes and link tokens from the `Platform`, and the store keeps only the sha256 of each code and link.
 - **Failed sign-ins and wrong password tokens count against the account, because `Accounts::sign_in` gets no client address.**
   - The first free failures pass, each further one doubles the refusal from the first wait up to the longest, and a success clears the count (`crates/stores/src/policy.rs` → `Throttle`).
   - The defaults are the `DEFAULT_*` constants beside it, and `SharedSettings::policy` builds the throttle and link lifetime from the four `GATEWAY_*` settings that change them.
   - An unknown name still spends one hash before it is refused, so a sign-in takes as long whether or not the name exists.
-- **Each storage driver is its own crate implementing one trait, with no features.** A gateway depends only on the drivers it uses.
+- **Each storage driver and password hasher is its own crate implementing one trait, with no features.** A gateway depends only on those it uses.
 - **`blob-r2` uses the Worker's R2 binding; `blob-s3` speaks the S3 API**, which also reaches R2 from outside a Worker.
   - `blob` holds `BlobStore` and the key scheme; a key's account and item are percent-encoded down to letters, digits, `-` and `_`, so no id can escape its prefix or a directory.
   - The caller supplies a blob's media type on read, because `db` already stores it; a store keeps only bytes.
@@ -113,8 +116,8 @@ The `/v2` contract is in [contract.md](contract.md), the `Sql*` structs and migr
   - `crates/api/src/lines.rs` → `Block` writes calendar and contact files alike; `icalendar` escapes only the values it knows from calendars, so `contacts/vcard.rs` escapes its own.
   - Lines are written through `icalendar::Property`, which escapes them; the crate's `parser` types write a value as it is, so a title could add a guest.
 - **Each gateway's `Mail::send` hands the message to its provider and stores the Sent copy**: the `send_email` binding in `gateway-cloudflare`, the Resend API in `gateway-resend`, SES in `gateway-ses`.
-- **Only `db-d1`, `blob-r2` and `gateway-cloudflare` touch Worker types; each holds a binding in `worker::send::SendWrapper` and wraps every binding future in `worker::send::SendFuture`.** A Worker runs on one thread, so the wrapper is sound, and every other crate requires `Send`.
-- **`contract`, `api`, `config`, `stores`, `blob` and `db` build for `wasm32-unknown-unknown`**, because the Worker links them; none of them depends on tokio or a native-only crate.
+- **Only `db-d1`, `blob-r2`, `hasher-webcrypto` and `gateway-cloudflare` touch Worker types; a binding is held in `worker::send::SendWrapper`, and every future over a Worker type runs in `worker::send::SendFuture`.** A Worker runs on one thread, so the wrapper is sound, and every other crate requires `Send`.
+- **`contract`, `api`, `config`, `stores`, `blob`, `hasher` and `db` build for `wasm32-unknown-unknown`**, because the Worker links them; none of them depends on tokio or a native-only crate.
 - **Each gateway crate is its own release track, and its `version` in `Cargo.toml` is that track's version.**
   - The tracks continue v1's `gateway-cloudflare`, `gateway-resend` and `gateway-ses`; `/v2` is a breaking change, so each starts at `0.2.0`, the next minor after v1's `0.1.1`.
   - Library crates carry no version, because git dependents pin a commit.
