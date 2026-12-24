@@ -136,12 +136,8 @@ impl Desk {
             })
         };
         let time = |value: &str| {
-            crate::calendar::event_time(
-                "start",
-                serde_json::from_value(json!({ "dateTime": value, "timeZone": "Europe/Madrid" }))
-                    .unwrap(),
-            )
-            .unwrap()
+            serde_json::from_value(json!({ "dateTime": value, "timeZone": "Europe/Madrid" }))
+                .unwrap()
         };
         let draft = EventDraft {
             details: EventDetails {

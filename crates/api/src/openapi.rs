@@ -145,3 +145,6 @@ impl Modify for Security {
     components(schemas(notify::Notification))
 )]
 pub struct ApiDoc;
+
+#[cfg(test)]
+mod tests;

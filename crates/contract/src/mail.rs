@@ -4,6 +4,7 @@ use async_trait::async_trait;
 use bytes::Bytes;
 use jiff::Timestamp;
 use jiff::civil::Date;
+use serde::{Deserialize, Serialize};
 use strum::{EnumString, IntoStaticStr};
 
 use crate::address::{EmailAddress, HeaderText, Mailbox};
@@ -23,7 +24,11 @@ pub const MAX_BATCH_IDS: usize = 1000;
 pub const MAX_IDS_PAGE: usize = 1000;
 pub const MAX_MESSAGE_ID_BYTES: usize = 998;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, IntoStaticStr, EnumString)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, IntoStaticStr, EnumString, Serialize, Deserialize,
+)]
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
 #[strum(serialize_all = "snake_case", ascii_case_insensitive)]
 pub enum Folder {
     Inbox,
@@ -62,8 +67,8 @@ checked_string!(
     check_message_id_header
 );
 
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, IntoStaticStr, EnumString)]
-#[strum(serialize_all = "snake_case")]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum HeaderNameError {
     #[error("a header name cannot be empty")]
     Empty,
@@ -87,7 +92,7 @@ fn normalize_header_name(mut value: String) -> Result<String, HeaderNameError> {
 
 checked_string!(HeaderName, HeaderNameError, normalize_header_name);
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MessageHeader {
     pub position: u32,
     pub name: HeaderName,
@@ -96,7 +101,7 @@ pub struct MessageHeader {
     pub raw: Range<u32>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InvalidHeader {
     pub position: u32,
     pub name_range: Range<u32>,
@@ -104,7 +109,7 @@ pub struct InvalidHeader {
     pub reason: HeaderNameError,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HeaderBlock {
     pub range: Range<u32>,
     pub headers: Vec<MessageHeader>,
@@ -113,7 +118,9 @@ pub struct HeaderBlock {
 
 pub type MessageIds = Bounded<MessageId, 1, MAX_BATCH_IDS>;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
 pub struct StoredAttachment {
     pub id: AttachmentId,
     pub filename: Option<HeaderText>,
@@ -123,14 +130,17 @@ pub struct StoredAttachment {
     pub size: u64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 pub struct MessageHead {
     pub from: Mailbox,
     pub to: Vec<Mailbox>,
     pub subject: HeaderText,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
 pub struct MessageBody {
     pub cc: Vec<Mailbox>,
     pub bcc: Vec<Mailbox>,
@@ -141,15 +151,18 @@ pub struct MessageBody {
     pub references: Vec<MessageIdHeader>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
 pub struct Unsubscribe {
     pub url: Option<String>,
     pub mailto: Option<String>,
     pub one_click: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, IntoStaticStr, EnumString)]
-#[strum(serialize_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
 pub enum DeliveryStatus {
     Queued,
     Sent,
@@ -159,18 +172,22 @@ pub enum DeliveryStatus {
     Failed,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 pub struct Delivery {
     pub status: DeliveryStatus,
     pub detail: Option<String>,
     pub at: Timestamp,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
 pub struct MessageSummary {
     pub id: MessageId,
     pub thread: ThreadId,
     pub folder: Folder,
+    #[serde(flatten)]
     pub head: MessageHead,
     pub snippet: String,
     pub date: Timestamp,
@@ -179,9 +196,13 @@ pub struct MessageSummary {
     pub has_attachments: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
 pub struct Message {
+    #[serde(flatten)]
     pub summary: MessageSummary,
+    #[serde(flatten)]
     pub body: MessageBody,
     pub attachments: Vec<StoredAttachment>,
     pub received_at: Option<Timestamp>,
@@ -191,13 +212,16 @@ pub struct Message {
     pub delivery: Option<Delivery>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
 pub struct DeletedMarker {
     pub date: Timestamp,
     pub deleted_at: Timestamp,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 pub struct Thread {
     pub messages: Vec<Message>,
     pub deleted: Vec<DeletedMarker>,
@@ -212,7 +236,9 @@ pub struct Placement {
     pub delivered_to: Vec<EmailAddress>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
 pub struct ThreadSummary {
     pub id: ThreadId,
     pub subject: HeaderText,
@@ -225,7 +251,9 @@ pub struct ThreadSummary {
     pub has_attachments: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
 pub struct Sent {
     pub message_id_header: MessageIdHeader,
     pub id: Option<MessageId>,

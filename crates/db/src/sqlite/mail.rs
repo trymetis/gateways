@@ -66,8 +66,8 @@ pub const STATEMENTS: MailStatements = MailStatements {
             recipients = ?7, subject = ?8, snippet = ?9, date = ?10, read = ?11, starred = ?12,
             has_attachments = ?13, copied = ?14, blind = ?15, reply_to = ?16, html = ?17,
             text = ?18, in_reply_to = ?19, refs = ?20, received_at = ?21,
-            message_id_header = ?22, unsubscribe = ?23, delivery = ?24, header_block = ?25,
-            raw_key = ?26, provider_id = ?27, search_from = ?28, search_to = ?29,
+            message_id_header = ?22, unsubscribe = ?23, delivery = ?24, delivery_at = NULL,
+            header_block = ?25, raw_key = ?26, provider_id = ?27, search_from = ?28, search_to = ?29,
             search_cc = ?30, search_body = ?31, search_filenames = ?32,
             delivered_to = ?33,
             filed_at = CASE WHEN folder = ?5 THEN filed_at ELSE ?34 END
@@ -115,10 +115,12 @@ pub const STATEMENTS: MailStatements = MailStatements {
         WHERE excluded.at >= pending_deliveries.at",
     apply_delivery: "UPDATE messages SET delivery = (
             SELECT delivery FROM pending_deliveries WHERE account = ?1 AND provider_id = ?2
+        ), delivery_at = (
+            SELECT at FROM pending_deliveries WHERE account = ?1 AND provider_id = ?2
         )
         WHERE account = ?1 AND provider_id = ?2 AND received_at IS NULL AND EXISTS (
             SELECT 1 FROM pending_deliveries p WHERE p.account = ?1 AND p.provider_id = ?2
-                AND (messages.delivery IS NULL OR json_extract(messages.delivery, '$.at') <= p.at)
+                AND (messages.delivery_at IS NULL OR messages.delivery_at <= p.at)
         )",
     drop_delivery: "DELETE FROM pending_deliveries
         WHERE account = ?1 AND provider_id = ?2 AND EXISTS (

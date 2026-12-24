@@ -1,7 +1,5 @@
-use std::fmt;
-use std::str::FromStr;
-
 use email_address::Options;
+use serde::{Deserialize, Serialize};
 
 use crate::checked::checked_string;
 
@@ -36,80 +34,43 @@ checked_string!(Domain, DomainError, normalize_domain);
 #[error(transparent)]
 pub struct EmailAddressError(#[from] email_address::Error);
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct EmailAddress {
-    value: String,
-    at: usize,
+fn normalize_address(mut value: String) -> Result<String, EmailAddressError> {
+    check(&value)?;
+    let at = value
+        .rfind('@')
+        .ok_or(email_address::Error::MissingSeparator)?;
+    if let Some(domain) = value.get_mut(at + 1..) {
+        domain.make_ascii_lowercase();
+    }
+    Ok(value)
 }
+
+checked_string!(EmailAddress, EmailAddressError, normalize_address);
 
 impl EmailAddress {
     #[must_use]
     pub fn unknown_sender() -> Self {
-        let local = "unknown";
-        Self {
-            value: format!("{local}@sender.invalid"),
-            at: local.len(),
-        }
-    }
-
-    #[must_use]
-    pub const fn as_str(&self) -> &str {
-        self.value.as_str()
+        Self("unknown@sender.invalid".to_owned())
     }
 
     #[must_use]
     pub fn folded(&self) -> String {
-        self.value.to_ascii_lowercase()
+        self.0.to_ascii_lowercase()
     }
 
     #[must_use]
     pub fn is_same_mailbox(&self, other: &Self) -> bool {
-        self.value.eq_ignore_ascii_case(&other.value)
+        self.0.eq_ignore_ascii_case(&other.0)
     }
 
     #[must_use]
     pub fn local(&self) -> &str {
-        self.value.get(..self.at).unwrap_or_default()
+        self.0.rsplit_once('@').map_or("", |(local, _)| local)
     }
 
     #[must_use]
     pub fn domain(&self) -> &str {
-        self.value.get(self.at + 1..).unwrap_or_default()
-    }
-}
-
-impl TryFrom<String> for EmailAddress {
-    type Error = EmailAddressError;
-
-    fn try_from(mut value: String) -> Result<Self, Self::Error> {
-        check(&value)?;
-        let at = value
-            .rfind('@')
-            .ok_or(email_address::Error::MissingSeparator)?;
-        if let Some(domain) = value.get_mut(at + 1..) {
-            domain.make_ascii_lowercase();
-        }
-        Ok(Self { value, at })
-    }
-}
-
-impl FromStr for EmailAddress {
-    type Err = EmailAddressError;
-
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
-        Self::try_from(value.to_owned())
-    }
-}
-
-impl From<EmailAddress> for String {
-    fn from(value: EmailAddress) -> Self {
-        value.value
-    }
-}
-
-impl fmt::Display for EmailAddress {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.value)
+        self.0.rsplit_once('@').map_or("", |(_, domain)| domain)
     }
 }
 
@@ -148,7 +109,8 @@ impl HeaderText {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 pub struct Mailbox {
     pub address: EmailAddress,
     pub name: Option<HeaderText>,

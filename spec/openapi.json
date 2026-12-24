@@ -1228,7 +1228,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/EventPatchInput"
+                "$ref": "#/components/schemas/EventPatch"
               }
             }
           },
@@ -1974,7 +1974,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/CardView"
+                "$ref": "#/components/schemas/ContactCard"
               }
             }
           },
@@ -2093,7 +2093,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/CardView"
+                "$ref": "#/components/schemas/ContactCard"
               }
             }
           },
@@ -2318,7 +2318,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/GroupView"
+                  "$ref": "#/components/schemas/Group"
                 }
               }
             }
@@ -2421,7 +2421,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/GroupView"
+                  "$ref": "#/components/schemas/Group"
                 }
               }
             }
@@ -2674,7 +2674,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/EntryView"
+                  "$ref": "#/components/schemas/Entry"
                 }
               }
             }
@@ -2753,7 +2753,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/EntryPatch"
+                "$ref": "#/components/schemas/EntryUpdate"
               }
             }
           },
@@ -2765,7 +2765,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/EntryView"
+                  "$ref": "#/components/schemas/Entry"
                 }
               }
             }
@@ -2870,7 +2870,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/EntryView"
+                  "$ref": "#/components/schemas/Entry"
                 }
               }
             }
@@ -2926,7 +2926,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/DownloadView"
+                  "$ref": "#/components/schemas/DownloadTarget"
                 }
               }
             }
@@ -2973,7 +2973,7 @@
               "schema": {
                 "oneOf": [
                   {
-                    "$ref": "#/components/schemas/EntryPatch"
+                    "$ref": "#/components/schemas/EntryUpdate"
                   },
                   {
                     "type": "null"
@@ -2989,7 +2989,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/EntryView"
+                  "$ref": "#/components/schemas/Entry"
                 }
               }
             }
@@ -3045,7 +3045,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/EntryView"
+                  "$ref": "#/components/schemas/Entry"
                 }
               }
             }
@@ -3090,7 +3090,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/EntryView"
+                  "$ref": "#/components/schemas/Entry"
                 }
               }
             }
@@ -3125,7 +3125,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/QuotaView"
+                  "$ref": "#/components/schemas/Quota"
                 }
               }
             }
@@ -3254,7 +3254,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/NewUploadRequest"
+                "$ref": "#/components/schemas/NewUpload"
               }
             }
           },
@@ -3266,7 +3266,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/UploadView"
+                  "$ref": "#/components/schemas/Upload"
                 }
               }
             }
@@ -3322,7 +3322,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/EntryView"
+                  "$ref": "#/components/schemas/Entry"
                 }
               }
             }
@@ -3414,7 +3414,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PartView"
+                  "$ref": "#/components/schemas/CompletedPart"
                 }
               }
             }
@@ -3692,7 +3692,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/SendResult"
+                  "$ref": "#/components/schemas/Sent"
                 }
               }
             }
@@ -3737,7 +3737,7 @@
             "in": "query",
             "required": true,
             "schema": {
-              "$ref": "#/components/schemas/FolderName"
+              "$ref": "#/components/schemas/Folder"
             }
           },
           {
@@ -3860,7 +3860,7 @@
             "in": "query",
             "required": true,
             "schema": {
-              "$ref": "#/components/schemas/FolderName"
+              "$ref": "#/components/schemas/Folder"
             }
           },
           {
@@ -3959,7 +3959,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/MessageView"
+                  "$ref": "#/components/schemas/Message"
                 }
               }
             }
@@ -4326,7 +4326,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/SendResult"
+                  "$ref": "#/components/schemas/Sent"
                 }
               }
             }
@@ -4371,7 +4371,7 @@
             "in": "query",
             "required": true,
             "schema": {
-              "$ref": "#/components/schemas/FolderName"
+              "$ref": "#/components/schemas/Folder"
             }
           },
           {
@@ -4470,7 +4470,7 @@
             "in": "query",
             "required": true,
             "schema": {
-              "$ref": "#/components/schemas/FolderName"
+              "$ref": "#/components/schemas/Folder"
             }
           }
         ],
@@ -4677,6 +4677,27 @@
   },
   "components": {
     "schemas": {
+      "AccountIdentity": {
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "displayName": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
       "AccountList": {
         "type": "object",
         "required": [
@@ -4686,7 +4707,7 @@
           "items": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/AccountView"
+              "$ref": "#/components/schemas/AccountSummary"
             }
           },
           "next": {
@@ -4708,82 +4729,28 @@
           }
         }
       },
-      "AccountView": {
-        "type": "object",
-        "required": [
-          "id",
-          "name",
-          "deleted",
-          "createdAt"
-        ],
-        "properties": {
-          "createdAt": {
-            "type": "string",
-            "format": "date-time"
+      "AccountSummary": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/AccountIdentity"
           },
-          "deleted": {
-            "type": "boolean"
-          },
-          "displayName": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "id": {
-            "type": "string"
-          },
-          "name": {
-            "type": "string"
+          {
+            "type": "object",
+            "required": [
+              "deleted",
+              "createdAt"
+            ],
+            "properties": {
+              "createdAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "deleted": {
+                "type": "boolean"
+              }
+            }
           }
-        }
-      },
-      "AddressView": {
-        "type": "object",
-        "properties": {
-          "country": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "default": null
-          },
-          "label": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "default": null
-          },
-          "locality": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "default": null
-          },
-          "postalCode": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "default": null
-          },
-          "region": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "default": null
-          },
-          "street": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "default": null
-          }
-        }
+        ]
       },
       "AttachmentInput": {
         "oneOf": [
@@ -4823,71 +4790,36 @@
           }
         ]
       },
-      "AttachmentView": {
-        "type": "object",
-        "required": [
-          "id",
-          "mediaType",
-          "inline",
-          "size"
-        ],
-        "properties": {
-          "contentId": {
-            "type": [
-              "string",
-              "null"
-            ]
+      "Attendee": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Invitee"
           },
-          "filename": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "id": {
-            "type": "string"
-          },
-          "inline": {
-            "type": "boolean"
-          },
-          "mediaType": {
-            "type": "string"
-          },
-          "size": {
-            "type": "integer",
-            "format": "int64",
-            "minimum": 0
+          {
+            "type": "object",
+            "required": [
+              "response",
+              "organizer"
+            ],
+            "properties": {
+              "organizer": {
+                "type": "boolean"
+              },
+              "response": {
+                "$ref": "#/components/schemas/AttendeeResponse"
+              }
+            }
           }
-        }
+        ]
       },
-      "AttendeeView": {
-        "type": "object",
-        "required": [
-          "email",
-          "optional",
-          "response",
-          "organizer"
-        ],
-        "properties": {
-          "email": {
-            "type": "string"
-          },
-          "name": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "optional": {
-            "type": "boolean"
-          },
-          "organizer": {
-            "type": "boolean"
-          },
-          "response": {
-            "$ref": "#/components/schemas/ResponseName"
-          }
-        }
+      "AttendeeResponse": {
+        "type": "string",
+        "enum": [
+          "needsAction",
+          "accepted",
+          "declined",
+          "tentative"
+        ]
       },
       "AuthorizeForm": {
         "type": "object",
@@ -5035,102 +4967,8 @@
           "resources": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/ResourceName"
+              "$ref": "#/components/schemas/Resource"
             }
-          }
-        }
-      },
-      "CardView": {
-        "type": "object",
-        "properties": {
-          "addresses": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/AddressView"
-            },
-            "default": []
-          },
-          "birthday": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "date",
-            "default": null
-          },
-          "department": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "default": null
-          },
-          "emails": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/EmailView"
-            },
-            "default": []
-          },
-          "groups": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "default": []
-          },
-          "name": {
-            "$ref": "#/components/schemas/NameView",
-            "default": {
-              "display": "",
-              "family": null,
-              "given": null,
-              "middle": null,
-              "prefix": null,
-              "suffix": null
-            }
-          },
-          "nickname": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "default": null
-          },
-          "notes": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "default": null
-          },
-          "organization": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "default": null
-          },
-          "phones": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/ValueView"
-            },
-            "default": []
-          },
-          "title": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "default": null
-          },
-          "urls": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/ValueView"
-            },
-            "default": []
           }
         }
       },
@@ -5150,7 +4988,7 @@
           }
         ]
       },
-      "ChangeKindName": {
+      "ChangeKind": {
         "type": "string",
         "enum": [
           "created",
@@ -5266,12 +5104,29 @@
           "parts": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/PartView"
+              "$ref": "#/components/schemas/CompletedPart"
             }
           }
         }
       },
-      "ConferenceView": {
+      "CompletedPart": {
+        "type": "object",
+        "required": [
+          "number",
+          "etag"
+        ],
+        "properties": {
+          "etag": {
+            "type": "string"
+          },
+          "number": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          }
+        }
+      },
+      "Conference": {
         "type": "object",
         "properties": {
           "meetingId": {
@@ -5298,7 +5153,7 @@
           "phones": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/PhoneView"
+              "$ref": "#/components/schemas/ConferencePhone"
             },
             "default": []
           },
@@ -5308,6 +5163,123 @@
               "null"
             ],
             "default": null
+          }
+        }
+      },
+      "ConferencePhone": {
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "number": {
+            "type": "string",
+            "default": ""
+          },
+          "pin": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          }
+        }
+      },
+      "ContactCard": {
+        "type": "object",
+        "properties": {
+          "addresses": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PostalAddress"
+            },
+            "default": []
+          },
+          "birthday": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "default": null
+          },
+          "department": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "emails": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LabeledEmail"
+            },
+            "default": []
+          },
+          "groups": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "default": []
+          },
+          "name": {
+            "$ref": "#/components/schemas/Name",
+            "default": {
+              "display": "",
+              "family": null,
+              "given": null,
+              "middle": null,
+              "prefix": null,
+              "suffix": null
+            }
+          },
+          "nickname": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "notes": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "organization": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "phones": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LabeledValue"
+            },
+            "default": []
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "urls": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LabeledValue"
+            },
+            "default": []
           }
         }
       },
@@ -5334,7 +5306,7 @@
       "ContactView": {
         "allOf": [
           {
-            "$ref": "#/components/schemas/CardView"
+            "$ref": "#/components/schemas/ContactCard"
           },
           {
             "type": "object",
@@ -5430,6 +5402,23 @@
           }
         }
       },
+      "DateTimeAt": {
+        "type": "object",
+        "required": [
+          "dateTime"
+        ],
+        "properties": {
+          "dateTime": {
+            "type": "string"
+          },
+          "timeZone": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
       "DeleteMany": {
         "type": "object",
         "required": [
@@ -5444,7 +5433,7 @@
           }
         }
       },
-      "DeletedMarkerView": {
+      "DeletedMarker": {
         "type": "object",
         "required": [
           "date",
@@ -5461,7 +5450,7 @@
           }
         }
       },
-      "DeliveryView": {
+      "Delivery": {
         "type": "object",
         "required": [
           "status",
@@ -5479,11 +5468,22 @@
             ]
           },
           "status": {
-            "type": "string"
+            "$ref": "#/components/schemas/DeliveryStatus"
           }
         }
       },
-      "DownloadView": {
+      "DeliveryStatus": {
+        "type": "string",
+        "enum": [
+          "queued",
+          "sent",
+          "delivered",
+          "deferred",
+          "bounced",
+          "failed"
+        ]
+      },
+      "DownloadTarget": {
         "oneOf": [
           {
             "type": "object",
@@ -5607,103 +5607,7 @@
           }
         }
       },
-      "EmailView": {
-        "type": "object",
-        "properties": {
-          "address": {
-            "type": "string",
-            "default": ""
-          },
-          "label": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "default": null
-          },
-          "primary": {
-            "type": "boolean",
-            "default": false
-          }
-        }
-      },
-      "EntryChangeItem": {
-        "type": "object",
-        "required": [
-          "id",
-          "kind",
-          "at"
-        ],
-        "properties": {
-          "at": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "id": {
-            "type": "string"
-          },
-          "kind": {
-            "$ref": "#/components/schemas/ChangeKindName"
-          },
-          "parent": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "previousParent": {
-            "type": [
-              "string",
-              "null"
-            ]
-          }
-        }
-      },
-      "EntryKindName": {
-        "type": "string",
-        "enum": [
-          "file",
-          "folder"
-        ]
-      },
-      "EntryList": {
-        "type": "object",
-        "required": [
-          "items"
-        ],
-        "properties": {
-          "items": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/EntryView"
-            }
-          },
-          "next": {
-            "type": [
-              "string",
-              "null"
-            ]
-          }
-        }
-      },
-      "EntryPatch": {
-        "type": "object",
-        "properties": {
-          "name": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "parent": {
-            "type": [
-              "string",
-              "null"
-            ]
-          }
-        }
-      },
-      "EntryView": {
+      "Entry": {
         "type": "object",
         "required": [
           "id",
@@ -5721,7 +5625,7 @@
             "type": "string"
           },
           "kind": {
-            "$ref": "#/components/schemas/EntryKindName"
+            "$ref": "#/components/schemas/EntryKind"
           },
           "mediaType": {
             "type": [
@@ -5759,6 +5663,82 @@
           }
         }
       },
+      "EntryChangeItem": {
+        "type": "object",
+        "required": [
+          "id",
+          "kind",
+          "at"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ChangeKind"
+          },
+          "parent": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "previousParent": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "EntryKind": {
+        "type": "string",
+        "enum": [
+          "file",
+          "folder"
+        ]
+      },
+      "EntryList": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Entry"
+            }
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "EntryUpdate": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "parent": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
       "ErrorBody": {
         "type": "object",
         "required": [
@@ -5791,9 +5771,96 @@
             "type": "string"
           },
           "kind": {
-            "$ref": "#/components/schemas/ChangeKindName"
+            "$ref": "#/components/schemas/ChangeKind"
           },
           "previousGroup": {
+            "type": "string"
+          }
+        }
+      },
+      "EventDetails": {
+        "type": "object",
+        "required": [
+          "group",
+          "title",
+          "start",
+          "end",
+          "status",
+          "recurrence"
+        ],
+        "properties": {
+          "conference": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Conference"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "end": {
+            "$ref": "#/components/schemas/EventTime"
+          },
+          "group": {
+            "type": "string"
+          },
+          "location": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "recurrence": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "series": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SeriesRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "start": {
+            "$ref": "#/components/schemas/EventTime"
+          },
+          "status": {
+            "$ref": "#/components/schemas/EventStatus"
+          },
+          "title": {
+            "type": "string"
+          }
+        }
+      },
+      "EventGroup": {
+        "type": "object",
+        "required": [
+          "slug",
+          "name"
+        ],
+        "properties": {
+          "color": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "slug": {
             "type": "string"
           }
         }
@@ -5836,31 +5903,22 @@
         }
       },
       "EventGroupView": {
-        "type": "object",
-        "required": [
-          "slug",
-          "name"
-        ],
-        "properties": {
-          "color": {
-            "type": [
-              "string",
-              "null"
-            ]
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/EventGroup"
           },
-          "link": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "name": {
-            "type": "string"
-          },
-          "slug": {
-            "type": "string"
+          {
+            "type": "object",
+            "properties": {
+              "link": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            }
           }
-        }
+        ]
       },
       "EventList": {
         "type": "object",
@@ -5882,7 +5940,7 @@
           }
         }
       },
-      "EventPatchInput": {
+      "EventPatch": {
         "type": "object",
         "properties": {
           "attendees": {
@@ -5891,13 +5949,13 @@
               "null"
             ],
             "items": {
-              "$ref": "#/components/schemas/InviteeInput"
+              "$ref": "#/components/schemas/Invitee"
             }
           },
           "conference": {
             "oneOf": [
               {
-                "$ref": "#/components/schemas/ConferenceView"
+                "$ref": "#/components/schemas/Conference"
               },
               {
                 "type": "null"
@@ -5913,7 +5971,7 @@
           "end": {
             "oneOf": [
               {
-                "$ref": "#/components/schemas/EventTimeView"
+                "$ref": "#/components/schemas/EventTime"
               },
               {
                 "type": "null"
@@ -5944,7 +6002,7 @@
           "start": {
             "oneOf": [
               {
-                "$ref": "#/components/schemas/EventTimeView"
+                "$ref": "#/components/schemas/EventTime"
               },
               {
                 "type": "null"
@@ -5954,7 +6012,7 @@
           "status": {
             "oneOf": [
               {
-                "$ref": "#/components/schemas/StatusName"
+                "$ref": "#/components/schemas/EventStatus"
               },
               {
                 "type": "null"
@@ -5969,7 +6027,15 @@
           }
         }
       },
-      "EventTimeView": {
+      "EventStatus": {
+        "type": "string",
+        "enum": [
+          "confirmed",
+          "tentative",
+          "cancelled"
+        ]
+      },
+      "EventTime": {
         "oneOf": [
           {
             "type": "object",
@@ -5984,126 +6050,60 @@
             }
           },
           {
+            "$ref": "#/components/schemas/DateTimeAt"
+          }
+        ]
+      },
+      "EventView": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/EventDetails"
+          },
+          {
             "type": "object",
             "required": [
-              "dateTime"
+              "id",
+              "recurring",
+              "attendees",
+              "createdAt",
+              "updatedAt"
             ],
             "properties": {
-              "dateTime": {
+              "attendees": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/Attendee"
+                }
+              },
+              "createdAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "id": {
                 "type": "string"
               },
-              "timeZone": {
-                "type": [
-                  "string",
-                  "null"
+              "organizer": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/Attendee"
+                  },
+                  {
+                    "type": "null"
+                  }
                 ]
+              },
+              "recurring": {
+                "type": "boolean"
+              },
+              "updatedAt": {
+                "type": "string",
+                "format": "date-time"
               }
             }
           }
         ]
       },
-      "EventView": {
-        "type": "object",
-        "required": [
-          "id",
-          "group",
-          "recurring",
-          "title",
-          "start",
-          "end",
-          "status",
-          "recurrence",
-          "attendees",
-          "createdAt",
-          "updatedAt"
-        ],
-        "properties": {
-          "attendees": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/AttendeeView"
-            }
-          },
-          "conference": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/ConferenceView"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "createdAt": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "description": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "end": {
-            "$ref": "#/components/schemas/EventTimeView"
-          },
-          "group": {
-            "type": "string"
-          },
-          "id": {
-            "type": "string"
-          },
-          "location": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "organizer": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/AttendeeView"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "recurrence": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
-          "recurring": {
-            "type": "boolean"
-          },
-          "series": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/SeriesView"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "start": {
-            "$ref": "#/components/schemas/EventTimeView"
-          },
-          "status": {
-            "$ref": "#/components/schemas/StatusName"
-          },
-          "title": {
-            "type": "string"
-          },
-          "updatedAt": {
-            "type": "string",
-            "format": "date-time"
-          }
-        }
-      },
-      "FolderName": {
+      "Folder": {
         "type": "string",
         "enum": [
           "inbox",
@@ -6113,6 +6113,21 @@
           "spam",
           "trash"
         ]
+      },
+      "Group": {
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
       },
       "GroupBody": {
         "type": "object",
@@ -6134,7 +6149,7 @@
           "items": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/GroupView"
+              "$ref": "#/components/schemas/Group"
             }
           },
           "next": {
@@ -6142,36 +6157,6 @@
               "string",
               "null"
             ]
-          }
-        }
-      },
-      "GroupView": {
-        "type": "object",
-        "required": [
-          "id",
-          "name"
-        ],
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "name": {
-            "type": "string"
-          }
-        }
-      },
-      "HeaderView": {
-        "type": "object",
-        "required": [
-          "name",
-          "value"
-        ],
-        "properties": {
-          "name": {
-            "type": "string"
-          },
-          "value": {
-            "type": "string"
           }
         }
       },
@@ -6223,7 +6208,7 @@
           }
         }
       },
-      "InviteeInput": {
+      "Invitee": {
         "type": "object",
         "required": [
           "email"
@@ -6259,7 +6244,7 @@
             "type": "string"
           },
           "kind": {
-            "$ref": "#/components/schemas/ChangeKindName"
+            "$ref": "#/components/schemas/ChangeKind"
           }
         }
       },
@@ -6308,6 +6293,46 @@
           }
         }
       },
+      "LabeledEmail": {
+        "type": "object",
+        "required": [
+          "address"
+        ],
+        "properties": {
+          "address": {
+            "type": "string"
+          },
+          "label": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "primary": {
+            "type": "boolean"
+          }
+        }
+      },
+      "LabeledValue": {
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "primary": {
+            "type": "boolean",
+            "default": false
+          },
+          "value": {
+            "type": "string",
+            "default": ""
+          }
+        }
+      },
       "LookupMessages": {
         "type": "object",
         "required": [
@@ -6336,6 +6361,23 @@
           }
         }
       },
+      "Mailbox": {
+        "type": "object",
+        "required": [
+          "address"
+        ],
+        "properties": {
+          "address": {
+            "type": "string"
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
       "MailboxInput": {
         "type": "object",
         "required": [
@@ -6353,16 +6395,116 @@
           }
         }
       },
-      "MailboxView": {
+      "Message": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/MessageSummary"
+          },
+          {
+            "$ref": "#/components/schemas/MessageBody"
+          },
+          {
+            "type": "object",
+            "required": [
+              "attachments",
+              "deliveredTo"
+            ],
+            "properties": {
+              "attachments": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/StoredAttachment"
+                }
+              },
+              "deliveredTo": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "delivery": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/Delivery"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "messageIdHeader": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "receivedAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "unsubscribe": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/Unsubscribe"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "MessageBody": {
         "type": "object",
         "required": [
-          "address"
+          "cc",
+          "bcc",
+          "replyTo",
+          "references"
         ],
         "properties": {
-          "address": {
-            "type": "string"
+          "bcc": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Mailbox"
+            }
           },
-          "name": {
+          "cc": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Mailbox"
+            }
+          },
+          "html": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "inReplyTo": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "references": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "replyTo": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Mailbox"
+            }
+          },
+          "text": {
             "type": [
               "string",
               "null"
@@ -6385,16 +6527,38 @@
             "format": "date-time"
           },
           "folder": {
-            "$ref": "#/components/schemas/FolderName"
+            "$ref": "#/components/schemas/Folder"
           },
           "id": {
             "type": "string"
           },
           "kind": {
-            "$ref": "#/components/schemas/ChangeKindName"
+            "$ref": "#/components/schemas/ChangeKind"
           },
           "previousFolder": {
-            "$ref": "#/components/schemas/FolderName"
+            "$ref": "#/components/schemas/Folder"
+          }
+        }
+      },
+      "MessageHead": {
+        "type": "object",
+        "required": [
+          "from",
+          "to",
+          "subject"
+        ],
+        "properties": {
+          "from": {
+            "$ref": "#/components/schemas/Mailbox"
+          },
+          "subject": {
+            "type": "string"
+          },
+          "to": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Mailbox"
+            }
           }
         }
       },
@@ -6407,7 +6571,7 @@
           "items": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/MessageSummaryView"
+              "$ref": "#/components/schemas/MessageSummary"
             }
           },
           "next": {
@@ -6424,7 +6588,7 @@
           "folder": {
             "oneOf": [
               {
-                "$ref": "#/components/schemas/FolderName"
+                "$ref": "#/components/schemas/Folder"
               },
               {
                 "type": "null"
@@ -6445,163 +6609,48 @@
           }
         }
       },
-      "MessageSummaryView": {
-        "type": "object",
-        "required": [
-          "id",
-          "thread",
-          "folder",
-          "from",
-          "to",
-          "subject",
-          "snippet",
-          "date",
-          "read",
-          "starred",
-          "hasAttachments"
-        ],
-        "properties": {
-          "date": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "folder": {
-            "$ref": "#/components/schemas/FolderName"
-          },
-          "from": {
-            "$ref": "#/components/schemas/MailboxView"
-          },
-          "hasAttachments": {
-            "type": "boolean"
-          },
-          "id": {
-            "type": "string"
-          },
-          "read": {
-            "type": "boolean"
-          },
-          "snippet": {
-            "type": "string"
-          },
-          "starred": {
-            "type": "boolean"
-          },
-          "subject": {
-            "type": "string"
-          },
-          "thread": {
-            "type": "string"
-          },
-          "to": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/MailboxView"
-            }
-          }
-        }
-      },
-      "MessageView": {
+      "MessageSummary": {
         "allOf": [
           {
-            "$ref": "#/components/schemas/MessageSummaryView"
+            "$ref": "#/components/schemas/MessageHead"
           },
           {
             "type": "object",
             "required": [
-              "cc",
-              "bcc",
-              "replyTo",
-              "references",
-              "attachments",
-              "deliveredTo"
+              "id",
+              "thread",
+              "folder",
+              "snippet",
+              "date",
+              "read",
+              "starred",
+              "hasAttachments"
             ],
             "properties": {
-              "attachments": {
-                "type": "array",
-                "items": {
-                  "$ref": "#/components/schemas/AttachmentView"
-                }
-              },
-              "bcc": {
-                "type": "array",
-                "items": {
-                  "$ref": "#/components/schemas/MailboxView"
-                }
-              },
-              "cc": {
-                "type": "array",
-                "items": {
-                  "$ref": "#/components/schemas/MailboxView"
-                }
-              },
-              "deliveredTo": {
-                "type": "array",
-                "items": {
-                  "type": "string"
-                }
-              },
-              "delivery": {
-                "oneOf": [
-                  {
-                    "$ref": "#/components/schemas/DeliveryView"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "html": {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              },
-              "inReplyTo": {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              },
-              "messageIdHeader": {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              },
-              "receivedAt": {
-                "type": [
-                  "string",
-                  "null"
-                ],
+              "date": {
+                "type": "string",
                 "format": "date-time"
               },
-              "references": {
-                "type": "array",
-                "items": {
-                  "type": "string"
-                }
+              "folder": {
+                "$ref": "#/components/schemas/Folder"
               },
-              "replyTo": {
-                "type": "array",
-                "items": {
-                  "$ref": "#/components/schemas/MailboxView"
-                }
+              "hasAttachments": {
+                "type": "boolean"
               },
-              "text": {
-                "type": [
-                  "string",
-                  "null"
-                ]
+              "id": {
+                "type": "string"
               },
-              "unsubscribe": {
-                "oneOf": [
-                  {
-                    "$ref": "#/components/schemas/UnsubscribeView"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
+              "read": {
+                "type": "boolean"
+              },
+              "snippet": {
+                "type": "string"
+              },
+              "starred": {
+                "type": "boolean"
+              },
+              "thread": {
+                "type": "string"
               }
             }
           }
@@ -6683,7 +6732,7 @@
           }
         }
       },
-      "NameView": {
+      "Name": {
         "type": "object",
         "properties": {
           "display": {
@@ -6772,13 +6821,13 @@
           "attendees": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/InviteeInput"
+              "$ref": "#/components/schemas/Invitee"
             }
           },
           "conference": {
             "oneOf": [
               {
-                "$ref": "#/components/schemas/ConferenceView"
+                "$ref": "#/components/schemas/Conference"
               },
               {
                 "type": "null"
@@ -6792,7 +6841,7 @@
             ]
           },
           "end": {
-            "$ref": "#/components/schemas/EventTimeView"
+            "$ref": "#/components/schemas/EventTime"
           },
           "group": {
             "type": [
@@ -6813,12 +6862,12 @@
             }
           },
           "start": {
-            "$ref": "#/components/schemas/EventTimeView"
+            "$ref": "#/components/schemas/EventTime"
           },
           "status": {
             "oneOf": [
               {
-                "$ref": "#/components/schemas/StatusName"
+                "$ref": "#/components/schemas/EventStatus"
               },
               {
                 "type": "null"
@@ -6876,7 +6925,7 @@
             "type": "string"
           },
           "resource": {
-            "$ref": "#/components/schemas/ResourceName"
+            "$ref": "#/components/schemas/Resource"
           },
           "scope": {
             "type": [
@@ -6889,7 +6938,7 @@
           }
         }
       },
-      "NewUploadRequest": {
+      "NewUpload": {
         "type": "object",
         "required": [
           "name",
@@ -6942,7 +6991,7 @@
             "format": "date-time"
           },
           "resource": {
-            "$ref": "#/components/schemas/ResourceName"
+            "$ref": "#/components/schemas/Resource"
           },
           "subscription": {
             "type": "string"
@@ -6961,40 +7010,6 @@
           },
           "error_description": {
             "type": "string"
-          }
-        }
-      },
-      "PartLink": {
-        "type": "object",
-        "required": [
-          "number",
-          "url"
-        ],
-        "properties": {
-          "number": {
-            "type": "integer",
-            "format": "int32",
-            "minimum": 0
-          },
-          "url": {
-            "type": "string"
-          }
-        }
-      },
-      "PartView": {
-        "type": "object",
-        "required": [
-          "number",
-          "etag"
-        ],
-        "properties": {
-          "etag": {
-            "type": "string"
-          },
-          "number": {
-            "type": "integer",
-            "format": "int32",
-            "minimum": 0
           }
         }
       },
@@ -7040,9 +7055,16 @@
           }
         }
       },
-      "PhoneView": {
+      "PostalAddress": {
         "type": "object",
         "properties": {
+          "country": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
           "label": {
             "type": [
               "string",
@@ -7050,11 +7072,28 @@
             ],
             "default": null
           },
-          "number": {
-            "type": "string",
-            "default": ""
+          "locality": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
           },
-          "pin": {
+          "postalCode": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "region": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "street": {
             "type": [
               "string",
               "null"
@@ -7063,36 +7102,46 @@
           }
         }
       },
-      "Profile": {
+      "PresignedPart": {
         "type": "object",
         "required": [
-          "id",
-          "name",
-          "email",
-          "image"
+          "number",
+          "url"
         ],
         "properties": {
-          "displayName": {
-            "type": [
-              "string",
-              "null"
-            ]
+          "number": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
           },
-          "email": {
-            "type": "string"
-          },
-          "id": {
-            "type": "string"
-          },
-          "image": {
-            "type": "string"
-          },
-          "name": {
+          "url": {
             "type": "string"
           }
         }
       },
-      "QuotaView": {
+      "Profile": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/AccountIdentity"
+          },
+          {
+            "type": "object",
+            "required": [
+              "email",
+              "image"
+            ],
+            "properties": {
+              "email": {
+                "type": "string"
+              },
+              "image": {
+                "type": "string"
+              }
+            }
+          }
+        ]
+      },
+      "Quota": {
         "type": "object",
         "required": [
           "used"
@@ -7125,7 +7174,7 @@
           }
         }
       },
-      "ReplyName": {
+      "Reply": {
         "type": "string",
         "enum": [
           "accepted",
@@ -7133,7 +7182,22 @@
           "tentative"
         ]
       },
-      "ResourceName": {
+      "RequestHeader": {
+        "type": "object",
+        "required": [
+          "name",
+          "value"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          }
+        }
+      },
+      "Resource": {
         "type": "string",
         "enum": [
           "mail",
@@ -7149,18 +7213,9 @@
         ],
         "properties": {
           "response": {
-            "$ref": "#/components/schemas/ReplyName"
+            "$ref": "#/components/schemas/Reply"
           }
         }
-      },
-      "ResponseName": {
-        "type": "string",
-        "enum": [
-          "needsAction",
-          "accepted",
-          "declined",
-          "tentative"
-        ]
       },
       "Restored": {
         "type": "object",
@@ -7169,7 +7224,7 @@
         ],
         "properties": {
           "folder": {
-            "$ref": "#/components/schemas/FolderName"
+            "$ref": "#/components/schemas/Folder"
           }
         }
       },
@@ -7225,7 +7280,7 @@
           }
         }
       },
-      "SendResult": {
+      "Sent": {
         "type": "object",
         "required": [
           "messageIdHeader"
@@ -7242,7 +7297,7 @@
           }
         }
       },
-      "SeriesView": {
+      "SeriesRef": {
         "type": "object",
         "required": [
           "id",
@@ -7253,17 +7308,46 @@
             "type": "string"
           },
           "originalStart": {
-            "$ref": "#/components/schemas/EventTimeView"
+            "$ref": "#/components/schemas/EventTime"
           }
         }
       },
-      "StatusName": {
-        "type": "string",
-        "enum": [
-          "confirmed",
-          "tentative",
-          "cancelled"
-        ]
+      "StoredAttachment": {
+        "type": "object",
+        "required": [
+          "id",
+          "mediaType",
+          "inline",
+          "size"
+        ],
+        "properties": {
+          "contentId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "filename": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "inline": {
+            "type": "boolean"
+          },
+          "mediaType": {
+            "type": "string"
+          },
+          "size": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
       },
       "SubscriptionList": {
         "type": "object",
@@ -7313,7 +7397,7 @@
             "type": "string"
           },
           "resource": {
-            "$ref": "#/components/schemas/ResourceName"
+            "$ref": "#/components/schemas/Resource"
           },
           "scope": {
             "type": [
@@ -7326,6 +7410,27 @@
           }
         }
       },
+      "Thread": {
+        "type": "object",
+        "required": [
+          "messages",
+          "deleted"
+        ],
+        "properties": {
+          "deleted": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DeletedMarker"
+            }
+          },
+          "messages": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Message"
+            }
+          }
+        }
+      },
       "ThreadList": {
         "type": "object",
         "required": [
@@ -7335,7 +7440,7 @@
           "items": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/ThreadSummaryView"
+              "$ref": "#/components/schemas/ThreadSummary"
             }
           },
           "next": {
@@ -7346,7 +7451,7 @@
           }
         }
       },
-      "ThreadSummaryView": {
+      "ThreadSummary": {
         "type": "object",
         "required": [
           "id",
@@ -7378,7 +7483,7 @@
           "participants": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/MailboxView"
+              "$ref": "#/components/schemas/Mailbox"
             }
           },
           "snippet": {
@@ -7398,29 +7503,22 @@
         }
       },
       "ThreadView": {
-        "type": "object",
-        "required": [
-          "id",
-          "messages",
-          "deleted"
-        ],
-        "properties": {
-          "deleted": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/DeletedMarkerView"
-            }
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Thread"
           },
-          "id": {
-            "type": "string"
-          },
-          "messages": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/MessageView"
+          {
+            "type": "object",
+            "required": [
+              "id"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              }
             }
           }
-        }
+        ]
       },
       "TokenForm": {
         "type": "object",
@@ -7512,7 +7610,7 @@
           }
         }
       },
-      "UnsubscribeView": {
+      "Unsubscribe": {
         "type": "object",
         "required": [
           "oneClick"
@@ -7535,7 +7633,28 @@
           }
         }
       },
-      "UploadTargetView": {
+      "Upload": {
+        "type": "object",
+        "required": [
+          "id",
+          "partSize",
+          "target"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "partSize": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "target": {
+            "$ref": "#/components/schemas/UploadTarget"
+          }
+        }
+      },
+      "UploadTarget": {
         "oneOf": [
           {
             "type": "object",
@@ -7553,7 +7672,7 @@
               "headers": {
                 "type": "array",
                 "items": {
-                  "$ref": "#/components/schemas/HeaderView"
+                  "$ref": "#/components/schemas/RequestHeader"
                 }
               },
               "kind": {
@@ -7588,7 +7707,7 @@
               "parts": {
                 "type": "array",
                 "items": {
-                  "$ref": "#/components/schemas/PartLink"
+                  "$ref": "#/components/schemas/PresignedPart"
                 }
               }
             }
@@ -7614,47 +7733,6 @@
             }
           }
         ]
-      },
-      "UploadView": {
-        "type": "object",
-        "required": [
-          "id",
-          "partSize",
-          "target"
-        ],
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "partSize": {
-            "type": "integer",
-            "format": "int64",
-            "minimum": 0
-          },
-          "target": {
-            "$ref": "#/components/schemas/UploadTargetView"
-          }
-        }
-      },
-      "ValueView": {
-        "type": "object",
-        "properties": {
-          "label": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "default": null
-          },
-          "primary": {
-            "type": "boolean",
-            "default": false
-          },
-          "value": {
-            "type": "string",
-            "default": ""
-          }
-        }
       }
     },
     "securitySchemes": {

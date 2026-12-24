@@ -3,41 +3,34 @@ use std::sync::Arc;
 use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
-use metis_gateway_contract::account::{AccountProfile, Avatar, DisplayName};
+use metis_gateway_contract::account::{AccountIdentity, AccountProfile, Avatar, DisplayName};
+use metis_gateway_contract::edit::Edit;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 use crate::auth::AccountAccess;
 use crate::avatar;
 use crate::error::{ApiError, ErrorBody};
-use crate::extract::{Field, JsonBody, RawBody, checked};
+use crate::extract::{JsonBody, RawBody};
 use crate::gateway::Gateway;
 
 #[derive(Debug, Serialize, ToSchema)]
-#[serde(rename_all = "camelCase")]
 pub struct Profile {
-    pub id: String,
-    pub name: String,
-    pub display_name: Option<String>,
+    #[serde(flatten)]
+    pub identity: AccountIdentity,
     pub email: String,
     pub image: String,
 }
 
-pub fn profile(gateway: &Gateway, profile: &AccountProfile) -> Profile {
+fn profile(gateway: &Gateway, profile: AccountProfile) -> Profile {
     let name = &profile.identity.name;
     Profile {
-        id: profile.identity.id.to_string(),
-        name: name.to_string(),
-        display_name: profile
-            .identity
-            .display_name
-            .as_ref()
-            .map(ToString::to_string),
         email: format!("{name}@{}", gateway.settings.domain),
         image: profile
             .avatar
             .as_ref()
             .map_or_else(|| avatar::generated(name), avatar::uploaded),
+        identity: profile.identity,
     }
 }
 
@@ -53,15 +46,15 @@ pub async fn get_account(
     access: AccountAccess,
 ) -> Result<Json<Profile>, ApiError> {
     let found = gateway.accounts.profile(&access.account).await?;
-    Ok(Json(profile(&gateway, &found)))
+    Ok(Json(profile(&gateway, found)))
 }
 
-#[derive(Debug, Default, Deserialize, ToSchema)]
+#[derive(Debug, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct AccountPatch {
     #[serde(default)]
-    #[schema(value_type = Option<String>)]
-    display_name: Field<String>,
+    #[schema(value_type = Option<DisplayName>)]
+    display_name: Edit<DisplayName>,
 }
 
 #[utoipa::path(
@@ -81,9 +74,9 @@ pub async fn patch_account(
     JsonBody(patch): JsonBody<AccountPatch>,
 ) -> Result<Json<Profile>, ApiError> {
     let display_name = match patch.display_name {
-        Field::Missing => None,
-        Field::Null => Some(None),
-        Field::Value(name) => Some(Some(checked::<DisplayName, _>("displayName", name)?)),
+        Edit::Keep => None,
+        Edit::Clear => Some(None),
+        Edit::Set(name) => Some(Some(name)),
     };
     if let Some(display_name) = display_name {
         gateway
@@ -92,7 +85,7 @@ pub async fn patch_account(
             .await?;
     }
     let found = gateway.accounts.profile(&access.account).await?;
-    Ok(Json(profile(&gateway, &found)))
+    Ok(Json(profile(&gateway, found)))
 }
 
 #[utoipa::path(

@@ -28,7 +28,7 @@ icalendar = "=0.18.0-rc.2"
 icu_time = { version = "2.4.0", default-features = false, features = ["compiled_data"] }
 jiff = { workspace = true, features = ["serde"] }
 mail-builder = { version = "2.0.2", default-features = false }
-metis-gateway-contract.workspace = true
+metis-gateway-contract = { workspace = true, features = ["utoipa"] }
 metis-gateway-macros.workspace = true
 opentelemetry = { version = "0.33.1", default-features = false, features = ["metrics"], optional = true }
 rrule = { git = "https://github.com/trymetis/rrule", rev = "556786d3a33b3da3f89717c17c9e4b21823aeefe", version = "0.14.0" }
@@ -39,7 +39,7 @@ subtle = "2.6.1"
 thiserror.workspace = true
 tracing.workspace = true
 url.workspace = true
-utoipa = "6.0.0"
+utoipa.workspace = true
 uuid.workspace = true
 
 [features]
@@ -54,6 +54,7 @@ tracing-subscriber.workspace = true
 
 [build-dependencies]
 askama_parser = "0.16.1"
+metis-gateway-utoipa-config.workspace = true
 oxc_allocator = "0.164.0"
 oxc_codegen = "0.164.0"
 oxc_mangler = "0.164.0"

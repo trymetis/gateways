@@ -10,13 +10,9 @@ use axum::response::{IntoResponse, Response};
 use axum_extra::TypedHeader;
 use axum_extra::headers::{ETag as EntityTag, IfMatch};
 use jiff::Timestamp;
-use jiff::civil::Date;
-use metis_gateway_contract::address::EmailAddress;
-use metis_gateway_contract::calendar::TimeZoneName;
 use metis_gateway_contract::change::{Change, ChangeKind, ItemChange};
 use metis_gateway_contract::contacts::{
-    Contact, ContactCard, ContactTerm, Contacts, Group, LabeledEmail, LabeledValue, LookupEmails,
-    Name, PostalAddress,
+    Contact, ContactCard, ContactTerm, Contacts, Group, LookupEmails,
 };
 use metis_gateway_contract::id::{AccountId, ContactId, GroupId};
 use metis_gateway_contract::name::ShortName;
@@ -27,196 +23,31 @@ use utoipa::ToSchema;
 
 use crate::auth::Account;
 use crate::error::{ApiError, ErrorBody};
-use crate::extract::{JsonBody, Params, Segments, parsed};
+use crate::extract::{JsonBody, Params, Segments};
 use crate::gateway::Gateway;
 use crate::mail::SearchRequest;
 use crate::notify;
-use crate::wire::{PageParams, list, next, page_of};
-
-#[derive(Debug, Clone, Default, Serialize, Deserialize, ToSchema)]
-#[serde(default)]
-pub struct NameView {
-    pub display: String,
-    pub given: Option<String>,
-    pub middle: Option<String>,
-    pub family: Option<String>,
-    pub prefix: Option<String>,
-    pub suffix: Option<String>,
-}
-
-#[derive(Debug, Clone, Default, Serialize, Deserialize, ToSchema)]
-#[serde(default)]
-pub struct EmailView {
-    pub label: Option<String>,
-    pub address: String,
-    pub primary: bool,
-}
-
-#[derive(Debug, Clone, Default, Serialize, Deserialize, ToSchema)]
-#[serde(default)]
-pub struct ValueView {
-    pub label: Option<String>,
-    pub value: String,
-    pub primary: bool,
-}
-
-#[derive(Debug, Clone, Default, Serialize, Deserialize, ToSchema)]
-#[serde(default, rename_all = "camelCase")]
-pub struct AddressView {
-    pub label: Option<String>,
-    pub street: Option<String>,
-    pub locality: Option<String>,
-    pub region: Option<String>,
-    pub postal_code: Option<String>,
-    pub country: Option<String>,
-}
-
-#[derive(Debug, Clone, Default, Serialize, Deserialize, ToSchema)]
-#[serde(default)]
-pub struct CardView {
-    pub name: NameView,
-    pub nickname: Option<String>,
-    pub organization: Option<String>,
-    pub department: Option<String>,
-    pub title: Option<String>,
-    pub emails: Vec<EmailView>,
-    pub phones: Vec<ValueView>,
-    pub addresses: Vec<AddressView>,
-    pub urls: Vec<ValueView>,
-    #[schema(value_type = Option<String>, format = Date)]
-    pub birthday: Option<Date>,
-    pub notes: Option<String>,
-    pub groups: Vec<String>,
-}
+use crate::wire::{PageParams, list};
 
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ContactView {
-    pub id: String,
+    pub id: ContactId,
     pub etag: String,
-    #[schema(value_type = String, format = DateTime)]
     pub updated_at: Timestamp,
     #[serde(flatten)]
-    pub card: CardView,
+    pub card: ContactCard,
 }
 
-fn value_view(value: &LabeledValue) -> ValueView {
-    ValueView {
-        label: value.label.clone(),
-        value: value.value.clone(),
-        primary: value.primary,
-    }
-}
-
-impl From<&Contact> for ContactView {
-    fn from(contact: &Contact) -> Self {
-        let card = &contact.card;
+impl From<Contact> for ContactView {
+    fn from(contact: Contact) -> Self {
         Self {
-            id: contact.id.to_string(),
-            etag: quoted(contact),
+            etag: quoted(&contact),
+            id: contact.id,
             updated_at: contact.updated_at,
-            card: CardView {
-                name: NameView {
-                    display: card.name.display.clone(),
-                    given: card.name.given.clone(),
-                    middle: card.name.middle.clone(),
-                    family: card.name.family.clone(),
-                    prefix: card.name.prefix.clone(),
-                    suffix: card.name.suffix.clone(),
-                },
-                nickname: card.nickname.clone(),
-                organization: card.organization.clone(),
-                department: card.department.clone(),
-                title: card.title.clone(),
-                emails: card
-                    .emails
-                    .iter()
-                    .map(|email| EmailView {
-                        label: email.label.clone(),
-                        address: email.address.to_string(),
-                        primary: email.primary,
-                    })
-                    .collect(),
-                phones: card.phones.iter().map(value_view).collect(),
-                addresses: card
-                    .addresses
-                    .iter()
-                    .map(|address| AddressView {
-                        label: address.label.clone(),
-                        street: address.street.clone(),
-                        locality: address.locality.clone(),
-                        region: address.region.clone(),
-                        postal_code: address.postal_code.clone(),
-                        country: address.country.clone(),
-                    })
-                    .collect(),
-                urls: card.urls.iter().map(value_view).collect(),
-                birthday: card.birthday,
-                notes: card.notes.clone(),
-                groups: card.groups.iter().map(ToString::to_string).collect(),
-            },
+            card: contact.card,
         }
     }
-}
-
-fn labeled(values: Vec<ValueView>) -> Vec<LabeledValue> {
-    values
-        .into_iter()
-        .map(|value| LabeledValue {
-            label: value.label,
-            value: value.value,
-            primary: value.primary,
-        })
-        .collect()
-}
-
-fn card_of(view: CardView) -> Result<ContactCard, ApiError> {
-    Ok(ContactCard {
-        name: Name {
-            display: view.name.display,
-            given: view.name.given,
-            middle: view.name.middle,
-            family: view.name.family,
-            prefix: view.name.prefix,
-            suffix: view.name.suffix,
-        },
-        nickname: view.nickname,
-        organization: view.organization,
-        department: view.department,
-        title: view.title,
-        emails: view
-            .emails
-            .into_iter()
-            .map(|email| {
-                Ok(LabeledEmail {
-                    label: email.label,
-                    address: parsed::<EmailAddress, _>("emails", &email.address)?,
-                    primary: email.primary,
-                })
-            })
-            .collect::<Result<_, ApiError>>()?,
-        phones: labeled(view.phones),
-        addresses: view
-            .addresses
-            .into_iter()
-            .map(|address| PostalAddress {
-                label: address.label,
-                street: address.street,
-                locality: address.locality,
-                region: address.region,
-                postal_code: address.postal_code,
-                country: address.country,
-            })
-            .collect(),
-        urls: labeled(view.urls),
-        birthday: view.birthday,
-        notes: view.notes,
-        groups: view
-            .groups
-            .iter()
-            .map(|group| parsed::<GroupId, _>("groups", group))
-            .collect::<Result<_, _>>()?,
-    })
 }
 
 list!(ContactList, ContactView);
@@ -229,9 +60,10 @@ fn entity_tag(contact: &Contact) -> Option<EntityTag> {
     quoted(contact).parse().ok()
 }
 
-fn with_etag(status: StatusCode, contact: &Contact) -> Response {
+fn with_etag(status: StatusCode, contact: Contact) -> Response {
+    let etag = quoted(&contact).parse();
     let mut response = (status, Json(ContactView::from(contact))).into_response();
-    if let Ok(value) = quoted(contact).parse() {
+    if let Ok(value) = etag {
         response.headers_mut().insert(ETAG, value);
     }
     response
@@ -265,11 +97,11 @@ pub async fn list_cards(
     Account(account): Account,
     Params(params): Params<PageParams>,
 ) -> Result<Json<ContactList>, ApiError> {
-    let (cursor, limit) = params.read()?;
-    let page = store.list(&account, cursor, limit).await?;
+    let limit = params.limit.unwrap_or_default();
+    let page = store.list(&account, params.cursor, limit).await?;
     Ok(Json(ContactList {
-        items: page.items.iter().map(ContactView::from).collect(),
-        next: next(page.next),
+        items: page.items.into_iter().map(ContactView::from).collect(),
+        next: page.next,
     }))
 }
 
@@ -310,7 +142,7 @@ pub async fn export(
 #[utoipa::path(
     post,
     path = "/v2/contacts/cards",
-    request_body = CardView,
+    request_body = ContactCard,
     responses(
         (status = 201, description = "The new contact, with its etag", body = ContactView),
         (status = 400, description = "A value is refused", body = ErrorBody),
@@ -323,11 +155,11 @@ pub async fn create_card(
     State(gateway): State<Arc<Gateway>>,
     State(store): State<Arc<dyn Contacts>>,
     Account(account): Account,
-    JsonBody(card): JsonBody<CardView>,
+    JsonBody(card): JsonBody<ContactCard>,
 ) -> Result<Response, ApiError> {
-    let contact = store.create(&account, card_of(card)?).await?;
+    let contact = store.create(&account, card).await?;
     record(&gateway, &account, contact.id.clone(), ChangeKind::Created).await?;
-    Ok(with_etag(StatusCode::CREATED, &contact))
+    Ok(with_etag(StatusCode::CREATED, contact))
 }
 
 #[utoipa::path(
@@ -344,11 +176,10 @@ pub async fn create_card(
 pub async fn get_card(
     State(store): State<Arc<dyn Contacts>>,
     Account(account): Account,
-    Segments(id): Segments<String>,
+    Segments(id): Segments<ContactId>,
 ) -> Result<Response, ApiError> {
-    let id: ContactId = parsed("id", &id)?;
     let contact = store.get(&account, &id).await?;
-    Ok(with_etag(StatusCode::OK, &contact))
+    Ok(with_etag(StatusCode::OK, contact))
 }
 
 async fn matched(
@@ -381,7 +212,7 @@ async fn matched(
         ("id" = String, Path, description = "The contact's id"),
         ("If-Match" = String, Header, description = "The contact's etag, or *"),
     ),
-    request_body = CardView,
+    request_body = ContactCard,
     responses(
         (status = 200, description = "The contact after the change, with its new etag", body = ContactView),
         (status = 404, description = "No contact has that id, or no group has one of the ids in groups", body = ErrorBody),
@@ -394,18 +225,15 @@ pub async fn replace_card(
     State(gateway): State<Arc<Gateway>>,
     State(store): State<Arc<dyn Contacts>>,
     Account(account): Account,
-    Segments(id): Segments<String>,
+    Segments(id): Segments<ContactId>,
     headers: HeaderMap,
     condition: Option<TypedHeader<IfMatch>>,
-    JsonBody(card): JsonBody<CardView>,
+    JsonBody(card): JsonBody<ContactCard>,
 ) -> Result<Response, ApiError> {
-    let id: ContactId = parsed("id", &id)?;
     let current = matched(store.as_ref(), &account, &id, &headers, condition).await?;
-    let contact = store
-        .replace(&account, &id, card_of(card)?, &current.etag)
-        .await?;
+    let contact = store.replace(&account, &id, card, &current.etag).await?;
     record(&gateway, &account, id, ChangeKind::Updated).await?;
-    Ok(with_etag(StatusCode::OK, &contact))
+    Ok(with_etag(StatusCode::OK, contact))
 }
 
 #[utoipa::path(
@@ -427,11 +255,10 @@ pub async fn delete_card(
     State(gateway): State<Arc<Gateway>>,
     State(store): State<Arc<dyn Contacts>>,
     Account(account): Account,
-    Segments(id): Segments<String>,
+    Segments(id): Segments<ContactId>,
     headers: HeaderMap,
     condition: Option<TypedHeader<IfMatch>>,
 ) -> Result<StatusCode, ApiError> {
-    let id: ContactId = parsed("id", &id)?;
     let current = matched(store.as_ref(), &account, &id, &headers, condition).await?;
     store.delete(&account, &id, &current.etag).await?;
     record(&gateway, &account, id, ChangeKind::Deleted).await?;
@@ -440,7 +267,7 @@ pub async fn delete_card(
 
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct LookupRequest {
-    emails: Vec<String>,
+    emails: LookupEmails,
 }
 
 #[utoipa::path(
@@ -456,40 +283,18 @@ pub async fn lookup(
     Account(account): Account,
     JsonBody(body): JsonBody<LookupRequest>,
 ) -> Result<Json<ContactList>, ApiError> {
-    let emails = body
-        .emails
-        .iter()
-        .map(|email| parsed::<EmailAddress, _>("emails", email))
-        .collect::<Result<Vec<_>, _>>()?;
-    let emails =
-        LookupEmails::try_from(emails).map_err(|error| ApiError::invalid("emails", error))?;
-    let found = store.lookup(&account, &emails).await?;
+    let found = store.lookup(&account, &body.emails).await?;
     Ok(Json(ContactList {
-        items: found.iter().map(ContactView::from).collect(),
+        items: found.into_iter().map(ContactView::from).collect(),
         next: None,
     }))
 }
 
-#[derive(Debug, Serialize, ToSchema)]
-pub struct GroupView {
-    pub id: String,
-    pub name: String,
-}
-
-impl From<Group> for GroupView {
-    fn from(group: Group) -> Self {
-        Self {
-            id: group.id.to_string(),
-            name: group.name.to_string(),
-        }
-    }
-}
-
-list!(GroupList, GroupView);
+list!(GroupList, Group);
 
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct GroupBody {
-    name: String,
+    name: ShortName,
 }
 
 #[utoipa::path(
@@ -505,7 +310,7 @@ pub async fn groups(
 ) -> Result<Json<GroupList>, ApiError> {
     let groups = store.groups(&account).await?;
     Ok(Json(GroupList {
-        items: groups.into_iter().map(GroupView::from).collect(),
+        items: groups,
         next: None,
     }))
 }
@@ -515,7 +320,7 @@ pub async fn groups(
     path = "/v2/contacts/groups",
     request_body = GroupBody,
     responses(
-        (status = 201, description = "The new group", body = GroupView),
+        (status = 201, description = "The new group", body = Group),
         (status = 400, description = "The name is refused", body = ErrorBody),
         (status = 409, description = "A group with that name exists", body = ErrorBody),
     ),
@@ -526,10 +331,9 @@ pub async fn create_group(
     State(store): State<Arc<dyn Contacts>>,
     Account(account): Account,
     JsonBody(body): JsonBody<GroupBody>,
-) -> Result<(StatusCode, Json<GroupView>), ApiError> {
-    let name: ShortName = parsed("name", &body.name)?;
-    let group = store.create_group(&account, name).await?;
-    Ok((StatusCode::CREATED, Json(group.into())))
+) -> Result<(StatusCode, Json<Group>), ApiError> {
+    let group = store.create_group(&account, body.name).await?;
+    Ok((StatusCode::CREATED, Json(group)))
 }
 
 #[utoipa::path(
@@ -538,7 +342,7 @@ pub async fn create_group(
     params(("id" = String, Path, description = "The group's id")),
     request_body = GroupBody,
     responses(
-        (status = 200, description = "The renamed group", body = GroupView),
+        (status = 200, description = "The renamed group", body = Group),
         (status = 400, description = "The name is refused", body = ErrorBody),
         (status = 404, description = "No group has that id", body = ErrorBody),
         (status = 409, description = "A group with that name exists", body = ErrorBody),
@@ -549,12 +353,10 @@ pub async fn create_group(
 pub async fn rename_group(
     State(store): State<Arc<dyn Contacts>>,
     Account(account): Account,
-    Segments(id): Segments<String>,
+    Segments(id): Segments<GroupId>,
     JsonBody(body): JsonBody<GroupBody>,
-) -> Result<Json<GroupView>, ApiError> {
-    let id: GroupId = parsed("id", &id)?;
-    let name: ShortName = parsed("name", &body.name)?;
-    Ok(Json(store.rename_group(&account, &id, name).await?.into()))
+) -> Result<Json<Group>, ApiError> {
+    Ok(Json(store.rename_group(&account, &id, body.name).await?))
 }
 
 #[utoipa::path(
@@ -572,9 +374,8 @@ pub async fn delete_group(
     State(gateway): State<Arc<Gateway>>,
     State(store): State<Arc<dyn Contacts>>,
     Account(account): Account,
-    Segments(id): Segments<String>,
+    Segments(id): Segments<GroupId>,
 ) -> Result<StatusCode, ApiError> {
-    let id: GroupId = parsed("id", &id)?;
     let at = gateway.platform.now();
     let left = store
         .delete_group(&account, &id)
@@ -608,14 +409,13 @@ pub async fn search(
     Account(account): Account,
     JsonBody(request): JsonBody<SearchRequest>,
 ) -> Result<Json<ContactList>, ApiError> {
-    let zone: TimeZoneName = crate::extract::checked("timeZone", request.time_zone)?;
-    let query = parse_search::<ContactTerm>(&request.query, zone)
+    let query = parse_search::<ContactTerm>(&request.query, request.time_zone)
         .map_err(|error| ApiError::invalid("query", error))?;
-    let (cursor, limit) = page_of(request.cursor, request.limit)?;
-    let page = store.search(&account, query, cursor, limit).await?;
+    let limit = request.limit.unwrap_or_default();
+    let page = store.search(&account, query, request.cursor, limit).await?;
     Ok(Json(ContactList {
-        items: page.items.iter().map(ContactView::from).collect(),
-        next: next(page.next),
+        items: page.items.into_iter().map(ContactView::from).collect(),
+        next: page.next,
     }))
 }
 

@@ -13,6 +13,7 @@ The `/v2` contract is in [contract.md](contract.md), the `Sql*` structs and migr
 | `metis-gateway-api`, bin `pages`               | `crates/api/src/bin/pages/main.rs`         | renders each page with invented data into `crates/api/pages/`                                          |
 | `metis-gateway-config`                         | `crates/config`                            | `SettingError`, the key and duration types settings parse into, and the `#[settings]` and `exactly_one!` re-exports |
 | `metis-gateway-macros`                         | `crates/macros`                            | the proc macros: `#[settings]` and `exactly_one!`, which `config` re-exports, and `#[derive(DebugCustom)]` |
+| `metis-gateway-utoipa-config`                  | `crates/utoipa-config`                     | the types the spec writes as a plain string or number, which the build scripts of `contract` and `api` hand to `utoipa` |
 | `metis-gateway-stores`                         | `crates/stores`                            | the `contract` traits over `db`'s `Sql` and a `BlobStore`: `LocalAccounts` with the throttle and link lifetime, and the mail, drive, calendar, contacts, OAuth, subscription and change-log stores; `SharedSettings`, the settings every gateway shares |
 | `metis-gateway-blob`                           | `crates/blob`                              | `BlobStore` and the key scheme its drivers share                                                       |
 | `metis-gateway-blob-{local,s3,r2}`             | `crates/blob-local`, `blob-s3`, `blob-r2`  | `BlobStore` over a local directory, the S3 API, and the R2 binding                                     |
@@ -25,8 +26,11 @@ The `/v2` contract is in [contract.md](contract.md), the `Sql*` structs and migr
 
 ## Rules
 
-- **`contract` holds the traits, the plain types and checked values their signatures use, `parse_mail` and `parse_search`; every wire type lives in `api`.**
-  - `contract` depends on neither serde nor utoipa, and `Database` and `BlobStore` stay out of it, so neither an HTTP change nor a storage change breaks a git dependent that only implements the traits.
+- **`contract` holds the traits, the plain types and checked values their signatures use, `parse_mail` and `parse_search`, and those types read and write their own JSON with serde.**
+  - A route takes and answers a `contract` type wherever the JSON has its shape. A type in `api` exists only where the JSON differs: it leaves out a secret, adds a link or an id, or accepts what the trait does not.
+  - The type of a secret or a hash implements no `Serialize`, so it cannot reach an answer or a stored value.
+  - `utoipa` is an optional feature of `contract`, off by default, and only `api` turns it on, so a git dependent that only implements the traits builds without it.
+  - `Database` and `BlobStore` stay out of `contract`, so a storage change never breaks such a dependent.
 - **The traits work at the level of storage, and `api` composes them**: one route calls as many trait methods as it needs.
   - `api` writes every change it makes to `ChangeLog`, so no store keeps a log; restore reads a message's last move from it.
   - `api` records locations the store reports: `Mail::folders` gives each message's folder before `api` chooses between Trash and deleting for good, and `Mail::move_to`, `Mail::delete`, `Drive::update` and `Drive::delete` return where each item was.
@@ -93,10 +97,11 @@ The `/v2` contract is in [contract.md](contract.md), the `Sql*` structs and migr
   - Whether an upload is one PUT or parts stays a per-request answer, because it depends on the file's size and the runtime's limits.
 - **A value that the wire accepts is a type that checks it on construction**, so an id, an address, a password or a search tree that reaches a trait is already valid.
   - A check uses an established crate wherever one exists: `email_address`, `mime`, `url`, `imagesize`, `base32`, `mail-parser`, `winnow` and jiff's time zone database. Only rules of the contract's own, such as account names or bounded lists, are written by hand.
+  - A path, query or body names the checked type itself, so serde runs the check and a refusal answers `400` with the reason and, in a body, the path to the field.
   - A checked string type is declared with `checked_string!` (`crates/contract/src/checked.rs`), and a resource's search tags and defaults with `search_rules!` (`crates/contract/src/search.rs`).
 - **An enum that converts to or from text derives `strum::IntoStaticStr` and `strum::EnumString` with `serialize_all = "snake_case"`, and no code maps its variants by hand.**
   - The names are stored and searched, so renaming a variant changes data; a variant that must keep an older name carries `#[strum(serialize = "…")]`.
-  - Enums that `api` writes as JSON keep their own serde types, because `contract` carries no serde.
+  - An enum that is also written as JSON derives serde with its own `rename_all`: `AttendeeResponse` is `needs_action` in a column and `needsAction` in JSON.
 - **A type's `Debug` that hides a field derives `DebugCustom` instead of a hand-written impl**: `#[debug(redact)]` prints `<redacted>` in the field's place, `#[debug(skip)]` leaves the field out and ends the output with `..`, and `#[debug(name_only)]` on the type prints only its name and refuses a field attribute.
   - A secret's type carries `#[debug(redact)]`, so a log line never holds a password, key, token or hash.
 - **Times and dates are `jiff` types.**

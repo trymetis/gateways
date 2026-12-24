@@ -3617,6 +3617,7 @@ dependencies = [
  "mail-builder",
  "metis-gateway-contract",
  "metis-gateway-macros",
+ "metis-gateway-utoipa-config",
  "opentelemetry",
  "oxc_allocator",
  "oxc_codegen",
@@ -3752,11 +3753,15 @@ dependencies = [
  "jiff",
  "mail-parser",
  "metis-gateway-macros",
+ "metis-gateway-utoipa-config",
  "mime",
  "proptest",
+ "serde",
+ "serde_json",
  "strum 0.28.0",
  "thiserror",
  "url",
+ "utoipa",
  "winnow",
 ]
 
@@ -3769,6 +3774,7 @@ dependencies = [
  "jiff",
  "metis-gateway-contract",
  "metis-gateway-macros",
+ "serde",
  "serde_json",
  "strum 0.28.0",
  "thiserror",
@@ -3980,6 +3986,13 @@ dependencies = [
  "tokio",
  "tracing",
  "uuid",
+]
+
+[[package]]
+name = "metis-gateway-utoipa-config"
+version = "0.0.0"
+dependencies = [
+ "utoipa-config",
 ]
 
 [[package]]
@@ -7080,14 +7093,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "utoipa-config"
+version = "0.1.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6dfb2e0394beca0ac2b8da001e7f4afbfa1b36a95b6034874a508f1d6ca7ca6e"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "utoipa-gen"
 version = "6.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d935f1c83fdf8b88f09bbe050d0cea78ea4afee6d7b0317403228c1200b2c8ab"
 dependencies = [
+ "once_cell",
  "proc-macro2",
  "quote",
  "syn 3.0.10",
+ "utoipa-config",
 ]
 
 [[package]]

@@ -1,6 +1,17 @@
 macro_rules! checked_string {
     ($name:ident, $error:ty, $check:path) => {
-        #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+        #[derive(
+            Debug,
+            Clone,
+            PartialEq,
+            Eq,
+            Hash,
+            PartialOrd,
+            Ord,
+            serde::Serialize,
+            serde::Deserialize,
+        )]
+        #[serde(try_from = "String")]
         pub struct $name(String);
 
         impl $name {

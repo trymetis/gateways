@@ -164,6 +164,7 @@ fn minified(script: &Path) -> Result<String, Box<dyn Error>> {
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
+    metis_gateway_utoipa_config::write();
     println!("cargo::rerun-if-changed=templates");
     println!("cargo::rerun-if-changed=tailwind-version");
     let tailwind = format!("tailwindcss-{}", include_str!("tailwind-version").trim());

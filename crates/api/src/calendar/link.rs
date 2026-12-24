@@ -191,9 +191,9 @@ pub async fn get_group_link(
     State(gateway): State<Arc<Gateway>>,
     State(store): State<Arc<dyn Calendar>>,
     Account(account): Account,
-    Segments(slug): Segments<String>,
+    Segments(slug): Segments<Slug>,
 ) -> Result<Json<CalendarLinkView>, ApiError> {
-    let group = Some(checked("slug", slug)?);
+    let group = Some(slug);
     read(&gateway, store.as_ref(), &account, group).await
 }
 
@@ -213,9 +213,9 @@ pub async fn create_group_link(
     State(gateway): State<Arc<Gateway>>,
     State(store): State<Arc<dyn Calendar>>,
     Account(account): Account,
-    Segments(slug): Segments<String>,
+    Segments(slug): Segments<Slug>,
 ) -> Result<(StatusCode, Json<CalendarLinkView>), ApiError> {
-    let group = Some(checked("slug", slug)?);
+    let group = Some(slug);
     create(&gateway, store.as_ref(), &account, group).await
 }
 
@@ -234,9 +234,9 @@ pub async fn reset_group_link(
     State(gateway): State<Arc<Gateway>>,
     State(store): State<Arc<dyn Calendar>>,
     Account(account): Account,
-    Segments(slug): Segments<String>,
+    Segments(slug): Segments<Slug>,
 ) -> Result<Json<CalendarLinkView>, ApiError> {
-    let group = Some(checked("slug", slug)?);
+    let group = Some(slug);
     reset(&gateway, store.as_ref(), &account, group).await
 }
 
@@ -254,9 +254,8 @@ pub async fn reset_group_link(
 pub async fn delete_group_link(
     State(store): State<Arc<dyn Calendar>>,
     Account(account): Account,
-    Segments(slug): Segments<String>,
+    Segments(group): Segments<Slug>,
 ) -> Result<StatusCode, ApiError> {
-    let group: Slug = checked("slug", slug)?;
     delete(store.as_ref(), &account, Some(&group)).await
 }
 

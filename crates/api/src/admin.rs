@@ -4,15 +4,16 @@ use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
 use jiff::Timestamp;
-use metis_gateway_contract::account::{AccountName, DisplayName, Password};
-use metis_gateway_contract::id::ClientId;
+use metis_gateway_contract::account::{AccountName, AccountSummary, DisplayName, Password};
+use metis_gateway_contract::edit::Edit;
+use metis_gateway_contract::id::{AccountId, ClientId};
 use metis_gateway_contract::oauth::{Client, ClientDomain, ClientName, RedirectUri};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 use crate::auth::Admin;
 use crate::error::{ApiError, ErrorBody};
-use crate::extract::{Field, JsonBody, Segments, checked, parsed};
+use crate::extract::{JsonBody, Segments, parsed};
 use crate::gateway::Gateway;
 use crate::token::{self, CLIENT_SECRET_PREFIX};
 use crate::wire::list;
@@ -20,22 +21,21 @@ use crate::wire::list;
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ClientView {
-    pub id: String,
-    pub name: String,
-    pub domain: Option<String>,
-    pub redirect_uri: Option<String>,
+    pub id: ClientId,
+    pub name: ClientName,
+    pub domain: Option<ClientDomain>,
+    pub redirect_uri: Option<RedirectUri>,
     pub push: bool,
-    #[schema(value_type = String, format = DateTime)]
     pub created_at: Timestamp,
 }
 
-impl From<&Client> for ClientView {
-    fn from(client: &Client) -> Self {
+impl From<Client> for ClientView {
+    fn from(client: Client) -> Self {
         Self {
-            id: client.id.to_string(),
-            name: client.name.to_string(),
-            domain: client.domain.as_ref().map(ToString::to_string),
-            redirect_uri: client.redirect_uri.as_ref().map(ToString::to_string),
+            id: client.id,
+            name: client.name,
+            domain: client.domain,
+            redirect_uri: client.redirect_uri,
             push: client.push,
             created_at: client.created_at,
         }
@@ -46,13 +46,13 @@ list!(ClientList, ClientView);
 
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct NewClient {
-    name: String,
+    name: ClientName,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct CreatedClient {
-    pub client_id: String,
+    pub client_id: ClientId,
     pub client_secret: String,
 }
 
@@ -72,14 +72,13 @@ pub async fn create_client(
     _admin: Admin,
     JsonBody(body): JsonBody<NewClient>,
 ) -> Result<(StatusCode, Json<CreatedClient>), ApiError> {
-    let name: ClientName = checked("name", body.name)?;
     let id: ClientId = parsed("client id", &token::new_id(gateway.platform.as_ref())?)?;
     let secret = token::random(gateway.platform.as_ref(), CLIENT_SECRET_PREFIX)?;
     gateway
         .oauth
         .create_client(Client {
             id: id.clone(),
-            name,
+            name: body.name,
             domain: None,
             redirect_uri: None,
             push: false,
@@ -91,34 +90,22 @@ pub async fn create_client(
     Ok((
         StatusCode::CREATED,
         Json(CreatedClient {
-            client_id: id.to_string(),
+            client_id: id,
             client_secret: secret,
         }),
     ))
 }
 
-#[derive(Debug, Default, Deserialize, ToSchema)]
+#[derive(Debug, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ClientPatch {
     #[serde(default)]
-    #[schema(value_type = Option<String>)]
-    domain: Field<String>,
+    #[schema(value_type = Option<ClientDomain>)]
+    domain: Edit<ClientDomain>,
     #[serde(default)]
-    #[schema(value_type = Option<String>)]
-    redirect_uri: Field<String>,
+    #[schema(value_type = Option<RedirectUri>)]
+    redirect_uri: Edit<RedirectUri>,
     push: Option<bool>,
-}
-
-fn edited<T>(field: Field<String>, current: Option<T>, name: &str) -> Result<Option<T>, ApiError>
-where
-    T: TryFrom<String>,
-    T::Error: std::fmt::Display,
-{
-    match field {
-        Field::Missing => Ok(current),
-        Field::Null => Ok(None),
-        Field::Value(value) => checked(name, value).map(Some),
-    }
 }
 
 #[utoipa::path(
@@ -137,18 +124,16 @@ where
 pub async fn patch_client(
     State(gateway): State<Arc<Gateway>>,
     _admin: Admin,
-    Segments(id): Segments<String>,
+    Segments(id): Segments<ClientId>,
     JsonBody(patch): JsonBody<ClientPatch>,
 ) -> Result<Json<ClientView>, ApiError> {
-    let id: ClientId = parsed("id", &id)?;
     let mut client = gateway
         .oauth
         .client(&id)
         .await?
         .ok_or_else(|| ApiError::not_found("no client has that id"))?;
-    client.domain = edited::<ClientDomain>(patch.domain, client.domain, "domain")?;
-    client.redirect_uri =
-        edited::<RedirectUri>(patch.redirect_uri, client.redirect_uri, "redirectUri")?;
+    patch.domain.apply(&mut client.domain);
+    patch.redirect_uri.apply(&mut client.redirect_uri);
     if let Some(push) = patch.push {
         client.push = push;
     }
@@ -165,7 +150,7 @@ pub async fn patch_client(
     }
     gateway.oauth.update_client(client.clone()).await?;
     tracing::info!(client = %id, "a client was changed");
-    Ok(Json(ClientView::from(&client)))
+    Ok(Json(ClientView::from(client)))
 }
 
 #[utoipa::path(
@@ -181,7 +166,7 @@ pub async fn list_clients(
 ) -> Result<Json<ClientList>, ApiError> {
     let clients = gateway.oauth.clients().await?;
     Ok(Json(ClientList {
-        items: clients.iter().map(ClientView::from).collect(),
+        items: clients.into_iter().map(ClientView::from).collect(),
         next: None,
     }))
 }
@@ -200,9 +185,8 @@ pub async fn list_clients(
 pub async fn delete_client(
     State(gateway): State<Arc<Gateway>>,
     _admin: Admin,
-    Segments(id): Segments<String>,
+    Segments(id): Segments<ClientId>,
 ) -> Result<StatusCode, ApiError> {
-    let id: ClientId = parsed("id", &id)?;
     gateway.oauth.delete_client(&id).await?;
     gateway.subscriptions.end_for_client(&id).await?;
     tracing::info!(client = %id, "a client was deleted");
@@ -212,16 +196,16 @@ pub async fn delete_client(
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct NewAccount {
-    name: String,
-    display_name: Option<String>,
-    password: Option<String>,
+    name: AccountName,
+    display_name: Option<DisplayName>,
+    password: Option<Password>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct CreatedAccount {
-    pub id: String,
-    pub name: String,
+    pub id: AccountId,
+    pub name: AccountName,
     pub recovery_codes: Option<Vec<String>>,
 }
 
@@ -242,25 +226,16 @@ pub async fn create_account(
     _admin: Admin,
     JsonBody(body): JsonBody<NewAccount>,
 ) -> Result<(StatusCode, Json<CreatedAccount>), ApiError> {
-    let name: AccountName = parsed("name", &body.name)?;
-    let display_name = body
-        .display_name
-        .map(|value| checked::<DisplayName, _>("displayName", value))
-        .transpose()?;
-    let password = body
-        .password
-        .map(|value| parsed::<Password, _>("password", &value))
-        .transpose()?;
     let created = gateway
         .accounts
-        .create(name, display_name, password)
+        .create(body.name, body.display_name, body.password)
         .await?;
     tracing::info!(account = %created.identity.name, "an account was created");
     Ok((
         StatusCode::CREATED,
         Json(CreatedAccount {
-            id: created.identity.id.to_string(),
-            name: created.identity.name.to_string(),
+            id: created.identity.id,
+            name: created.identity.name,
             recovery_codes: created
                 .recovery_codes
                 .map(|codes| codes.codes().iter().map(ToString::to_string).collect()),
@@ -268,18 +243,7 @@ pub async fn create_account(
     ))
 }
 
-#[derive(Debug, Serialize, ToSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct AccountView {
-    pub id: String,
-    pub name: String,
-    pub display_name: Option<String>,
-    pub deleted: bool,
-    #[schema(value_type = String, format = DateTime)]
-    pub created_at: Timestamp,
-}
-
-list!(AccountList, AccountView);
+list!(AccountList, AccountSummary);
 
 #[utoipa::path(
     get,
@@ -294,16 +258,7 @@ pub async fn list_accounts(
 ) -> Result<Json<AccountList>, ApiError> {
     let accounts = gateway.accounts.list().await?;
     Ok(Json(AccountList {
-        items: accounts
-            .into_iter()
-            .map(|summary| AccountView {
-                id: summary.identity.id.to_string(),
-                name: summary.identity.name.to_string(),
-                display_name: summary.identity.display_name.map(String::from),
-                deleted: summary.deleted,
-                created_at: summary.created_at,
-            })
-            .collect(),
+        items: accounts,
         next: None,
     }))
 }
@@ -312,7 +267,6 @@ pub async fn list_accounts(
 #[serde(rename_all = "camelCase")]
 pub struct PasswordLink {
     pub url: String,
-    #[schema(value_type = String, format = DateTime)]
     pub expires_at: Timestamp,
 }
 
@@ -330,9 +284,8 @@ pub struct PasswordLink {
 pub async fn issue_link(
     State(gateway): State<Arc<Gateway>>,
     _admin: Admin,
-    Segments(name): Segments<String>,
+    Segments(name): Segments<AccountName>,
 ) -> Result<Json<PasswordLink>, ApiError> {
-    let name: AccountName = parsed("name", &name)?;
     let link = gateway.accounts.issue_link(&name).await?;
     tracing::info!(account = %name, "a password link was issued");
     let mut url = url::Url::parse(&gateway.settings.url("/account/password"))
@@ -359,9 +312,8 @@ pub async fn issue_link(
 pub async fn delete_account(
     State(gateway): State<Arc<Gateway>>,
     _admin: Admin,
-    Segments(name): Segments<String>,
+    Segments(name): Segments<AccountName>,
 ) -> Result<StatusCode, ApiError> {
-    let name: AccountName = parsed("name", &name)?;
     let id = gateway.accounts.delete(&name).await?;
     gateway.oauth.revoke_account(&id).await?;
     gateway.subscriptions.end_for_account(&id).await?;
@@ -384,9 +336,8 @@ pub async fn delete_account(
 pub async fn purge_account(
     State(gateway): State<Arc<Gateway>>,
     _admin: Admin,
-    Segments(name): Segments<String>,
+    Segments(name): Segments<AccountName>,
 ) -> Result<StatusCode, ApiError> {
-    let name: AccountName = parsed("name", &name)?;
     let summary = gateway
         .accounts
         .list()

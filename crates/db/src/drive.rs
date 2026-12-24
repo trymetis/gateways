@@ -13,7 +13,7 @@ use metis_gateway_contract::search::SearchQuery;
 
 use crate::cursor::{self, Start};
 use crate::database::{DatabaseError, Row, Statement, Value};
-use crate::encode::{self, name, parsed};
+use crate::encode::{from_json, json, name, parsed};
 use crate::search;
 use crate::sql::{Sql, count, first, json_list, one, search_failed, size};
 
@@ -625,7 +625,7 @@ impl SqlDrive<'_> {
             None => top.optional_text(2)?,
         };
         let mut path = match top.optional_text(3)? {
-            Some(path) => encode::path_from(&path)?,
+            Some(path) => from_json(&path, "a folder's path")?,
             None => Vec::new(),
         };
         for row in rows.iter().skip(1).rev() {
@@ -681,7 +681,7 @@ impl SqlDrive<'_> {
                         Value::from(id.as_str()),
                         Value::from(now),
                         Value::from(origin.folder.as_ref().map(EntryId::as_str)),
-                        Value::from(encode::path(&origin.path)),
+                        Value::from(json(&origin.path)?),
                     ],
                 ),
                 Statement::new(

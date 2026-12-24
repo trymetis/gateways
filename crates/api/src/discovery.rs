@@ -2,13 +2,14 @@ use std::sync::Arc;
 
 use axum::Json;
 use axum::extract::State;
+use metis_gateway_contract::address::Domain;
+use metis_gateway_contract::meta::Resource;
 use serde::Serialize;
 use utoipa::ToSchema;
 
 use crate::auth::ClientCaller;
 use crate::error::{ApiError, ErrorBody};
 use crate::gateway::Gateway;
-use crate::wire::ResourceName;
 
 #[derive(Debug, Serialize, ToSchema)]
 pub struct Health {
@@ -27,8 +28,8 @@ pub async fn health() -> Json<Health> {
 
 #[derive(Debug, Serialize, ToSchema)]
 pub struct Capabilities {
-    pub domain: String,
-    pub resources: Vec<ResourceName>,
+    pub domain: Domain,
+    pub resources: Vec<Resource>,
 }
 
 #[utoipa::path(
@@ -46,7 +47,7 @@ pub async fn capabilities(
     _caller: ClientCaller,
 ) -> Result<Json<Capabilities>, ApiError> {
     Ok(Json(Capabilities {
-        domain: gateway.settings.domain.to_string(),
-        resources: gateway.resources().into_iter().map(Into::into).collect(),
+        domain: gateway.settings.domain.clone(),
+        resources: gateway.resources(),
     }))
 }

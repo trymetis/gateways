@@ -5,24 +5,24 @@ use axum::extract::State;
 use jiff::Timestamp;
 use metis_gateway_contract::id::AccountId;
 use metis_gateway_contract::meta::Resource;
+use metis_gateway_contract::page::{Cursor, Limit};
 use serde::Deserialize;
 use utoipa::IntoParams;
 
 use crate::auth::Account;
 use crate::error::ApiError;
-use crate::extract::{Params, parsed};
+use crate::extract::Params;
 use crate::gateway::Gateway;
-use crate::wire::{ChangeItem, list, next, page_of};
+use crate::wire::{ChangeItem, list};
 
 list!(ChangeList, ChangeItem);
 
-#[derive(Debug, Default, Deserialize, IntoParams)]
+#[derive(Debug, Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct ChangesParams {
-    #[param(value_type = String, format = DateTime)]
-    since: String,
-    cursor: Option<String>,
-    limit: Option<u16>,
+    since: Timestamp,
+    cursor: Option<Cursor>,
+    limit: Option<Limit>,
 }
 
 async fn changes(
@@ -31,15 +31,14 @@ async fn changes(
     resource: Resource,
     params: ChangesParams,
 ) -> Result<Json<ChangeList>, ApiError> {
-    let since: Timestamp = parsed("since", &params.since)?;
-    let (cursor, limit) = page_of(params.cursor, params.limit)?;
+    let limit = params.limit.unwrap_or_default();
     let page = gateway
         .changes
-        .since(account, resource, since, cursor, limit)
+        .since(account, resource, params.since, params.cursor, limit)
         .await?;
     Ok(Json(ChangeList {
-        items: page.items.iter().map(ChangeItem::from).collect(),
-        next: next(page.next),
+        items: page.items.into_iter().map(ChangeItem::from).collect(),
+        next: page.next,
     }))
 }
 

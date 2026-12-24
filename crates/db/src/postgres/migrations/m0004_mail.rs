@@ -33,6 +33,7 @@ pub const MIGRATION: Migration = Migration::new(
             message_id_header TEXT,
             unsubscribe TEXT,
             delivery TEXT,
+            delivery_at BIGINT,
             header_block TEXT NOT NULL,
             raw_key TEXT NOT NULL,
             provider_id TEXT,

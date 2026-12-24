@@ -5,16 +5,16 @@ use metis_gateway_contract::address::{EmailAddress, HeaderText, Mailbox};
 use metis_gateway_contract::body::MediaType;
 use metis_gateway_contract::id::{AccountId, AttachmentId, MessageId, ThreadId};
 use metis_gateway_contract::mail::{
-    DeletedMarker, Delivery, Flags, Folder, HeaderName, MailError, MailTerm, Message, MessageBody,
-    MessageFolder, MessageHead, MessageHeader, MessageIdHeader, MessageIds, MessageSummary,
-    ParsedMail, Placement, StoredAttachment, Thread, ThreadSummary,
+    DeletedMarker, Delivery, Flags, Folder, HeaderBlock, HeaderName, MailError, MailTerm, Message,
+    MessageBody, MessageFolder, MessageHead, MessageHeader, MessageIdHeader, MessageIds,
+    MessageSummary, ParsedMail, Placement, StoredAttachment, Thread, ThreadSummary,
 };
 use metis_gateway_contract::page::{Cursor, Limit, Page};
 use metis_gateway_contract::search::SearchQuery;
 
 use crate::cursor::{self, Start};
 use crate::database::{DatabaseError, Row, Statement, Value};
-use crate::encode::{self, name, parsed};
+use crate::encode::{from_json, json, mailbox_text, mailboxes_text, name, parsed};
 use crate::search;
 use crate::sql::{Sql, count, first, json_list, search_failed, size};
 use crate::statements::After;
@@ -48,14 +48,13 @@ fn stored<T: TryFrom<String>>(value: String, what: &'static str) -> Result<T, Da
 }
 
 fn summary(row: &Row) -> Result<MessageSummary, DatabaseError> {
-    let sender = encode::parse(&row.text(4)?, "an address")?;
     Ok(MessageSummary {
         id: stored(row.text(1)?, "a message id")?,
         thread: stored(row.text(2)?, "a thread id")?,
         folder: parsed(&row.text(3)?, "a folder")?,
         head: MessageHead {
-            from: encode::mailbox_from(&sender)?,
-            to: encode::mailboxes_from(&row.text(5)?)?,
+            from: from_json(&row.text(4)?, "an address")?,
+            to: from_json(&row.text(5)?, "an address list")?,
             subject: stored(row.text(6)?, "a subject")?,
         },
         snippet: row.text(7)?,
@@ -70,16 +69,16 @@ fn message(row: &Row, attachments: Vec<StoredAttachment>) -> Result<Message, Dat
     Ok(Message {
         summary: summary(row)?,
         body: MessageBody {
-            cc: encode::mailboxes_from(&row.text(12)?)?,
-            bcc: encode::mailboxes_from(&row.text(13)?)?,
-            reply_to: encode::mailboxes_from(&row.text(14)?)?,
+            cc: from_json(&row.text(12)?, "an address list")?,
+            bcc: from_json(&row.text(13)?, "an address list")?,
+            reply_to: from_json(&row.text(14)?, "an address list")?,
             html: row.optional_text(15)?,
             text: row.optional_text(16)?,
             in_reply_to: row
                 .optional_text(17)?
                 .map(|id| stored(id, "a Message-ID"))
                 .transpose()?,
-            references: encode::message_ids_from(&row.text(18)?)?,
+            references: from_json(&row.text(18)?, "a list of Message-IDs")?,
         },
         attachments,
         received_at: row.optional_timestamp(19)?,
@@ -89,13 +88,13 @@ fn message(row: &Row, attachments: Vec<StoredAttachment>) -> Result<Message, Dat
             .transpose()?,
         unsubscribe: row
             .optional_text(21)?
-            .map(|text| encode::unsubscribe_from(&text))
+            .map(|text| from_json(&text, "an unsubscribe link"))
             .transpose()?,
         delivery: row
             .optional_text(22)?
-            .map(|text| encode::delivery_from(&text))
+            .map(|text| from_json(&text, "a delivery status"))
             .transpose()?,
-        delivered_to: encode::addresses_from(&row.text(23)?)?,
+        delivered_to: from_json(&row.text(23)?, "a list of addresses")?,
     })
 }
 
@@ -145,7 +144,7 @@ fn message_params(
     id: &MessageId,
     thread: &ThreadId,
     mail: NewMail<'_>,
-) -> Vec<Value> {
+) -> Result<Vec<Value>, DatabaseError> {
     let parsed = mail.parsed;
     let head = &parsed.head;
     let body = &parsed.body;
@@ -161,14 +160,14 @@ fn message_params(
         .or(body.html.as_deref())
         .unwrap_or_default()
         .to_owned();
-    vec![
+    Ok(vec![
         Value::from(account.as_str()),
         Value::from(id.as_str()),
         Value::from(thread.as_str()),
         Value::from(parsed.thread_key.as_ref().map(MessageIdHeader::as_str)),
         Value::from(name(mail.placement.folder)),
-        Value::from(encode::mailbox(&head.from).to_string()),
-        Value::from(encode::mailboxes(&head.to)),
+        Value::from(json(&head.from)?),
+        Value::from(json(&head.to)?),
         Value::from(head.subject.as_str()),
         Value::from(parsed.snippet.as_str()),
         Value::from(
@@ -180,13 +179,13 @@ fn message_params(
         Value::from(mail.placement.read),
         Value::from(mail.placement.starred),
         Value::from(!parsed.attachments.is_empty()),
-        Value::from(encode::mailboxes(&body.cc)),
-        Value::from(encode::mailboxes(&body.bcc)),
-        Value::from(encode::mailboxes(&body.reply_to)),
+        Value::from(json(&body.cc)?),
+        Value::from(json(&body.bcc)?),
+        Value::from(json(&body.reply_to)?),
         Value::from(body.html.clone()),
         Value::from(body.text.clone()),
         Value::from(body.in_reply_to.as_ref().map(MessageIdHeader::as_str)),
-        Value::from(encode::message_ids(&body.references)),
+        Value::from(json(&body.references)?),
         Value::from(mail.placement.received_at),
         Value::from(
             parsed
@@ -194,19 +193,19 @@ fn message_params(
                 .as_ref()
                 .map(MessageIdHeader::as_str),
         ),
-        Value::from(parsed.unsubscribe.as_ref().map(encode::unsubscribe)),
+        Value::from(parsed.unsubscribe.as_ref().map(json).transpose()?),
         Value::Null,
-        Value::from(encode::header_block(&parsed.header_block)),
+        Value::from(json(&parsed.header_block)?),
         Value::from(mail.raw_key),
         Value::from(mail.provider_id),
-        Value::from(encode::mailbox_text(&head.from)),
-        Value::from(encode::mailboxes_text(&head.to)),
-        Value::from(encode::mailboxes_text(&body.cc)),
+        Value::from(mailbox_text(&head.from)),
+        Value::from(mailboxes_text(&head.to)),
+        Value::from(mailboxes_text(&body.cc)),
         Value::from(search_body),
         Value::from(filenames),
-        Value::from(encode::addresses(&mail.placement.delivered_to)),
+        Value::from(json(&mail.placement.delivered_to)?),
         Value::from(mail.filed_at),
-    ]
+    ])
 }
 
 fn attachment_statements(
@@ -581,7 +580,9 @@ impl SqlMail<'_> {
             )
             .await?;
         let row = first(rows).ok_or(MailError::NotFound)?;
-        Ok(encode::headers_from(&row.text(0)?)?
+        let block: HeaderBlock = from_json(&row.text(0)?, "a header block")?;
+        Ok(block
+            .headers
             .into_iter()
             .filter(|header| names.is_empty() || names.contains(&header.name))
             .collect())
@@ -611,7 +612,7 @@ impl SqlMail<'_> {
         };
         let mut batch = vec![Statement::new(
             statements.insert,
-            message_params(account, id, &thread, mail),
+            message_params(account, id, &thread, mail)?,
         )];
         batch.extend(attachment_statements(
             statements.insert_attachment,
@@ -659,7 +660,7 @@ impl SqlMail<'_> {
         let mut batch = vec![
             Statement::new(
                 statements.update,
-                message_params(account, id, &thread, mail),
+                message_params(account, id, &thread, mail)?,
             ),
             Statement::new(
                 statements.delete_attachments,
@@ -933,7 +934,7 @@ impl SqlMail<'_> {
                 Value::from(account.as_str()),
                 Value::from(provider_id),
                 Value::from(delivery.at),
-                Value::from(encode::delivery(delivery)),
+                Value::from(json(delivery)?),
             ],
         )];
         batch.extend(self.early_delivery(account, Some(provider_id)));

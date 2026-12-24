@@ -17,7 +17,7 @@ use metis_gateway_contract::slug::Slug;
 
 use crate::cursor::{self, Start};
 use crate::database::{DatabaseError, Row, Statement, Value};
-use crate::encode::{self, name, parsed};
+use crate::encode::{from_json, json, name, parsed};
 use crate::search;
 use crate::sql::{Sql, first, json_list, search_failed};
 use crate::statements::{After, Range};
@@ -33,7 +33,7 @@ pub struct SqlCalendar<'a> {
 fn instant(time: &EventTime) -> Result<Timestamp, DatabaseError> {
     let bad = || DatabaseError::Stored("an event time");
     match time {
-        EventTime::Date(date) => date
+        EventTime::Date { date } => date
             .to_zoned_datetime(TimeZone::UTC)
             .map(|zoned| zoned.timestamp())
             .map_err(|_| bad()),
@@ -52,7 +52,7 @@ fn instant(time: &EventTime) -> Result<Timestamp, DatabaseError> {
 
 fn key(time: &EventTime, margin: SignedDuration) -> Result<i64, DatabaseError> {
     let at = instant(time)?;
-    let widened = if matches!(time, EventTime::Date(_)) {
+    let widened = if matches!(time, EventTime::Date { .. }) {
         at.saturating_add(margin).unwrap_or(at)
     } else {
         at
@@ -83,7 +83,7 @@ fn attendee(row: &Row) -> Result<(String, Attendee), DatabaseError> {
 fn event(row: &Row, people: Vec<Attendee>) -> Result<Event, DatabaseError> {
     let original = row
         .optional_text(3)?
-        .map(|original| encode::event_time_from(&original))
+        .map(|original| from_json(&original, "an event time"))
         .transpose()?;
     let (series, occurrence) = match (row.optional_text(2)?, original) {
         (Some(series), Some(original_start)) => (
@@ -109,13 +109,13 @@ fn event(row: &Row, people: Vec<Attendee>) -> Result<Event, DatabaseError> {
             title: row.text(4)?,
             description: row.optional_text(5)?,
             location: row.optional_text(6)?,
-            start: encode::event_time_from(&row.text(7)?)?,
-            end: encode::event_time_from(&row.text(8)?)?,
+            start: from_json(&row.text(7)?, "an event time")?,
+            end: from_json(&row.text(8)?, "an event time")?,
             status: parsed(&row.text(9)?, "an event status")?,
-            recurrence: encode::recurrence_from(&row.text(10)?)?,
+            recurrence: from_json(&row.text(10)?, "a recurrence")?,
             conference: row
                 .optional_text(11)?
-                .map(|text| encode::conference_from(&text))
+                .map(|text| from_json(&text, "meeting details"))
                 .transpose()?,
         },
         organizer: organizers.into_iter().next(),
@@ -153,7 +153,7 @@ fn event_params(account: &AccountId, event: &Event) -> Result<Vec<Value>, Databa
         Value::from(account.as_str()),
         Value::from(event.id.as_str()),
         Value::from(details.series.as_ref().map(|series| series.series.as_str())),
-        Value::from(original.map(encode::event_time)),
+        Value::from(original.map(json).transpose()?),
         Value::from(
             original
                 .map(|time| instant(time).map(Timestamp::as_microsecond))
@@ -162,14 +162,14 @@ fn event_params(account: &AccountId, event: &Event) -> Result<Vec<Value>, Databa
         Value::from(details.title.as_str()),
         Value::from(details.description.clone()),
         Value::from(details.location.clone()),
-        Value::from(encode::event_time(&details.start)),
-        Value::from(encode::event_time(&details.end)),
+        Value::from(json(&details.start)?),
+        Value::from(json(&details.end)?),
         Value::from(key(&details.start, -DATE_MARGIN)?),
         Value::from(key(&details.end, DATE_MARGIN)?),
         Value::from(name(details.status)),
-        Value::from(encode::recurrence(&details.recurrence)),
+        Value::from(json(&details.recurrence)?),
         Value::from(!details.recurrence.is_empty()),
-        Value::from(details.conference.as_ref().map(encode::conference)),
+        Value::from(details.conference.as_ref().map(json).transpose()?),
         Value::from(event.created_at),
         Value::from(event.updated_at),
         Value::from(attendee_text),
@@ -242,14 +242,6 @@ fn start_key(row: &Row) -> Result<Vec<String>, DatabaseError> {
         row.integer(14)?.to_string(),
         row.integer(0)?.to_string(),
     ])
-}
-
-fn apply<T>(slot: &mut Option<T>, edit: Edit<T>) {
-    match edit {
-        Edit::Keep => {}
-        Edit::Clear => *slot = None,
-        Edit::Set(value) => *slot = Some(value),
-    }
 }
 
 fn group(row: &Row) -> Result<EventGroup, DatabaseError> {
@@ -479,7 +471,7 @@ impl SqlCalendar<'_> {
             .map(|row| {
                 Ok(SeriesRef {
                     series: stored(row.text(0)?, "an event id")?,
-                    original_start: encode::event_time_from(&row.text(1)?)?,
+                    original_start: from_json(&row.text(1)?, "an event time")?,
                 })
             })
             .collect::<Result<_, DatabaseError>>()?)
@@ -743,7 +735,7 @@ impl SqlCalendar<'_> {
         if let Some(name) = name {
             updated.name = name;
         }
-        apply(&mut updated.color, color);
+        color.apply(&mut updated.color);
         let statements = &self.sql.statements().calendar;
         let sql = if EventGroup::is_primary(slug) {
             statements.write_primary

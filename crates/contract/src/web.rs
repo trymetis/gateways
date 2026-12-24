@@ -3,6 +3,7 @@ use std::marker::PhantomData;
 use std::net::{Ipv4Addr, Ipv6Addr};
 use std::str::FromStr;
 
+use serde::{Deserialize, Serialize};
 use url::{Host, Url};
 
 pub const MAX_URL_BYTES: usize = 2048;
@@ -43,7 +44,9 @@ impl UrlRule for HttpsOrLoopbackHttp {
     const LOOPBACK_HTTP: bool = true;
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+#[serde(bound(serialize = "R: Clone", deserialize = "R: UrlRule"))]
 pub struct WebUrl<R>(Url, PhantomData<R>);
 
 impl<R> WebUrl<R> {

@@ -157,8 +157,12 @@ fn a_whole_day_and_a_length_are_read() {
     assert_eq!(
         (day.start, day.end),
         (
-            EventTime::Date("2026-03-04".parse().unwrap()),
-            EventTime::Date("2026-03-05".parse().unwrap())
+            EventTime::Date {
+                date: "2026-03-04".parse().unwrap()
+            },
+            EventTime::Date {
+                date: "2026-03-05".parse().unwrap()
+            }
         )
     );
     assert_eq!(

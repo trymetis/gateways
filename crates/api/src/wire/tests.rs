@@ -15,7 +15,7 @@ fn a_moved_message_names_both_folders() {
         at: at("2026-03-04T12:30:00Z"),
     });
     assert_eq!(
-        serde_json::to_value(ChangeItem::from(&change)).unwrap(),
+        serde_json::to_value(ChangeItem::from(change)).unwrap(),
         json!({
             "id": "message-41",
             "kind": "updated",
@@ -34,7 +34,7 @@ fn a_deleted_entry_names_its_last_parent_twice() {
         at: at("2026-03-04T12:31:00Z"),
     });
     assert_eq!(
-        serde_json::to_value(ChangeItem::from(&change)).unwrap(),
+        serde_json::to_value(ChangeItem::from(change)).unwrap(),
         json!({
             "id": "entry-7",
             "kind": "deleted",
@@ -53,15 +53,7 @@ fn a_contact_change_carries_no_location() {
         at: at("2026-03-04T12:32:00Z"),
     });
     assert_eq!(
-        serde_json::to_value(ChangeItem::from(&change)).unwrap(),
+        serde_json::to_value(ChangeItem::from(change)).unwrap(),
         json!({"id": "contact-3", "kind": "created", "at": "2026-03-04T12:32:00Z"})
-    );
-}
-
-#[test]
-fn a_limit_over_the_maximum_is_refused() {
-    assert_eq!(
-        page_of(None, Some(500)).map(|_| ()).unwrap_err().status(),
-        axum::http::StatusCode::BAD_REQUEST
     );
 }

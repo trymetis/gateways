@@ -220,7 +220,7 @@ fn title(details: &EventDetails) -> &str {
 
 fn when(details: &EventDetails) -> Option<String> {
     match (&details.start, &details.end) {
-        (EventTime::Date(first), EventTime::Date(end)) => {
+        (EventTime::Date { date: first }, EventTime::Date { date: end }) => {
             let last = end.checked_sub(1.day()).ok()?.max(*first);
             let first_day = first.strftime(DAY);
             Some(if last == *first {
@@ -245,7 +245,7 @@ fn when(details: &EventDetails) -> Option<String> {
                 at.zone().map_or("UTC", |zone| zone.as_str())
             ))
         }
-        (EventTime::Date(_), EventTime::At(_)) => None,
+        (EventTime::Date { .. }, EventTime::At(_)) => None,
     }
 }
 
@@ -301,7 +301,7 @@ fn described(letter: &Letter<'_>) -> Option<String> {
 
 fn is_moved(before: &EventDetails, after: &EventDetails) -> bool {
     let at = |time: &EventTime| {
-        let whole_day = matches!(time, EventTime::Date(_));
+        let whole_day = matches!(time, EventTime::Date { .. });
         (whole_day, expand::instant(time).ok())
     };
     let zone = |details: &EventDetails| match &details.start {

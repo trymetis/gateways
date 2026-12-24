@@ -1,6 +1,7 @@
 use async_trait::async_trait;
 use jiff::Timestamp;
 use jiff::civil::Date;
+use serde::{Deserialize, Serialize};
 
 use crate::address::EmailAddress;
 use crate::backend::BackendError;
@@ -32,7 +33,9 @@ checked_string!(ETag, ETagError, check_etag);
 
 pub type LookupEmails = Bounded<EmailAddress, 1, MAX_LOOKUP_EMAILS>;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
+#[serde(default)]
 pub struct Name {
     pub display: String,
     pub given: Option<String>,
@@ -42,21 +45,27 @@ pub struct Name {
     pub suffix: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 pub struct LabeledEmail {
     pub label: Option<String>,
     pub address: EmailAddress,
+    #[serde(default)]
     pub primary: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
+#[serde(default)]
 pub struct LabeledValue {
     pub label: Option<String>,
     pub value: String,
     pub primary: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
+#[serde(default, rename_all = "camelCase")]
 pub struct PostalAddress {
     pub label: Option<String>,
     pub street: Option<String>,
@@ -66,7 +75,9 @@ pub struct PostalAddress {
     pub country: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
+#[serde(default)]
 pub struct ContactCard {
     pub name: Name,
     pub nickname: Option<String>,
@@ -90,7 +101,8 @@ pub struct Contact {
     pub updated_at: Timestamp,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 pub struct Group {
     pub id: GroupId,
     pub name: ShortName,

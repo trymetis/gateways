@@ -1,5 +1,3 @@
-use std::fmt;
-use std::str::FromStr;
 use std::sync::LazyLock;
 
 use async_trait::async_trait;
@@ -7,6 +5,7 @@ use jiff::Timestamp;
 use jiff::civil::{Date, DateTime};
 use jiff::tz::{TimeZone, TimeZoneDatabase};
 use metis_gateway_macros::DebugCustom;
+use serde::{Deserialize, Serialize};
 use strum::{EnumString, IntoStaticStr};
 
 use crate::address::EmailAddress;
@@ -34,8 +33,8 @@ pub enum CalendarValueError {
         "a recurrence line starts with RRULE:, EXDATE or RDATE and is at most {MAX_RECURRENCE_LINE_BYTES} bytes on one line"
     )]
     Recurrence,
-    #[error("a date-time is an instant with an offset, or a local time")]
-    DateTime,
+    #[error("an event time is a date, or a dateTime with the timeZone it is in")]
+    EventTime,
     #[error("a local time needs a time zone")]
     LocalTimeNeedsZone,
     #[error("an event's shared id is 1 to {MAX_UID_BYTES} bytes on one line")]
@@ -80,69 +79,78 @@ fn check_recurrence_line(value: String) -> Result<String, CalendarValueError> {
 
 checked_string!(RecurrenceLine, CalendarValueError, check_recurrence_line);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+#[serde(expecting = "a date-time is an instant with an offset, or a local time")]
 pub enum DateTimeValue {
     Instant(Timestamp),
     Local(DateTime),
 }
 
-impl FromStr for DateTimeValue {
-    type Err = CalendarValueError;
-
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
-        value.parse::<Timestamp>().map(Self::Instant).or_else(|_| {
-            value
-                .parse::<DateTime>()
-                .map(Self::Local)
-                .map_err(|_| CalendarValueError::DateTime)
-        })
-    }
-}
-
-impl fmt::Display for DateTimeValue {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Instant(instant) => write!(f, "{instant}"),
-            Self::Local(local) => write!(f, "{local}"),
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
 pub struct DateTimeAt {
-    value: DateTimeValue,
-    zone: Option<TimeZoneName>,
+    date_time: DateTimeValue,
+    time_zone: Option<TimeZoneName>,
 }
 
 impl DateTimeAt {
     pub fn new(
-        value: DateTimeValue,
-        zone: Option<TimeZoneName>,
+        date_time: DateTimeValue,
+        time_zone: Option<TimeZoneName>,
     ) -> Result<Self, CalendarValueError> {
-        if matches!(value, DateTimeValue::Local(_)) && zone.is_none() {
+        if matches!(date_time, DateTimeValue::Local(_)) && time_zone.is_none() {
             return Err(CalendarValueError::LocalTimeNeedsZone);
         }
-        Ok(Self { value, zone })
+        Ok(Self {
+            date_time,
+            time_zone,
+        })
     }
 
     #[must_use]
     pub const fn value(&self) -> DateTimeValue {
-        self.value
+        self.date_time
     }
 
     #[must_use]
     pub const fn zone(&self) -> Option<&TimeZoneName> {
-        self.zone.as_ref()
+        self.time_zone.as_ref()
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
+#[serde(untagged, try_from = "EventTimeFields")]
 pub enum EventTime {
-    Date(Date),
+    Date { date: Date },
     At(DateTimeAt),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, IntoStaticStr, EnumString)]
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct EventTimeFields {
+    date: Option<Date>,
+    date_time: Option<DateTimeValue>,
+    time_zone: Option<TimeZoneName>,
+}
+
+impl TryFrom<EventTimeFields> for EventTime {
+    type Error = CalendarValueError;
+
+    fn try_from(fields: EventTimeFields) -> Result<Self, Self::Error> {
+        match (fields.date, fields.date_time) {
+            (Some(date), _) => Ok(Self::Date { date }),
+            (None, Some(date_time)) => DateTimeAt::new(date_time, fields.time_zone).map(Self::At),
+            (None, None) => Err(CalendarValueError::EventTime),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, IntoStaticStr, EnumString, Serialize, Deserialize)]
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
 #[strum(serialize_all = "snake_case", ascii_case_insensitive)]
 pub enum EventStatus {
     Confirmed,
@@ -150,7 +158,9 @@ pub enum EventStatus {
     Cancelled,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, IntoStaticStr, EnumString)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, IntoStaticStr, EnumString, Serialize)]
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
 #[strum(serialize_all = "snake_case")]
 pub enum AttendeeResponse {
     NeedsAction,
@@ -159,7 +169,9 @@ pub enum AttendeeResponse {
     Tentative,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
 pub enum Reply {
     Accepted,
     Declined,
@@ -176,17 +188,22 @@ impl From<Reply> for AttendeeResponse {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 pub struct Invitee {
     pub email: EmailAddress,
     pub name: Option<String>,
+    #[serde(default)]
     pub optional: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 pub struct Attendee {
+    #[serde(flatten)]
     pub invitee: Invitee,
     pub response: AttendeeResponse,
+    #[serde(skip)]
     pub response_at: Option<Timestamp>,
     pub organizer: bool,
 }
@@ -202,14 +219,18 @@ impl From<Invitee> for Attendee {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
+#[serde(default)]
 pub struct ConferencePhone {
     pub number: String,
     pub label: Option<String>,
     pub pin: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
+#[serde(default, rename_all = "camelCase")]
 pub struct Conference {
     pub url: Option<String>,
     pub name: Option<String>,
@@ -218,13 +239,17 @@ pub struct Conference {
     pub phones: Vec<ConferencePhone>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
 pub struct SeriesRef {
+    #[serde(rename = "id")]
     pub series: EventId,
     pub original_start: EventTime,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 pub struct EventDetails {
     pub series: Option<SeriesRef>,
     pub group: Slug,
@@ -254,23 +279,15 @@ pub struct EventDraft {
     pub scheduling: Scheduling,
 }
 
-fn edited<T>(slot: &mut Option<T>, edit: Edit<T>) {
-    match edit {
-        Edit::Keep => {}
-        Edit::Clear => *slot = None,
-        Edit::Set(value) => *slot = Some(value),
-    }
-}
-
 impl EventDraft {
     pub fn apply(&mut self, patch: EventPatch) {
         let details = &mut self.details;
         if let Some(title) = patch.title {
             details.title = title;
         }
-        edited(&mut details.description, patch.description);
-        edited(&mut details.location, patch.location);
-        edited(&mut details.conference, patch.conference);
+        patch.description.apply(&mut details.description);
+        patch.location.apply(&mut details.location);
+        patch.conference.apply(&mut details.conference);
         if let Some(group) = patch.group {
             details.group = group;
         }
@@ -359,19 +376,28 @@ impl Event {
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 pub struct EventPatch {
     pub title: Option<String>,
+    #[serde(default)]
+    #[cfg_attr(feature = "utoipa", schema(value_type = Option<String>))]
     pub description: Edit<String>,
+    #[serde(default)]
+    #[cfg_attr(feature = "utoipa", schema(value_type = Option<String>))]
     pub location: Edit<String>,
     pub start: Option<EventTime>,
     pub end: Option<EventTime>,
     pub status: Option<EventStatus>,
     pub recurrence: Option<Vec<RecurrenceLine>>,
     pub attendees: Option<Vec<Invitee>>,
+    #[serde(default)]
+    #[cfg_attr(feature = "utoipa", schema(value_type = Option<Conference>))]
     pub conference: Edit<Conference>,
     pub group: Option<Slug>,
+    #[serde(skip)]
     pub revised: bool,
+    #[serde(skip)]
     pub reset_at: Option<Timestamp>,
 }
 
@@ -390,7 +416,8 @@ fn normalize_color(mut value: String) -> Result<String, ColorError> {
 
 checked_string!(Color, ColorError, normalize_color);
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 pub struct EventGroup {
     pub slug: Slug,
     pub name: ShortName,

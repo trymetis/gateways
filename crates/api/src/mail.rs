@@ -22,9 +22,10 @@ use metis_gateway_contract::calendar::TimeZoneName;
 use metis_gateway_contract::change::{Change, ItemChange, LocatedKind};
 use metis_gateway_contract::id::{AccountId, AttachmentId, MessageId, ThreadId};
 use metis_gateway_contract::mail::{
-    DeletedMarker, Flags, Folder, HeaderName, Mail, MailError, MailTerm, Message, MessageFolder,
-    MessageIdHeader, MessageIds, MessageSummary, Placement, Sent, Thread, ThreadSummary,
+    Flags, Folder, HeaderName, Mail, MailError, MailTerm, Message, MessageFolder, MessageIdHeader,
+    MessageIds, MessageSummary, Placement, Sent, Thread, ThreadSummary,
 };
+use metis_gateway_contract::page::{Cursor, Limit};
 use metis_gateway_contract::search::parse_search;
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
@@ -38,218 +39,18 @@ use crate::extract::{JsonBody, Params, Segments, checked, parsed};
 use crate::gateway::Gateway;
 use crate::notify;
 use crate::token;
-use crate::wire::{FolderName, list, next, page_of};
-
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct MailboxView {
-    pub address: String,
-    pub name: Option<String>,
-}
-
-impl From<&Mailbox> for MailboxView {
-    fn from(mailbox: &Mailbox) -> Self {
-        Self {
-            address: mailbox.address.to_string(),
-            name: mailbox.name.as_ref().map(ToString::to_string),
-        }
-    }
-}
-
-fn mailboxes(list: &[Mailbox]) -> Vec<MailboxView> {
-    list.iter().map(MailboxView::from).collect()
-}
-
-#[derive(Debug, Serialize, ToSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct MessageSummaryView {
-    pub id: String,
-    pub thread: String,
-    pub folder: FolderName,
-    pub from: MailboxView,
-    pub to: Vec<MailboxView>,
-    pub subject: String,
-    pub snippet: String,
-    #[schema(value_type = String, format = DateTime)]
-    pub date: Timestamp,
-    pub read: bool,
-    pub starred: bool,
-    pub has_attachments: bool,
-}
-
-impl From<&MessageSummary> for MessageSummaryView {
-    fn from(summary: &MessageSummary) -> Self {
-        Self {
-            id: summary.id.to_string(),
-            thread: summary.thread.to_string(),
-            folder: summary.folder.into(),
-            from: MailboxView::from(&summary.head.from),
-            to: mailboxes(&summary.head.to),
-            subject: summary.head.subject.to_string(),
-            snippet: summary.snippet.clone(),
-            date: summary.date,
-            read: summary.read,
-            starred: summary.starred,
-            has_attachments: summary.has_attachments,
-        }
-    }
-}
-
-#[derive(Debug, Serialize, ToSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct AttachmentView {
-    pub id: String,
-    pub filename: Option<String>,
-    pub media_type: String,
-    pub content_id: Option<String>,
-    pub inline: bool,
-    pub size: u64,
-}
-
-#[derive(Debug, Serialize, ToSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct UnsubscribeView {
-    pub url: Option<String>,
-    pub mailto: Option<String>,
-    pub one_click: bool,
-}
-
-#[derive(Debug, Serialize, ToSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct DeliveryView {
-    pub status: String,
-    pub detail: Option<String>,
-    #[schema(value_type = String, format = DateTime)]
-    pub at: Timestamp,
-}
-
-#[derive(Debug, Serialize, ToSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct MessageView {
-    #[serde(flatten)]
-    pub summary: MessageSummaryView,
-    pub cc: Vec<MailboxView>,
-    pub bcc: Vec<MailboxView>,
-    pub reply_to: Vec<MailboxView>,
-    pub html: Option<String>,
-    pub text: Option<String>,
-    pub in_reply_to: Option<String>,
-    pub references: Vec<String>,
-    pub attachments: Vec<AttachmentView>,
-    #[schema(value_type = Option<String>, format = DateTime)]
-    pub received_at: Option<Timestamp>,
-    pub delivered_to: Vec<String>,
-    pub message_id_header: Option<String>,
-    pub unsubscribe: Option<UnsubscribeView>,
-    pub delivery: Option<DeliveryView>,
-}
-
-impl From<&Message> for MessageView {
-    fn from(message: &Message) -> Self {
-        let body = &message.body;
-        Self {
-            summary: MessageSummaryView::from(&message.summary),
-            cc: mailboxes(&body.cc),
-            bcc: mailboxes(&body.bcc),
-            reply_to: mailboxes(&body.reply_to),
-            html: body.html.clone(),
-            text: body.text.clone(),
-            in_reply_to: body.in_reply_to.as_ref().map(ToString::to_string),
-            references: body.references.iter().map(ToString::to_string).collect(),
-            attachments: message
-                .attachments
-                .iter()
-                .map(|attachment| AttachmentView {
-                    id: attachment.id.to_string(),
-                    filename: attachment.filename.as_ref().map(ToString::to_string),
-                    media_type: attachment.media_type.to_string(),
-                    content_id: attachment.content_id.as_ref().map(ToString::to_string),
-                    inline: attachment.inline,
-                    size: attachment.size,
-                })
-                .collect(),
-            received_at: message.received_at,
-            delivered_to: message
-                .delivered_to
-                .iter()
-                .map(ToString::to_string)
-                .collect(),
-            message_id_header: message.message_id_header.as_ref().map(ToString::to_string),
-            unsubscribe: message
-                .unsubscribe
-                .as_ref()
-                .map(|unsubscribe| UnsubscribeView {
-                    url: unsubscribe.url.clone(),
-                    mailto: unsubscribe.mailto.clone(),
-                    one_click: unsubscribe.one_click,
-                }),
-            delivery: message.delivery.as_ref().map(|delivery| DeliveryView {
-                status: format!("{:?}", delivery.status).to_lowercase(),
-                detail: delivery.detail.clone(),
-                at: delivery.at,
-            }),
-        }
-    }
-}
-
-#[derive(Debug, Serialize, ToSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct ThreadSummaryView {
-    pub id: String,
-    pub subject: String,
-    pub snippet: String,
-    pub participants: Vec<MailboxView>,
-    #[schema(value_type = String, format = DateTime)]
-    pub latest_at: Timestamp,
-    pub messages: u32,
-    pub unread: u32,
-    pub starred: bool,
-    pub has_attachments: bool,
-}
-
-impl From<&ThreadSummary> for ThreadSummaryView {
-    fn from(thread: &ThreadSummary) -> Self {
-        Self {
-            id: thread.id.to_string(),
-            subject: thread.subject.to_string(),
-            snippet: thread.snippet.clone(),
-            participants: mailboxes(&thread.participants),
-            latest_at: thread.latest_at,
-            messages: thread.messages,
-            unread: thread.unread,
-            starred: thread.starred,
-            has_attachments: thread.has_attachments,
-        }
-    }
-}
+use crate::wire::list;
 
 #[derive(Debug, Serialize, ToSchema)]
 pub struct ThreadView {
-    pub id: String,
-    pub messages: Vec<MessageView>,
-    pub deleted: Vec<DeletedMarkerView>,
+    pub id: ThreadId,
+    #[serde(flatten)]
+    pub thread: Thread,
 }
 
-#[derive(Debug, Serialize, ToSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct DeletedMarkerView {
-    #[schema(value_type = String, format = DateTime)]
-    pub date: Timestamp,
-    #[schema(value_type = String, format = DateTime)]
-    pub deleted_at: Timestamp,
-}
-
-impl From<&DeletedMarker> for DeletedMarkerView {
-    fn from(marker: &DeletedMarker) -> Self {
-        Self {
-            date: marker.date,
-            deleted_at: marker.deleted_at,
-        }
-    }
-}
-
-list!(MessageList, MessageSummaryView);
-list!(IdList, String);
-list!(ThreadList, ThreadSummaryView);
+list!(MessageList, MessageSummary);
+list!(IdList, MessageId);
+list!(ThreadList, ThreadSummary);
 
 pub const fn moved(id: MessageId, location: Folder, previous: Folder, at: Timestamp) -> Change {
     Change::Mail(ItemChange {
@@ -265,14 +66,6 @@ pub const fn created(id: MessageId, folder: Folder, at: Timestamp) -> Change {
         kind: LocatedKind::Created(folder),
         at,
     })
-}
-
-fn ids_of(field: &str, ids: Vec<String>) -> Result<MessageIds, ApiError> {
-    let ids = ids
-        .into_iter()
-        .map(|id| parsed::<MessageId, _>(field, &id))
-        .collect::<Result<Vec<_>, _>>()?;
-    MessageIds::try_from(ids).map_err(|error| ApiError::invalid(field, error))
 }
 
 fn one(id: MessageId) -> Result<MessageIds, ApiError> {
@@ -306,9 +99,9 @@ pub fn streamed(blob: Blob) -> Response {
 #[derive(Debug, Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct FolderParams {
-    folder: FolderName,
-    cursor: Option<String>,
-    limit: Option<u16>,
+    folder: Folder,
+    cursor: Option<Cursor>,
+    limit: Option<Limit>,
 }
 
 #[utoipa::path(
@@ -324,13 +117,13 @@ pub async fn list_messages(
     Account(account): Account,
     Params(params): Params<FolderParams>,
 ) -> Result<Json<MessageList>, ApiError> {
-    let (cursor, limit) = page_of(params.cursor, params.limit)?;
+    let limit = params.limit.unwrap_or_default();
     let page = store
-        .list(&account, params.folder.into(), cursor, limit)
+        .list(&account, params.folder, params.cursor, limit)
         .await?;
     Ok(Json(MessageList {
-        items: page.items.iter().map(MessageSummaryView::from).collect(),
-        next: next(page.next),
+        items: page.items,
+        next: page.next,
     }))
 }
 
@@ -347,17 +140,16 @@ pub async fn list_ids(
     Account(account): Account,
     Params(params): Params<FolderParams>,
 ) -> Result<Json<IdList>, ApiError> {
-    let (cursor, _) = page_of(params.cursor, None)?;
-    let page = store.ids(&account, params.folder.into(), cursor).await?;
+    let page = store.ids(&account, params.folder, params.cursor).await?;
     Ok(Json(IdList {
-        items: page.items.iter().map(ToString::to_string).collect(),
-        next: next(page.next),
+        items: page.items,
+        next: page.next,
     }))
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct LookupMessages {
-    ids: Vec<String>,
+    ids: MessageIds,
 }
 
 #[utoipa::path(
@@ -373,10 +165,9 @@ pub async fn lookup(
     Account(account): Account,
     JsonBody(body): JsonBody<LookupMessages>,
 ) -> Result<Json<MessageList>, ApiError> {
-    let ids = ids_of("ids", body.ids)?;
-    let found = store.lookup(&account, &ids).await?;
+    let found = store.lookup(&account, &body.ids).await?;
     Ok(Json(MessageList {
-        items: found.iter().map(MessageSummaryView::from).collect(),
+        items: found,
         next: None,
     }))
 }
@@ -384,7 +175,7 @@ pub async fn lookup(
 #[derive(Debug, Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct UnreadParams {
-    folder: FolderName,
+    folder: Folder,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -405,7 +196,7 @@ pub async fn unread(
     Account(account): Account,
     Params(params): Params<UnreadParams>,
 ) -> Result<Json<UnreadView>, ApiError> {
-    let unread = store.unread(&account, params.folder.into()).await?;
+    let unread = store.unread(&account, params.folder).await?;
     Ok(Json(UnreadView { unread }))
 }
 
@@ -414,7 +205,7 @@ pub async fn unread(
     path = "/v2/mail/messages/{id}",
     params(("id" = String, Path, description = "The message's id")),
     responses(
-        (status = 200, description = "The message", body = MessageView),
+        (status = 200, description = "The message", body = Message),
         (status = 404, description = "No message has that id", body = ErrorBody),
     ),
     security(("account" = [])),
@@ -423,31 +214,22 @@ pub async fn unread(
 pub async fn get_message(
     State(store): State<Arc<dyn Mail>>,
     Account(account): Account,
-    Segments(id): Segments<String>,
-) -> Result<Json<MessageView>, ApiError> {
-    let id: MessageId = parsed("id", &id)?;
+    Segments(id): Segments<MessageId>,
+) -> Result<Json<Message>, ApiError> {
     let message = store.get(&account, &id).await?;
-    Ok(Json(MessageView::from(&message)))
+    Ok(Json(message))
 }
 
-#[derive(Debug, Default, Deserialize, ToSchema)]
+#[derive(Debug, Deserialize, ToSchema)]
 pub struct MessagePatch {
     read: Option<bool>,
     starred: Option<bool>,
-    folder: Option<FolderName>,
+    folder: Option<Folder>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
 pub struct MissingIds {
-    pub missing: Vec<String>,
-}
-
-impl From<Vec<MessageId>> for MissingIds {
-    fn from(missing: Vec<MessageId>) -> Self {
-        Self {
-            missing: missing.into_iter().map(String::from).collect(),
-        }
-    }
+    pub missing: Vec<MessageId>,
 }
 
 struct Found {
@@ -502,7 +284,6 @@ async fn apply(
         }
     }
     if let Some(folder) = patch.folder {
-        let folder = Folder::from(folder);
         for placed in store.move_to(account, ids, folder).await? {
             changes.push(moved(placed.id, folder, placed.folder, now));
         }
@@ -527,17 +308,17 @@ pub async fn patch_message(
     State(gateway): State<Arc<Gateway>>,
     State(store): State<Arc<dyn Mail>>,
     Account(account): Account,
-    Segments(id): Segments<String>,
+    Segments(id): Segments<MessageId>,
     JsonBody(patch): JsonBody<MessagePatch>,
 ) -> Result<StatusCode, ApiError> {
-    let ids = one(parsed("id", &id)?)?;
+    let ids = one(id)?;
     present(&apply(&gateway, store.as_ref(), &account, &ids, &patch).await?)?;
     Ok(StatusCode::NO_CONTENT)
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct BatchUpdate {
-    ids: Vec<String>,
+    ids: MessageIds,
     update: MessagePatch,
 }
 
@@ -555,9 +336,9 @@ pub async fn batch_update(
     Account(account): Account,
     JsonBody(batch): JsonBody<BatchUpdate>,
 ) -> Result<Json<MissingIds>, ApiError> {
-    let ids = ids_of("ids", batch.ids)?;
-    let missing = apply(&gateway, store.as_ref(), &account, &ids, &batch.update).await?;
-    Ok(Json(missing.into()))
+    let BatchUpdate { ids, update } = batch;
+    let missing = apply(&gateway, store.as_ref(), &account, &ids, &update).await?;
+    Ok(Json(MissingIds { missing }))
 }
 
 async fn remove(
@@ -612,15 +393,15 @@ pub async fn delete_message(
     State(gateway): State<Arc<Gateway>>,
     State(store): State<Arc<dyn Mail>>,
     Account(account): Account,
-    Segments(id): Segments<String>,
+    Segments(id): Segments<MessageId>,
 ) -> Result<StatusCode, ApiError> {
-    present(&remove(&gateway, store.as_ref(), &account, one(parsed("id", &id)?)?).await?)?;
+    present(&remove(&gateway, store.as_ref(), &account, one(id)?).await?)?;
     Ok(StatusCode::NO_CONTENT)
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct DeleteMany {
-    ids: Vec<String>,
+    ids: MessageIds,
 }
 
 #[utoipa::path(
@@ -637,13 +418,13 @@ pub async fn delete_many(
     Account(account): Account,
     JsonBody(body): JsonBody<DeleteMany>,
 ) -> Result<Json<MissingIds>, ApiError> {
-    let missing = remove(&gateway, store.as_ref(), &account, ids_of("ids", body.ids)?).await?;
-    Ok(Json(missing.into()))
+    let missing = remove(&gateway, store.as_ref(), &account, body.ids).await?;
+    Ok(Json(MissingIds { missing }))
 }
 
 #[derive(Debug, Serialize, ToSchema)]
 pub struct Restored {
-    pub folder: FolderName,
+    pub folder: Folder,
 }
 
 #[utoipa::path(
@@ -661,9 +442,8 @@ pub async fn restore(
     State(gateway): State<Arc<Gateway>>,
     State(store): State<Arc<dyn Mail>>,
     Account(account): Account,
-    Segments(id): Segments<String>,
+    Segments(id): Segments<MessageId>,
 ) -> Result<Json<Restored>, ApiError> {
-    let id: MessageId = parsed("id", &id)?;
     let ids = one(id.clone())?;
     let placed = store
         .folders(&account, &ids)
@@ -685,9 +465,7 @@ pub async fn restore(
         .map(|placed| moved(placed.id, target, placed.folder, now))
         .collect();
     notify::record(&gateway, &account, changes).await?;
-    Ok(Json(Restored {
-        folder: target.into(),
-    }))
+    Ok(Json(Restored { folder: target }))
 }
 
 #[utoipa::path(
@@ -704,9 +482,8 @@ pub async fn restore(
 pub async fn raw(
     State(store): State<Arc<dyn Mail>>,
     Account(account): Account,
-    Segments(id): Segments<String>,
+    Segments(id): Segments<MessageId>,
 ) -> Result<Response, ApiError> {
-    let id: MessageId = parsed("id", &id)?;
     Ok(streamed(store.raw(&account, &id).await?))
 }
 
@@ -714,7 +491,7 @@ pub async fn raw(
 #[into_params(parameter_in = Query)]
 pub struct HeaderParams {
     #[serde(default)]
-    name: Vec<String>,
+    name: Vec<HeaderName>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -736,17 +513,11 @@ pub struct HeadersView {
 pub async fn headers(
     State(store): State<Arc<dyn Mail>>,
     Account(account): Account,
-    Segments(id): Segments<String>,
+    Segments(id): Segments<MessageId>,
     Params(params): Params<HeaderParams>,
 ) -> Result<Json<HeadersView>, ApiError> {
-    let id: MessageId = parsed("id", &id)?;
-    let names = params
-        .name
-        .iter()
-        .map(|name| parsed::<HeaderName, _>("name", name))
-        .collect::<Result<Vec<_>, _>>()?;
     let mut headers = BTreeMap::new();
-    for header in store.headers(&account, &id, &names).await? {
+    for header in store.headers(&account, &id, &params.name).await? {
         headers
             .entry(header.name.to_string())
             .or_insert(header.value);
@@ -771,10 +542,8 @@ pub async fn headers(
 pub async fn attachment(
     State(store): State<Arc<dyn Mail>>,
     Account(account): Account,
-    Segments((id, aid)): Segments<(String, String)>,
+    Segments((id, aid)): Segments<(MessageId, AttachmentId)>,
 ) -> Result<Response, ApiError> {
-    let id: MessageId = parsed("id", &id)?;
-    let aid: AttachmentId = parsed("aid", &aid)?;
     Ok(streamed(store.attachment(&account, &id, &aid).await?))
 }
 
@@ -791,13 +560,13 @@ pub async fn list_threads(
     Account(account): Account,
     Params(params): Params<FolderParams>,
 ) -> Result<Json<ThreadList>, ApiError> {
-    let (cursor, limit) = page_of(params.cursor, params.limit)?;
+    let limit = params.limit.unwrap_or_default();
     let page = store
-        .threads(&account, params.folder.into(), cursor, limit)
+        .threads(&account, params.folder, params.cursor, limit)
         .await?;
     Ok(Json(ThreadList {
-        items: page.items.iter().map(ThreadSummaryView::from).collect(),
-        next: next(page.next),
+        items: page.items,
+        next: page.next,
     }))
 }
 
@@ -815,27 +584,22 @@ pub async fn list_threads(
 pub async fn get_thread(
     State(store): State<Arc<dyn Mail>>,
     Account(account): Account,
-    Segments(id): Segments<String>,
+    Segments(id): Segments<ThreadId>,
 ) -> Result<Json<ThreadView>, ApiError> {
-    let thread: ThreadId = parsed("id", &id)?;
-    let Thread { messages, deleted } = store.thread(&account, &thread).await?;
-    if messages.is_empty() {
+    let thread = store.thread(&account, &id).await?;
+    if thread.messages.is_empty() {
         return Err(ApiError::not_found("no thread has that id"));
     }
-    Ok(Json(ThreadView {
-        id: thread.to_string(),
-        messages: messages.iter().map(MessageView::from).collect(),
-        deleted: deleted.iter().map(DeletedMarkerView::from).collect(),
-    }))
+    Ok(Json(ThreadView { id, thread }))
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SearchRequest {
     pub query: String,
-    pub time_zone: String,
-    pub cursor: Option<String>,
-    pub limit: Option<u16>,
+    pub time_zone: TimeZoneName,
+    pub cursor: Option<Cursor>,
+    pub limit: Option<Limit>,
 }
 
 #[utoipa::path(
@@ -854,20 +618,19 @@ pub async fn search(
     Account(account): Account,
     JsonBody(request): JsonBody<SearchRequest>,
 ) -> Result<Json<MessageList>, ApiError> {
-    let zone: TimeZoneName = checked("timeZone", request.time_zone)?;
-    let query = parse_search::<MailTerm>(&request.query, zone)
+    let query = parse_search::<MailTerm>(&request.query, request.time_zone)
         .map_err(|error| ApiError::invalid("query", error))?;
-    let (cursor, limit) = page_of(request.cursor, request.limit)?;
-    let page = store.search(&account, query, cursor, limit).await?;
+    let limit = request.limit.unwrap_or_default();
+    let page = store.search(&account, query, request.cursor, limit).await?;
     Ok(Json(MessageList {
-        items: page.items.iter().map(MessageSummaryView::from).collect(),
-        next: next(page.next),
+        items: page.items,
+        next: page.next,
     }))
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct MailboxInput {
-    pub address: String,
+    pub address: EmailAddress,
     pub name: Option<String>,
 }
 
@@ -881,8 +644,8 @@ pub enum AttachmentInput {
         content_base64: String,
     },
     Reference {
-        message: String,
-        attachment: String,
+        message: MessageId,
+        attachment: AttachmentId,
     },
 }
 
@@ -896,14 +659,14 @@ pub struct Draft {
     pub subject: String,
     pub html: Option<String>,
     pub text: Option<String>,
-    pub in_reply_to: Option<String>,
-    pub references: Vec<String>,
+    pub in_reply_to: Option<MessageIdHeader>,
+    pub references: Vec<MessageIdHeader>,
     pub attachments: Vec<AttachmentInput>,
 }
 
 fn mailbox_input(field: &str, input: MailboxInput) -> Result<Mailbox, ApiError> {
     Ok(Mailbox {
-        address: parsed::<EmailAddress, _>(field, &input.address)?,
+        address: input.address,
         name: input
             .name
             .filter(|name| !name.trim().is_empty())
@@ -968,15 +731,13 @@ async fn attachment_of(
             message,
             attachment,
         } => {
-            let message: MessageId = parsed("message", &message)?;
-            let id: AttachmentId = parsed("attachment", &attachment)?;
             let stored = store.get(account, &message).await?;
             let found = stored
                 .attachments
                 .iter()
-                .find(|candidate| candidate.id == id)
+                .find(|candidate| candidate.id == attachment)
                 .ok_or_else(|| ApiError::not_found("no attachment has that id"))?;
-            let blob = store.attachment(account, &message, &id).await?;
+            let blob = store.attachment(account, &message, &attachment).await?;
             Ok(Attachment {
                 filename: found
                     .filename
@@ -1008,15 +769,8 @@ async fn outgoing(
         subject: checked("subject", draft.subject)?,
         html: draft.html,
         text: draft.text,
-        in_reply_to: draft
-            .in_reply_to
-            .map(|id| parsed("inReplyTo", &id))
-            .transpose()?,
-        references: draft
-            .references
-            .iter()
-            .map(|id| parsed("references", id))
-            .collect::<Result<_, _>>()?,
+        in_reply_to: draft.in_reply_to,
+        references: draft.references,
         attachments,
         invitation: None,
         message_id: new_message_id(gateway)?,
@@ -1077,7 +831,7 @@ const fn sent_placement() -> Placement {
 
 #[derive(Debug, Serialize, ToSchema)]
 pub struct DraftSaved {
-    pub id: String,
+    pub id: MessageId,
 }
 
 #[utoipa::path(
@@ -1106,17 +860,16 @@ pub async fn create_draft(
         vec![created(id.clone(), Folder::Drafts, now)],
     )
     .await?;
-    Ok((StatusCode::CREATED, Json(DraftSaved { id: id.to_string() })))
+    Ok((StatusCode::CREATED, Json(DraftSaved { id })))
 }
 
-async fn draft_id(store: &dyn Mail, account: &AccountId, id: &str) -> Result<MessageId, ApiError> {
-    let id: MessageId = parsed("id", id)?;
+async fn is_draft(store: &dyn Mail, account: &AccountId, id: &MessageId) -> Result<(), ApiError> {
     let placed = store.folders(account, &one(id.clone())?).await?;
     if placed
         .iter()
-        .any(|placed| placed.id == id && placed.folder == Folder::Drafts)
+        .any(|placed| &placed.id == id && placed.folder == Folder::Drafts)
     {
-        Ok(id)
+        Ok(())
     } else {
         Err(ApiError::not_found("no draft has that id"))
     }
@@ -1138,10 +891,10 @@ pub async fn replace_draft(
     State(gateway): State<Arc<Gateway>>,
     State(store): State<Arc<dyn Mail>>,
     Account(account): Account,
-    Segments(id): Segments<String>,
+    Segments(id): Segments<MessageId>,
     JsonBody(draft): JsonBody<Draft>,
 ) -> Result<Json<DraftSaved>, ApiError> {
-    let id = draft_id(store.as_ref(), &account, &id).await?;
+    is_draft(store.as_ref(), &account, &id).await?;
     let raw = raw_of(&outgoing(&gateway, store.as_ref(), &account, draft).await?)?;
     store.replace(&account, &id, raw, draft_placement()).await?;
     let now = gateway.platform.now();
@@ -1151,7 +904,7 @@ pub async fn replace_draft(
         vec![moved(id.clone(), Folder::Drafts, Folder::Drafts, now)],
     )
     .await?;
-    Ok(Json(DraftSaved { id: id.to_string() }))
+    Ok(Json(DraftSaved { id }))
 }
 
 #[utoipa::path(
@@ -1169,18 +922,11 @@ pub async fn delete_draft(
     State(gateway): State<Arc<Gateway>>,
     State(store): State<Arc<dyn Mail>>,
     Account(account): Account,
-    Segments(id): Segments<String>,
+    Segments(id): Segments<MessageId>,
 ) -> Result<StatusCode, ApiError> {
-    let id = draft_id(store.as_ref(), &account, &id).await?;
+    is_draft(store.as_ref(), &account, &id).await?;
     remove(&gateway, store.as_ref(), &account, one(id)?).await?;
     Ok(StatusCode::NO_CONTENT)
-}
-
-#[derive(Debug, Serialize, ToSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct SendResult {
-    pub id: Option<String>,
-    pub message_id_header: String,
 }
 
 async fn stored_draft(
@@ -1225,7 +971,7 @@ async fn stored_draft(
     path = "/v2/mail/drafts/{id}/send",
     params(("id" = String, Path, description = "The draft's id")),
     responses(
-        (status = 200, description = "Sent; id is null when the Sent copy could not be stored", body = SendResult),
+        (status = 200, description = "Sent; id is null when the Sent copy could not be stored", body = Sent),
         (status = 404, description = "No draft has that id", body = ErrorBody),
         (status = 502, description = "The mail provider refused the message", body = ErrorBody),
     ),
@@ -1236,9 +982,9 @@ pub async fn send_draft(
     State(gateway): State<Arc<Gateway>>,
     State(store): State<Arc<dyn Mail>>,
     Account(account): Account,
-    Segments(id): Segments<String>,
-) -> Result<Json<SendResult>, ApiError> {
-    let id = draft_id(store.as_ref(), &account, &id).await?;
+    Segments(id): Segments<MessageId>,
+) -> Result<Json<Sent>, ApiError> {
+    is_draft(store.as_ref(), &account, &id).await?;
     let raw = sendable(&stored_draft(&gateway, store.as_ref(), &account, &id).await?)?;
     let sent = store
         .send(&account, raw, sent_placement(), Some(&id))
@@ -1252,10 +998,7 @@ pub async fn send_draft(
         )
         .await?;
     }
-    Ok(Json(SendResult {
-        id: sent.id.map(String::from),
-        message_id_header: sent.message_id_header.to_string(),
-    }))
+    Ok(Json(sent))
 }
 
 #[utoipa::path(
@@ -1263,7 +1006,7 @@ pub async fn send_draft(
     path = "/v2/mail/send",
     request_body = Draft,
     responses(
-        (status = 200, description = "Sent; id is null when the Sent copy could not be stored", body = SendResult),
+        (status = 200, description = "Sent; id is null when the Sent copy could not be stored", body = Sent),
         (status = 400, description = "A value is refused", body = ErrorBody),
         (status = 502, description = "The mail provider refused the message", body = ErrorBody),
     ),
@@ -1275,13 +1018,10 @@ pub async fn send(
     State(store): State<Arc<dyn Mail>>,
     Account(account): Account,
     JsonBody(draft): JsonBody<Draft>,
-) -> Result<Json<SendResult>, ApiError> {
+) -> Result<Json<Sent>, ApiError> {
     let outgoing = outgoing(&gateway, store.as_ref(), &account, draft).await?;
     let sent = deliver(&gateway, store.as_ref(), &account, &outgoing).await?;
-    Ok(Json(SendResult {
-        id: sent.id.map(String::from),
-        message_id_header: sent.message_id_header.to_string(),
-    }))
+    Ok(Json(sent))
 }
 
 #[cfg(test)]

@@ -113,7 +113,9 @@ fn utc(value: &str) -> Option<Timestamp> {
 fn time(line: &Line<'_>) -> Option<EventTime> {
     let value = line.val.as_str().trim();
     if is_date(line) {
-        return Date::strptime(DATE_STAMP, value).ok().map(EventTime::Date);
+        return Date::strptime(DATE_STAMP, value)
+            .ok()
+            .map(|date| EventTime::Date { date });
     }
     let at = if let Some(instant) = utc(value) {
         DateTimeAt::new(DateTimeValue::Instant(instant), None)
@@ -127,7 +129,7 @@ fn time(line: &Line<'_>) -> Option<EventTime> {
 
 const fn zone_of(time: &EventTime) -> Option<&TimeZoneName> {
     match time {
-        EventTime::Date(_) => None,
+        EventTime::Date { .. } => None,
         EventTime::At(at) => at.zone(),
     }
 }
@@ -138,11 +140,14 @@ fn end(lines: &[Line<'_>], start: &EventTime) -> Option<EventTime> {
     }
     let length = match text(lines, "DURATION") {
         Some(length) => length.parse().ok()?,
-        None if matches!(start, EventTime::Date(_)) => 1.day(),
+        None if matches!(start, EventTime::Date { .. }) => 1.day(),
         None => return Some(start.clone()),
     };
     match start {
-        EventTime::Date(date) => date.checked_add(length).ok().map(EventTime::Date),
+        EventTime::Date { date } => date
+            .checked_add(length)
+            .ok()
+            .map(|date| EventTime::Date { date }),
         EventTime::At(at) => {
             let zone = expand::zone(at.zone()).ok()?;
             let end = expand::instant(start)
@@ -361,7 +366,7 @@ fn local_zone(time: &EventTime) -> Option<&TimeZoneName> {
 }
 
 fn moment(name: &str, time: &EventTime) -> Result<Property, ExpandError> {
-    if let EventTime::Date(date) = time {
+    if let EventTime::Date { date } = time {
         return Ok(DatePerhapsTime::Date(*date).to_property(name));
     }
     let instant = expand::instant(time)?;

@@ -18,37 +18,34 @@ use crate::error::{ApiError, ErrorBody};
 use crate::extract::{JsonBody, Params, Segments, checked, parsed};
 use crate::gateway::Gateway;
 use crate::token;
-use crate::wire::{FolderName, PageParams, ResourceName, list, next};
+use crate::wire::{PageParams, list};
 
 const LIFETIME: SignedDuration = SignedDuration::from_hours(SUBSCRIPTION_DAYS * 24);
 
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct NewSubscription {
-    account: String,
-    resource: ResourceName,
+    account: AccountId,
+    resource: Resource,
     scope: Option<String>,
-    url: String,
+    url: SubscriptionUrl,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct CreatedSubscription {
-    pub id: String,
-    #[schema(value_type = String, format = DateTime)]
+    pub id: SubscriptionId,
     pub expires_at: Timestamp,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SubscriptionView {
-    pub id: String,
-    pub account: String,
-    pub resource: ResourceName,
+    pub id: SubscriptionId,
+    pub account: AccountId,
+    pub resource: Resource,
     pub scope: Option<String>,
-    pub url: String,
-    #[schema(value_type = String, format = DateTime)]
+    pub url: SubscriptionUrl,
     pub expires_at: Timestamp,
-    #[schema(value_type = Option<String>, format = DateTime)]
     pub failing_since: Option<Timestamp>,
 }
 
@@ -56,23 +53,21 @@ list!(SubscriptionList, SubscriptionView);
 
 fn scope_of(target: &SubscriptionTarget) -> Option<String> {
     match target {
-        SubscriptionTarget::Mail(folder) => serde_json::to_value(FolderName::from(*folder))
-            .ok()
-            .and_then(|value| value.as_str().map(str::to_owned)),
+        SubscriptionTarget::Mail(folder) => Some(<&str>::from(folder).to_owned()),
         SubscriptionTarget::Drive(parent) => parent.as_ref().map(ToString::to_string),
         SubscriptionTarget::Calendar(group) => group.as_ref().map(ToString::to_string),
         SubscriptionTarget::Contacts => None,
     }
 }
 
-impl From<&Subscription> for SubscriptionView {
-    fn from(subscription: &Subscription) -> Self {
+impl From<Subscription> for SubscriptionView {
+    fn from(subscription: Subscription) -> Self {
         Self {
-            id: subscription.id.to_string(),
-            account: subscription.account.to_string(),
-            resource: subscription.target.resource().into(),
+            id: subscription.id,
+            account: subscription.account,
+            resource: subscription.target.resource(),
             scope: scope_of(&subscription.target),
-            url: subscription.url.to_string(),
+            url: subscription.url,
             expires_at: subscription.expires_at,
             failing_since: subscription.failing_since,
         }
@@ -81,11 +76,9 @@ impl From<&Subscription> for SubscriptionView {
 
 fn target(resource: Resource, scope: Option<String>) -> Result<SubscriptionTarget, ApiError> {
     match (resource, scope) {
-        (Resource::Mail, Some(folder)) => {
-            serde_json::from_value::<FolderName>(serde_json::Value::String(folder))
-                .map(|folder| SubscriptionTarget::Mail(folder.into()))
-                .map_err(|_| ApiError::invalid("scope", "a mail scope is a folder such as inbox"))
-        }
+        (Resource::Mail, Some(folder)) => serde_json::from_value(serde_json::Value::String(folder))
+            .map(SubscriptionTarget::Mail)
+            .map_err(|_| ApiError::invalid("scope", "a mail scope is a folder such as inbox")),
         (Resource::Mail, None) => Err(ApiError::invalid("scope", "a mail scope names a folder")),
         (Resource::Drive, parent) => parent
             .map(|parent| parsed("scope", &parent))
@@ -117,16 +110,19 @@ pub async fn create(
     caller: ClientCaller,
     JsonBody(body): JsonBody<NewSubscription>,
 ) -> Result<(StatusCode, Json<CreatedSubscription>), ApiError> {
-    let account: AccountId = parsed("account", &body.account)?;
-    let resource = Resource::from(body.resource);
+    let NewSubscription {
+        account,
+        resource,
+        scope,
+        url,
+    } = body;
     if !gateway.serves(resource) {
         return Err(ApiError::invalid(
             "resource",
             "the gateway does not serve it",
         ));
     }
-    let target = target(resource, body.scope)?;
-    let url: SubscriptionUrl = parsed("url", &body.url)?;
+    let target = target(resource, scope)?;
     let client = gateway
         .oauth
         .client(&caller.client)
@@ -174,10 +170,7 @@ pub async fn create(
         .await?;
     Ok((
         StatusCode::CREATED,
-        Json(CreatedSubscription {
-            id: id.to_string(),
-            expires_at,
-        }),
+        Json(CreatedSubscription { id, expires_at }),
     ))
 }
 
@@ -194,21 +187,20 @@ pub async fn list(
     caller: ClientCaller,
     Params(params): Params<PageParams>,
 ) -> Result<Json<SubscriptionList>, ApiError> {
-    let (cursor, limit) = params.read()?;
+    let limit = params.limit.unwrap_or_default();
     let page = gateway
         .subscriptions
-        .list(&caller.client, cursor, limit)
+        .list(&caller.client, params.cursor, limit)
         .await?;
     Ok(Json(SubscriptionList {
-        items: page.items.iter().map(SubscriptionView::from).collect(),
-        next: next(page.next),
+        items: page.items.into_iter().map(SubscriptionView::from).collect(),
+        next: page.next,
     }))
 }
 
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Renewed {
-    #[schema(value_type = String, format = DateTime)]
     pub expires_at: Timestamp,
 }
 
@@ -226,9 +218,8 @@ pub struct Renewed {
 pub async fn renew(
     State(gateway): State<Arc<Gateway>>,
     caller: ClientCaller,
-    Segments(id): Segments<String>,
+    Segments(id): Segments<SubscriptionId>,
 ) -> Result<Json<Renewed>, ApiError> {
-    let id: SubscriptionId = parsed("id", &id)?;
     let expires_at = token::after(gateway.platform.now(), LIFETIME);
     gateway
         .subscriptions
@@ -252,9 +243,8 @@ pub async fn renew(
 pub async fn end(
     State(gateway): State<Arc<Gateway>>,
     caller: ClientCaller,
-    Segments(id): Segments<String>,
+    Segments(id): Segments<SubscriptionId>,
 ) -> Result<StatusCode, ApiError> {
-    let id: SubscriptionId = parsed("id", &id)?;
     gateway.subscriptions.delete(&caller.client, &id).await?;
     tracing::info!(subscription = %id, "a subscription was ended");
     Ok(StatusCode::NO_CONTENT)

@@ -7,7 +7,8 @@ use ed25519_dalek::Signer;
 use jiff::{SignedDuration, Timestamp};
 use metis_gateway_contract::backend::Chain;
 use metis_gateway_contract::change::{Change, LocatedKind};
-use metis_gateway_contract::id::AccountId;
+use metis_gateway_contract::id::{AccountId, SubscriptionId};
+use metis_gateway_contract::meta::Resource;
 use metis_gateway_contract::platform::OutboundRequest;
 use metis_gateway_contract::subscription::{Subscription, SubscriptionTarget};
 use serde::Serialize;
@@ -16,7 +17,7 @@ use utoipa::ToSchema;
 use crate::error::ApiError;
 use crate::gateway::Gateway;
 use crate::metrics;
-use crate::wire::{ChangeItem, ResourceName};
+use crate::wire::ChangeItem;
 
 pub const MAX_CHANGES_PER_NOTIFICATION: usize = 100;
 pub const NOTIFICATION_TIMEOUT: SignedDuration = SignedDuration::from_secs(5);
@@ -28,11 +29,10 @@ struct NoSigningKey;
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Notification {
-    pub subscription: String,
-    pub account: String,
-    pub resource: ResourceName,
+    pub subscription: SubscriptionId,
+    pub account: AccountId,
+    pub resource: Resource,
     pub changes: Vec<ChangeItem>,
-    #[schema(value_type = Option<String>, format = DateTime)]
     pub missed_since: Option<Timestamp>,
 }
 
@@ -90,6 +90,7 @@ pub async fn record(
         let relevant: Vec<ChangeItem> = changes
             .iter()
             .filter(|change| targets(change).contains(&subscription.target))
+            .cloned()
             .map(ChangeItem::from)
             .collect();
         for batch in relevant.chunks(MAX_CHANGES_PER_NOTIFICATION) {
@@ -146,9 +147,9 @@ async fn try_deliver(
     }
     let first_missed = changes.iter().map(ChangeItem::at).min();
     let body = serde_json::to_vec(&Notification {
-        subscription: subscription.id.to_string(),
-        account: subscription.account.to_string(),
-        resource: subscription.target.resource().into(),
+        subscription: subscription.id.clone(),
+        account: subscription.account.clone(),
+        resource: subscription.target.resource(),
         changes,
         missed_since: subscription.failing_since,
     })

@@ -8,6 +8,7 @@ use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use bytes::Bytes;
 use jiff::Timestamp;
+use serde::{Deserialize, Serialize};
 
 use crate::backend::BackendError;
 use crate::checked::checked_string;
@@ -111,7 +112,8 @@ pub enum PasswordError {
     TooLong,
 }
 
-#[derive(Clone, PartialEq, Eq, DebugCustom)]
+#[derive(Clone, PartialEq, Eq, DebugCustom, Deserialize)]
+#[serde(try_from = "String")]
 pub struct Password(#[debug(redact)] String);
 
 impl Password {
@@ -336,7 +338,9 @@ pub struct IssuedLink {
     pub expires_at: Timestamp,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
 pub struct AccountIdentity {
     pub id: AccountId,
     pub name: AccountName,
@@ -349,8 +353,11 @@ pub struct AccountCreated {
     pub recovery_codes: Option<RecoveryCodes>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
 pub struct AccountSummary {
+    #[serde(flatten)]
     pub identity: AccountIdentity,
     pub deleted: bool,
     pub created_at: Timestamp,

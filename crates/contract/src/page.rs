@@ -1,4 +1,5 @@
 use crate::checked::checked_string;
+use serde::Deserialize;
 
 pub const DEFAULT_LIMIT: u16 = 50;
 pub const MAX_LIMIT: u16 = 100;
@@ -33,7 +34,8 @@ fn check_cursor(value: String) -> Result<String, PageError> {
 
 checked_string!(Cursor, PageError, check_cursor);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "u16")]
 pub struct Limit(u16);
 
 impl Limit {

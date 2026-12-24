@@ -99,8 +99,12 @@ fn an_occurrence_running_into_the_range_is_included() {
 #[test]
 fn a_whole_day_series_expands_to_dates() {
     let series = details(
-        EventTime::Date("2026-03-02".parse().unwrap()),
-        EventTime::Date("2026-03-03".parse().unwrap()),
+        EventTime::Date {
+            date: "2026-03-02".parse().unwrap(),
+        },
+        EventTime::Date {
+            date: "2026-03-03".parse().unwrap(),
+        },
         &["RRULE:FREQ=DAILY;COUNT=3", "EXDATE;VALUE=DATE:20260303"],
     );
     let found = occurrences(
@@ -116,8 +120,12 @@ fn a_whole_day_series_expands_to_dates() {
             .map(|occurrence| occurrence.start.clone())
             .collect::<Vec<_>>(),
         [
-            EventTime::Date("2026-03-02".parse().unwrap()),
-            EventTime::Date("2026-03-04".parse().unwrap())
+            EventTime::Date {
+                date: "2026-03-02".parse().unwrap()
+            },
+            EventTime::Date {
+                date: "2026-03-04".parse().unwrap()
+            }
         ]
     );
 }

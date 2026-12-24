@@ -36,7 +36,7 @@ pub fn zone(name: Option<&TimeZoneName>) -> Result<TimeZone, ExpandError> {
 
 pub fn instant(time: &EventTime) -> Result<Timestamp, ExpandError> {
     match time {
-        EventTime::Date(date) => TimeZone::UTC
+        EventTime::Date { date } => TimeZone::UTC
             .to_zoned_datetime(date.to_datetime(Time::midnight()))
             .map(|zoned| zoned.timestamp())
             .map_err(|_| ExpandError::Time),
@@ -92,7 +92,7 @@ pub fn rules(details: &EventDetails) -> Result<RRuleSet, ExpandError> {
         .collect::<Result<Vec<_>, _>>()?
         .join("\n");
     match &details.start {
-        EventTime::Date(date) => {
+        EventTime::Date { date } => {
             let start = date.strftime(DATE_STAMP);
             format!("DTSTART;VALUE=DATE:{start}\n{lines}")
                 .parse()
@@ -136,7 +136,7 @@ pub fn split_occurrence(id: &str) -> Option<(&str, Original)> {
 
 pub fn original_time(details: &EventDetails, original: Original) -> Result<EventTime, ExpandError> {
     match (original, &details.start) {
-        (Original::Date(date), EventTime::Date(_)) => Ok(EventTime::Date(date)),
+        (Original::Date(date), EventTime::Date { .. }) => Ok(EventTime::Date { date }),
         (Original::Instant(instant), EventTime::At(at)) => {
             DateTimeAt::new(DateTimeValue::Instant(instant), at.zone().cloned())
                 .map(EventTime::At)
@@ -164,13 +164,13 @@ fn occurrence_of(
         .checked_add(length)
         .map_err(|_| ExpandError::Time)?;
     Ok(match &details.start {
-        EventTime::Date(_) => {
+        EventTime::Date { .. } => {
             let date = zoned.date();
             let end_date = TimeZone::UTC.to_datetime(end_instant).date();
             Occurrence {
                 original: Original::Date(date),
-                start: EventTime::Date(date),
-                end: EventTime::Date(end_date),
+                start: EventTime::Date { date },
+                end: EventTime::Date { date: end_date },
                 sort: start_instant,
             }
         }

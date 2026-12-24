@@ -1,0 +1,11 @@
+[package]
+name = "metis-gateway-utoipa-config"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+utoipa-config = "0.1.3"

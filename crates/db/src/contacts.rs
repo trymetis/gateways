@@ -10,7 +10,7 @@ use metis_gateway_contract::search::SearchQuery;
 
 use crate::cursor::{self, Start};
 use crate::database::{DatabaseError, Row, Statement, Value};
-use crate::encode;
+use crate::encode::{from_json, json};
 use crate::search;
 use crate::sql::{Sql, first, json_list, search_failed};
 
@@ -29,7 +29,7 @@ fn contact(row: &Row) -> Result<Contact, DatabaseError> {
     Ok(Contact {
         id: stored(row.text(1)?, "a contact id")?,
         etag: stored::<ETag>(row.integer(2)?.to_string(), "an etag")?,
-        card: encode::card_from(&row.text(4)?)?,
+        card: from_json(&row.text(4)?, "a contact card")?,
         updated_at: row.timestamp(5)?,
     })
 }
@@ -50,11 +50,11 @@ fn joined(parts: impl IntoIterator<Item = Option<String>>) -> String {
     parts.into_iter().flatten().collect::<Vec<_>>().join(" ")
 }
 
-fn card_params(card: &ContactCard, updated_at: Timestamp) -> Vec<Value> {
+fn card_params(card: &ContactCard, updated_at: Timestamp) -> Result<Vec<Value>, DatabaseError> {
     let name = &card.name;
-    vec![
+    Ok(vec![
         Value::from(name.display.as_str()),
-        Value::from(encode::card(card)),
+        Value::from(json(card)?),
         Value::from(updated_at),
         Value::from(joined([
             Some(name.display.clone()),
@@ -76,7 +76,7 @@ fn card_params(card: &ContactCard, updated_at: Timestamp) -> Vec<Value> {
             card.department.clone(),
             card.title.clone(),
         ])),
-    ]
+    ])
 }
 
 fn version_of(etag: &ETag) -> Option<i64> {
@@ -210,7 +210,7 @@ impl SqlContacts<'_> {
     ) -> Result<Contact, ContactsError> {
         self.check_groups(account, &card.groups).await?;
         let mut params = vec![Value::from(account.as_str()), Value::from(id.as_str())];
-        params.extend(card_params(&card, now));
+        params.extend(card_params(&card, now)?);
         let mut batch = vec![Statement::new(
             self.sql.statements().contacts.insert,
             params,
@@ -253,7 +253,7 @@ impl SqlContacts<'_> {
         let version = self.current(account, id, if_match).await?;
         let next = version + 1;
         let mut params = vec![Value::from(account.as_str()), Value::from(id.as_str())];
-        params.extend(card_params(&card, now));
+        params.extend(card_params(&card, now)?);
         params.push(Value::from(version));
         let owner = vec![
             Value::from(account.as_str()),

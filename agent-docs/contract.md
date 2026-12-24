@@ -290,6 +290,9 @@ Workspace rules are in [AGENTS.md](../AGENTS.md), the crates in [architecture.md
 - **The path is the version**: any gateway speaking `/v2` works with any Metis release speaking `/v2`, and neither names the other's version.
 - **`ApiDoc` in `api` lists every route and schema, and the `openapi` binary writes it to the committed `spec/openapi.json`.** It is plain `utoipa`: `#[utoipa::path]` on each handler and one `#[derive(OpenApi)]` list.
   - A test fails when the committed file differs from `ApiDoc`'s output.
+  - An id, a name or another checked string is a plain `string` in the spec, because `crates/utoipa-config/src/lib.rs` → `write` lists it as an alias. `utoipa` reads the aliases from the `OUT_DIR` of the crate it derives in, so `contract` and `api` each call `write` in their build script.
+  - A checked type missing from that list does not compile in a derived schema, as it implements no `ToSchema`.
+  - A path parameter in `#[utoipa::path]` is written as `String`, because `utoipa` ignores the alias there and refers to a schema that does not exist. Tests fail on a reference without a schema and on a plain string or number with a schema of its own.
   - Another test lists every route and checks that each is both in the spec and served by the router, because `ApiDoc` and the router are separate lists.
 - **A breaking change inside `/v2` fails CI** (`oasdiff breaking` against the last release tag); it belongs in a new path version.
 - **The Metis repo keeps a byte-identical copy of the spec, pinned to a tag of this repository**, and its CI fails when the copy differs from the spec at that tag. Moving the pin is the only way the copy changes.

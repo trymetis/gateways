@@ -54,7 +54,8 @@ The crates, how a gateway picks them and the traits it implements with these vie
 - **In every dialect a search value is bound as a parameter and never written into the SQL text.**
 - **Raw messages and file bytes live in the blob store; `db` keeps their keys as text.** A delete or purge answers the keys no row uses any more, and the gateway removes those blobs.
 - **Times are integer microseconds since the Unix epoch**, so they sort and compare in SQL; a stored time keeps microsecond precision.
-- **A nested value no query filters on is stored as JSON text written and read by `crates/db/src/encode.rs`**: address lists, the header block, event times, meeting details and the contact card.
+- **A nested value no query filters on is stored as the JSON its `contract` type writes, through `json` and `from_json` in `crates/db/src/encode.rs`**: address lists, the header block, event times, meeting details and the contact card.
+  - A change to such a type's JSON changes both the API and what the database holds.
 - **Each dialect has one ordered migration list, and each migration names its `Component`**, so a gateway creates only the tables of the components it serves.
 - **A migration number means the same change in every dialect.**
 - **A component's search is its own migration, after its tables**, so the dialects that share tables share those migrations.
