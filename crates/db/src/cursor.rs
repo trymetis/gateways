@@ -91,3 +91,7 @@ pub const fn empty<T>() -> Page<T> {
         next: None,
     }
 }
+
+pub fn name_key(row: &Row) -> Result<Vec<String>, DatabaseError> {
+    Ok(vec![row.text(3)?, row.integer(0)?.to_string()])
+}

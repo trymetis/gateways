@@ -13,7 +13,7 @@ use metis_gateway_contract::id::{AccountId, AttachmentId, MessageId, ThreadId};
 use metis_gateway_contract::mail::{
     Delivery, Flags, Folder, HeaderName, Mail, MailError, MailTerm, Message, MessageFolder,
     MessageHeader, MessageIdHeader, MessageIds, MessageSummary, ParseError, ParsedMail, Placement,
-    Sent, Thread, ThreadSummary, parse_mail,
+    Sent, Thread, ThreadSummary, offset, parse_mail,
 };
 use metis_gateway_contract::page::{Cursor, Limit, Page};
 use metis_gateway_contract::platform::Platform;
@@ -54,8 +54,10 @@ pub enum MailStoreError {
     Reparse(#[source] ParseError),
 }
 
-fn backend(error: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> MailError {
-    MailError::Backend(BackendError::new(error))
+impl From<MailStoreError> for MailError {
+    fn from(error: MailStoreError) -> Self {
+        Self::Backend(BackendError::new(error))
+    }
 }
 
 fn body(bytes: Bytes) -> Body {
@@ -72,10 +74,6 @@ async fn collect(mut body: Body) -> Result<Bytes, BodyError> {
 
 fn size(bytes: &Bytes) -> u64 {
     u64::try_from(bytes.len()).unwrap_or(u64::MAX)
-}
-
-fn offset(position: u32) -> usize {
-    usize::try_from(position).unwrap_or(usize::MAX)
 }
 
 fn with_message_id(raw: &Bytes, mail: &ParsedMail, assigned: &MessageIdHeader) -> Bytes {
@@ -131,16 +129,12 @@ impl StoredMail {
         }
     }
 
-    fn uuid(&self) -> Result<String, MailError> {
-        ids::uuid(self.platform.as_ref()).map_err(backend)
-    }
-
     async fn put(&self, account: &AccountId, raw: &Bytes) -> Result<BlobKey, MailError> {
-        let key = BlobKey::message(account, &self.uuid()?);
+        let key = BlobKey::message(account, &ids::uuid(self.platform.as_ref())?);
         self.blobs
             .put(&key, body(raw.clone()), size(raw))
             .await
-            .map_err(backend)?;
+            .map_err(BackendError::new)?;
         tracing::debug!(
             key = key.as_str(),
             bytes = raw.len(),
@@ -158,7 +152,8 @@ impl StoredMail {
         placement: &Placement,
         provider_id: Option<&str>,
     ) -> Result<(), MailError> {
-        let thread = ThreadId::try_from(self.uuid()?).map_err(backend)?;
+        let thread =
+            ThreadId::try_from(ids::uuid(self.platform.as_ref())?).map_err(BackendError::new)?;
         let key = self.put(account, raw).await?;
         let stored = self
             .sql
@@ -178,7 +173,7 @@ impl StoredMail {
             .await;
         if let Err(error) = stored {
             tracing::debug!(key = key.as_str(), error = %Chain(&error), "a message file was removed, its record refused");
-            self.blobs.delete(&[key]).await.map_err(backend)?;
+            self.blobs.delete(&[key]).await.map_err(BackendError::new)?;
             return Err(error);
         }
         Ok(())
@@ -213,7 +208,7 @@ impl StoredMail {
             Ok(previous) => self.forget(vec![previous]).await,
             Err(error) => {
                 tracing::debug!(key = key.as_str(), error = %Chain(&error), "a message file was removed, its record refused");
-                self.blobs.delete(&[key]).await.map_err(backend)?;
+                self.blobs.delete(&[key]).await.map_err(BackendError::new)?;
                 Err(error)
             }
         }
@@ -242,7 +237,8 @@ impl StoredMail {
                 .await?;
             return Ok(draft.clone());
         }
-        let id = MessageId::try_from(self.uuid()?).map_err(backend)?;
+        let id =
+            MessageId::try_from(ids::uuid(self.platform.as_ref())?).map_err(BackendError::new)?;
         self.keep(account, &id, &raw, &mail, copy, provider_id)
             .await?;
         Ok(id)
@@ -268,15 +264,15 @@ impl StoredMail {
             .into_iter()
             .map(BlobKey::try_from)
             .collect::<Result<Vec<_>, _>>()
-            .map_err(backend)?;
-        self.blobs.delete(&keys).await.map_err(backend)?;
+            .map_err(BackendError::new)?;
+        self.blobs.delete(&keys).await.map_err(BackendError::new)?;
         tracing::debug!(files = keys.len(), "message files were deleted");
         Ok(())
     }
 
     async fn read(&self, key: String) -> Result<(Body, u64), MailError> {
-        let key = BlobKey::try_from(key).map_err(backend)?;
-        let stored = self.blobs.get(&key).await.map_err(backend)?;
+        let key = BlobKey::try_from(key).map_err(BackendError::new)?;
+        let stored = self.blobs.get(&key).await.map_err(BackendError::new)?;
         tracing::debug!(
             key = key.as_str(),
             bytes = stored.size,
@@ -389,7 +385,7 @@ impl Mail for StoredMail {
         let header = mail
             .message_id_header
             .clone()
-            .ok_or_else(|| backend(MailStoreError::NoMessageId))?;
+            .ok_or(MailStoreError::NoMessageId)?;
         tracing::debug!(account = %account, bytes = raw.len(), "a message is being sent");
         let receipt = self
             .sender
@@ -425,7 +421,8 @@ impl Mail for StoredMail {
         provider_id: Option<&str>,
     ) -> Result<MessageId, MailError> {
         let mail = parsed(&raw)?;
-        let id = MessageId::try_from(self.uuid()?).map_err(backend)?;
+        let id =
+            MessageId::try_from(ids::uuid(self.platform.as_ref())?).map_err(BackendError::new)?;
         self.keep(account, &id, &raw, &mail, &placement, provider_id)
             .await?;
         Ok(id)
@@ -501,7 +498,8 @@ impl Mail for StoredMail {
         let key = self.sql.mail().raw(account, id).await?;
         let (body, size) = self.read(key).await?;
         Ok(Blob {
-            media_type: MediaType::try_from(RAW_MEDIA_TYPE.to_owned()).map_err(backend)?,
+            media_type: MediaType::try_from(RAW_MEDIA_TYPE.to_owned())
+                .map_err(BackendError::new)?,
             size: Some(size),
             body,
         })
@@ -515,8 +513,8 @@ impl Mail for StoredMail {
     ) -> Result<Blob, MailError> {
         let (stored, key) = self.sql.mail().attachment(account, id, attachment).await?;
         let (content, _) = self.read(key).await?;
-        let raw = collect(content).await.map_err(backend)?;
-        let mail = parse_mail(&raw).map_err(|error| backend(MailStoreError::Reparse(error)))?;
+        let raw = collect(content).await.map_err(BackendError::new)?;
+        let mail = parse_mail(&raw).map_err(MailStoreError::Reparse)?;
         let bytes = attachment
             .as_str()
             .parse::<usize>()
@@ -524,7 +522,7 @@ impl Mail for StoredMail {
             .and_then(|position| position.checked_sub(1))
             .and_then(|index| mail.attachments.into_iter().nth(index))
             .map(|found| found.bytes)
-            .ok_or_else(|| backend(MailStoreError::Attachment(attachment.to_string())))?;
+            .ok_or_else(|| MailStoreError::Attachment(attachment.to_string()))?;
         Ok(Blob {
             media_type: stored.media_type,
             size: Some(size(&bytes)),

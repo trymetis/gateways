@@ -21,8 +21,16 @@ pub enum FetchError {
     Worker(String),
 }
 
-fn unreachable(error: &worker::Error) -> PlatformError {
-    PlatformError::Unreachable(BackendError::new(FetchError::Worker(error.to_string())))
+impl From<worker::Error> for FetchError {
+    fn from(error: worker::Error) -> Self {
+        Self::Worker(error.to_string())
+    }
+}
+
+impl From<FetchError> for PlatformError {
+    fn from(error: FetchError) -> Self {
+        Self::Unreachable(BackendError::new(error))
+    }
 }
 
 #[derive(Debug)]
@@ -48,16 +56,14 @@ fn post(
     SendFuture::new(async move {
         let headers = Headers::new();
         for (name, value) in &request.headers {
-            headers
-                .set(name, value)
-                .map_err(|error| unreachable(&error))?;
+            headers.set(name, value).map_err(FetchError::from)?;
         }
         let mut init = RequestInit::new();
         init.with_method(Method::Post)
             .with_headers(headers)
             .with_body(Some(Uint8Array::from(request.body.as_ref()).into()));
-        let outbound = Request::new_with_init(request.url.as_str(), &init)
-            .map_err(|error| unreachable(&error))?;
+        let outbound =
+            Request::new_with_init(request.url.as_str(), &init).map_err(FetchError::from)?;
         let controller = AbortController::default();
         let signal = controller.signal();
         let timeout = Duration::try_from(request.timeout).unwrap_or(Duration::ZERO);
@@ -66,7 +72,7 @@ fn post(
         let delay = pin!(Delay::from(timeout));
         match select(fetch, delay).await {
             Either::Left((response, _)) => Ok(OutboundResponse {
-                status: response.map_err(|error| unreachable(&error))?.status_code(),
+                status: response.map_err(FetchError::from)?.status_code(),
             }),
             Either::Right(((), _)) => {
                 controller.abort();

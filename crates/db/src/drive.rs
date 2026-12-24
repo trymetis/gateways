@@ -1,6 +1,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use jiff::Timestamp;
+use metis_gateway_contract::backend::BackendError;
 use metis_gateway_contract::body::MediaType;
 use metis_gateway_contract::drive::{
     CompletedPart, DriveError, DriveTerm, Entry, EntryKind, EntryName, EntryUpdate, RestoredEntry,
@@ -11,11 +12,11 @@ use metis_gateway_contract::id::{AccountId, EntryId, UploadId};
 use metis_gateway_contract::page::{Cursor, Limit, Page};
 use metis_gateway_contract::search::SearchQuery;
 
-use crate::cursor::{self, Start};
+use crate::cursor::{self, Start, name_key};
 use crate::database::{DatabaseError, Row, Statement, Value};
-use crate::encode::{from_json, json, name, parsed};
+use crate::encode::name;
 use crate::search;
-use crate::sql::{Sql, count, first, json_list, one, search_failed, size};
+use crate::sql::{Sql, count, json_list, one, size};
 
 const FILE: usize = 10;
 const NAMES_PER_ROUND: u32 = 50;
@@ -95,41 +96,30 @@ pub struct SqlDrive<'a> {
     pub(crate) sql: &'a Sql,
 }
 
-fn stored<T: TryFrom<String>>(value: String, what: &'static str) -> Result<T, DatabaseError> {
-    T::try_from(value).map_err(|_| DatabaseError::Stored(what))
-}
-
 fn parent_key(parent: Option<&EntryId>) -> String {
     parent.map_or_else(String::new, |id| id.as_str().to_owned())
 }
 
-fn parent_of(key: String) -> Result<Option<EntryId>, DatabaseError> {
-    if key.is_empty() {
+pub fn parent_of(row: &Row, index: usize) -> Result<Option<EntryId>, DatabaseError> {
+    if row.text(index)?.is_empty() {
         Ok(None)
     } else {
-        stored(key, "an entry id").map(Some)
+        row.parsed(index).map(Some)
     }
 }
 
 fn entry(row: &Row) -> Result<Entry, DatabaseError> {
     Ok(Entry {
-        id: stored(row.text(1)?, "an entry id")?,
-        parent: parent_of(row.text(2)?)?,
-        name: stored(row.text(3)?, "an entry name")?,
-        kind: parsed(&row.text(4)?, "an entry kind")?,
+        id: row.parsed(1)?,
+        parent: parent_of(row, 2)?,
+        name: row.parsed(3)?,
+        kind: row.parsed(4)?,
         size: row.optional_integer(5)?.map(size).transpose()?,
-        media_type: row
-            .optional_text(6)?
-            .map(|media| stored(media, "a media type"))
-            .transpose()?,
+        media_type: row.optional_parsed(6)?,
         created_at: row.timestamp(7)?,
         modified_at: row.timestamp(8)?,
         trashed_at: row.optional_timestamp(9)?,
     })
-}
-
-fn name_key(row: &Row) -> Result<Vec<String>, DatabaseError> {
-    Ok(vec![row.text(3)?, row.integer(0)?.to_string()])
 }
 
 fn after(cursor: Option<&Cursor>) -> Option<(String, i64)> {
@@ -233,7 +223,7 @@ impl SqlDrive<'_> {
                 vec![Value::from(account.as_str()), Value::from(id.as_str())],
             )
             .await?;
-        first(rows).ok_or(DriveError::NotFound)
+        rows.into_iter().next().ok_or(DriveError::NotFound)
     }
 
     pub async fn get(&self, account: &AccountId, id: &EntryId) -> Result<Entry, DriveError> {
@@ -248,7 +238,7 @@ impl SqlDrive<'_> {
                 vec![Value::from(account.as_str())],
             )
             .await?;
-        let used = first(rows).map_or(Ok(0), |row| row.integer(0))?;
+        let used = rows.first().map_or(Ok(0), |row| row.integer(0))?;
         Ok(size(used)?)
     }
 
@@ -284,7 +274,7 @@ impl SqlDrive<'_> {
             seq,
             i64::from(limit.get()) + 1,
         )
-        .map_err(search_failed)?;
+        .map_err(BackendError::new)?;
         let statement = (self.sql.statements().search)(&plan);
         let rows = self.sql.query_statement(statement).await?;
         Ok(cursor::page(
@@ -621,20 +611,14 @@ impl SqlDrive<'_> {
             .await?;
         let top = rows.last().ok_or(DriveError::NotFound)?;
         let folder = match rows.get(1) {
-            Some(parent) => Some(parent.text(0)?),
-            None => top.optional_text(2)?,
+            Some(parent) => Some(parent.parsed(0)?),
+            None => top.optional_parsed(2)?,
         };
-        let mut path = match top.optional_text(3)? {
-            Some(path) => from_json(&path, "a folder's path")?,
-            None => Vec::new(),
-        };
+        let mut path: Vec<EntryName> = top.optional_json(3)?.unwrap_or_default();
         for row in rows.iter().skip(1).rev() {
-            path.push(stored(row.text(1)?, "an entry name")?);
+            path.push(row.parsed(1)?);
         }
-        Ok(Origin {
-            folder: folder.map(|id| stored(id, "an entry id")).transpose()?,
-            path,
-        })
+        Ok(Origin { folder, path })
     }
 
     pub async fn trash(
@@ -681,7 +665,9 @@ impl SqlDrive<'_> {
                         Value::from(id.as_str()),
                         Value::from(now),
                         Value::from(origin.folder.as_ref().map(EntryId::as_str)),
-                        Value::from(json(&origin.path)?),
+                        Value::from(
+                            serde_json::to_string(&origin.path).map_err(BackendError::new)?,
+                        ),
                     ],
                 ),
                 Statement::new(
@@ -762,13 +748,9 @@ impl SqlDrive<'_> {
                 ],
             )
             .await?;
-        Ok(first(rows)
-            .map(|row| {
-                Ok::<_, DatabaseError>((
-                    stored(row.text(0)?, "an entry id")?,
-                    parsed(&row.text(1)?, "an entry kind")?,
-                ))
-            })
+        Ok(rows
+            .first()
+            .map(|row| Ok::<_, DatabaseError>((row.parsed(0)?, row.parsed(1)?)))
             .transpose()?)
     }
 
@@ -899,7 +881,7 @@ impl SqlDrive<'_> {
                 vec![Value::from(account.as_str()), Value::from(file)],
             )
             .await?;
-        let blob_key = first(rows).ok_or(DriveError::NotFound)?.text(0)?;
+        let blob_key = rows.first().ok_or(DriveError::NotFound)?.text(0)?;
         Ok(FileRef {
             entry: found,
             blob_key,
@@ -945,13 +927,13 @@ impl SqlDrive<'_> {
                 vec![Value::from(account.as_str()), Value::from(id.as_str())],
             )
             .await?;
-        let row = first(rows).ok_or(DriveError::UploadNotFound)?;
+        let row = rows.first().ok_or(DriveError::UploadNotFound)?;
         Ok(StoredUpload {
-            id: stored(row.text(0)?, "an upload id")?,
-            parent: parent_of(row.text(1)?)?,
-            name: stored(row.text(2)?, "an entry name")?,
+            id: row.parsed(0)?,
+            parent: parent_of(row, 1)?,
+            name: row.parsed(2)?,
             size: size(row.integer(3)?)?,
-            media_type: stored(row.text(4)?, "a media type")?,
+            media_type: row.parsed(4)?,
             blob_key: row.text(5)?,
             part_size: size(row.integer(6)?)?,
             part_count: u32::try_from(row.integer(7)?)

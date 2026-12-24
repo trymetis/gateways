@@ -1,21 +1,17 @@
 use jiff::{SignedDuration, Timestamp};
 use metis_gateway_contract::id::{AccountId, ClientId, GrantId};
 use metis_gateway_contract::oauth::{
-    Access, Authorization, AuthorizationCode, Client, ClientAccess, ClientDomain, ClientName,
-    ClientToken, Grant, OAuthStoreError, REFRESH_GRACE_SECONDS, RedirectUri, Refreshed, ScopeSet,
-    TokenHash, TokenPair,
+    Access, Authorization, AuthorizationCode, Client, ClientAccess, ClientDomain, ClientToken,
+    Grant, OAuthStoreError, REFRESH_GRACE_SECONDS, RedirectUri, Refreshed, ScopeSet, TokenHash,
+    TokenPair,
 };
 
 use crate::database::{DatabaseError, Row, Statement, Value};
-use crate::sql::{Sql, first, one};
+use crate::sql::{Sql, one};
 
 #[derive(Debug, Clone, Copy)]
 pub struct SqlOAuth<'a> {
     pub(crate) sql: &'a Sql,
-}
-
-fn hash(hash: &TokenHash) -> Value {
-    Value::Blob(hash.bytes().to_vec())
 }
 
 fn token_hash(row: &Row, index: usize) -> Result<TokenHash, DatabaseError> {
@@ -24,31 +20,12 @@ fn token_hash(row: &Row, index: usize) -> Result<TokenHash, DatabaseError> {
         .map_err(|_| DatabaseError::Stored("a token hash"))
 }
 
-fn stored<T: TryFrom<String>>(value: String, what: &'static str) -> Result<T, DatabaseError> {
-    T::try_from(value).map_err(|_| DatabaseError::Stored(what))
-}
-
-fn scopes(row: &Row, index: usize) -> Result<ScopeSet, DatabaseError> {
-    row.text(index)?
-        .parse()
-        .map_err(|_| DatabaseError::Stored("a scope list"))
-}
-
 fn client(row: &Row) -> Result<Client, DatabaseError> {
     Ok(Client {
-        id: stored::<ClientId>(row.text(0)?, "a client id")?,
-        name: stored::<ClientName>(row.text(1)?, "a client name")?,
-        domain: row
-            .optional_text(2)?
-            .map(|domain| stored::<ClientDomain>(domain, "a client domain"))
-            .transpose()?,
-        redirect_uri: row
-            .optional_text(3)?
-            .map(|uri| {
-                uri.parse::<RedirectUri>()
-                    .map_err(|_| DatabaseError::Stored("a redirect address"))
-            })
-            .transpose()?,
+        id: row.parsed(0)?,
+        name: row.parsed(1)?,
+        domain: row.optional_parsed(2)?,
+        redirect_uri: row.optional_parsed(3)?,
         push: row.boolean(4)?,
         secret: token_hash(row, 5)?,
         created_at: row.timestamp(6)?,
@@ -62,7 +39,7 @@ fn client_params(client: &Client) -> Vec<Value> {
         Value::from(client.domain.as_ref().map(ClientDomain::as_str)),
         Value::from(client.redirect_uri.as_ref().map(RedirectUri::as_str)),
         Value::from(client.push),
-        hash(&client.secret),
+        Value::from(&client.secret),
         Value::from(client.created_at),
     ]
 }
@@ -91,7 +68,7 @@ impl SqlOAuth<'_> {
                 vec![Value::from(id.as_str())],
             )
             .await?;
-        Ok(first(rows).map(|row| client(&row)).transpose()?)
+        Ok(rows.first().map(client).transpose()?)
     }
 
     pub async fn clients(&self) -> Result<Vec<Client>, OAuthStoreError> {
@@ -134,7 +111,7 @@ impl SqlOAuth<'_> {
             .execute(
                 self.sql.statements().oauth.save_code,
                 vec![
-                    hash(&code.code),
+                    Value::from(&code.code),
                     Value::from(code.authorization.client.as_str()),
                     Value::from(code.authorization.account.as_str()),
                     Value::from(code.authorization.scopes.to_string()),
@@ -152,21 +129,22 @@ impl SqlOAuth<'_> {
     ) -> Result<Option<AuthorizationCode>, OAuthStoreError> {
         let rows = self
             .sql
-            .query(self.sql.statements().oauth.take_code, vec![hash(code)])
+            .query(
+                self.sql.statements().oauth.take_code,
+                vec![Value::from(code)],
+            )
             .await?;
-        Ok(first(rows)
+        Ok(rows
+            .first()
             .map(|row| {
                 Ok::<_, DatabaseError>(AuthorizationCode {
                     code: *code,
                     authorization: Authorization {
-                        client: stored(row.text(0)?, "a client id")?,
-                        account: stored(row.text(1)?, "an account id")?,
-                        scopes: scopes(&row, 2)?,
+                        client: row.parsed(0)?,
+                        account: row.parsed(1)?,
+                        scopes: row.parsed(2)?,
                     },
-                    redirect_uri: row
-                        .text(3)?
-                        .parse()
-                        .map_err(|_| DatabaseError::Stored("a redirect address"))?,
+                    redirect_uri: row.parsed(3)?,
                     expires_at: row.timestamp(4)?,
                 })
             })
@@ -195,12 +173,15 @@ impl SqlOAuth<'_> {
                 Statement::new(
                     statements.add_access,
                     vec![
-                        hash(&tokens.access),
+                        Value::from(&tokens.access),
                         id.clone(),
                         Value::from(tokens.access_expires_at),
                     ],
                 ),
-                Statement::new(statements.add_refresh, vec![hash(&tokens.refresh), id]),
+                Statement::new(
+                    statements.add_refresh,
+                    vec![Value::from(&tokens.refresh), id],
+                ),
             ])
             .await?;
         Ok(())
@@ -225,13 +206,13 @@ impl SqlOAuth<'_> {
                     statements.add_access_for_grant,
                     vec![
                         id.clone(),
-                        hash(&tokens.access),
+                        Value::from(&tokens.access),
                         Value::from(tokens.access_expires_at),
                     ],
                 ),
                 Statement::new(
                     statements.add_refresh_for_grant,
-                    vec![id, hash(&tokens.refresh)],
+                    vec![id, Value::from(&tokens.refresh)],
                 ),
             ])
             .await?;
@@ -253,14 +234,15 @@ impl SqlOAuth<'_> {
                 vec![Value::from(client.as_str()), Value::from(account.as_str())],
             )
             .await?;
-        Ok(first(rows)
+        Ok(rows
+            .first()
             .map(|row| {
                 Ok::<_, DatabaseError>(Grant {
-                    id: stored(row.text(0)?, "a grant id")?,
+                    id: row.parsed(0)?,
                     authorization: Authorization {
-                        client: stored(row.text(1)?, "a client id")?,
-                        account: stored(row.text(2)?, "an account id")?,
-                        scopes: scopes(&row, 3)?,
+                        client: row.parsed(1)?,
+                        account: row.parsed(2)?,
+                        scopes: row.parsed(3)?,
                     },
                     created_at: row.timestamp(4)?,
                 })
@@ -271,16 +253,17 @@ impl SqlOAuth<'_> {
     pub async fn access(&self, token: &TokenHash) -> Result<Option<Access>, OAuthStoreError> {
         let rows = self
             .sql
-            .query(self.sql.statements().oauth.access, vec![hash(token)])
+            .query(self.sql.statements().oauth.access, vec![Value::from(token)])
             .await?;
-        Ok(first(rows)
+        Ok(rows
+            .first()
             .map(|row| {
                 Ok::<_, DatabaseError>(Access {
-                    grant: stored(row.text(0)?, "a grant id")?,
+                    grant: row.parsed(0)?,
                     authorization: Authorization {
-                        client: stored(row.text(1)?, "a client id")?,
-                        account: stored(row.text(2)?, "an account id")?,
-                        scopes: scopes(&row, 3)?,
+                        client: row.parsed(1)?,
+                        account: row.parsed(2)?,
+                        scopes: row.parsed(3)?,
                     },
                     expires_at: row.timestamp(4)?,
                 })
@@ -295,11 +278,13 @@ impl SqlOAuth<'_> {
         at: Timestamp,
     ) -> Result<Refreshed, OAuthStoreError> {
         let statements = &self.sql.statements().oauth;
-        let Some(state) = first(
-            self.sql
-                .query(statements.refresh_state, vec![hash(token)])
-                .await?,
-        ) else {
+        let Some(state) = self
+            .sql
+            .query(statements.refresh_state, vec![Value::from(token)])
+            .await?
+            .into_iter()
+            .next()
+        else {
             return Ok(Refreshed::Unknown);
         };
         if state.optional_timestamp(1)?.is_none() {
@@ -309,23 +294,27 @@ impl SqlOAuth<'_> {
                     Statement::new(
                         statements.replace_refresh,
                         vec![
-                            hash(token),
+                            Value::from(token),
                             Value::from(at),
-                            hash(&next.access),
-                            hash(&next.refresh),
+                            Value::from(&next.access),
+                            Value::from(&next.refresh),
                         ],
                     ),
                     Statement::new(
                         statements.add_access_after_replace,
                         vec![
-                            hash(token),
-                            hash(&next.access),
+                            Value::from(token),
+                            Value::from(&next.access),
                             Value::from(next.access_expires_at),
                         ],
                     ),
                     Statement::new(
                         statements.add_refresh_after_replace,
-                        vec![hash(token), hash(&next.access), hash(&next.refresh)],
+                        vec![
+                            Value::from(token),
+                            Value::from(&next.access),
+                            Value::from(&next.refresh),
+                        ],
                     ),
                 ])
                 .await?;
@@ -336,14 +325,16 @@ impl SqlOAuth<'_> {
                     .map_or(Refreshed::Unknown, Refreshed::Rotated));
             }
         }
-        let Some(state) = first(
-            self.sql
-                .query(statements.refresh_state, vec![hash(token)])
-                .await?,
-        ) else {
+        let Some(state) = self
+            .sql
+            .query(statements.refresh_state, vec![Value::from(token)])
+            .await?
+            .into_iter()
+            .next()
+        else {
             return Ok(Refreshed::Unknown);
         };
-        let grant: GrantId = stored(state.text(0)?, "a grant id")?;
+        let grant: GrantId = state.parsed(0)?;
         let (Some(replaced_at), Some(next_access)) =
             (state.optional_timestamp(1)?, state.optional_blob(2)?)
         else {
@@ -366,7 +357,7 @@ impl SqlOAuth<'_> {
             .execute(
                 self.sql.statements().oauth.save_client_token,
                 vec![
-                    hash(&token.token),
+                    Value::from(&token.token),
                     Value::from(token.access.client.as_str()),
                     Value::from(token.access.expires_at),
                 ],
@@ -381,12 +372,16 @@ impl SqlOAuth<'_> {
     ) -> Result<Option<ClientAccess>, OAuthStoreError> {
         let rows = self
             .sql
-            .query(self.sql.statements().oauth.client_access, vec![hash(token)])
+            .query(
+                self.sql.statements().oauth.client_access,
+                vec![Value::from(token)],
+            )
             .await?;
-        Ok(first(rows)
+        Ok(rows
+            .first()
             .map(|row| {
                 Ok::<_, DatabaseError>(ClientAccess {
-                    client: stored(row.text(0)?, "a client id")?,
+                    client: row.parsed(0)?,
                     expires_at: row.timestamp(1)?,
                 })
             })
@@ -403,7 +398,7 @@ impl SqlOAuth<'_> {
                     statements.revoke_client_token,
                 ]
                 .into_iter()
-                .map(|sql| Statement::new(sql, vec![hash(token)]))
+                .map(|sql| Statement::new(sql, vec![Value::from(token)]))
                 .collect(),
             )
             .await?;

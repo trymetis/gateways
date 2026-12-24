@@ -160,6 +160,10 @@ pub enum BlobError {
     Backend(#[from] BackendError),
 }
 
+pub fn part_number(number: u32) -> Result<u16, BlobError> {
+    u16::try_from(number).map_err(|_| BlobError::PartsIncomplete)
+}
+
 pub fn logged<T>(
     operation: &'static str,
     key: &BlobKey,

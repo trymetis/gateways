@@ -56,10 +56,6 @@ fn quoted(contact: &Contact) -> String {
     format!("\"{}\"", contact.etag)
 }
 
-fn entity_tag(contact: &Contact) -> Option<EntityTag> {
-    quoted(contact).parse().ok()
-}
-
 fn with_etag(status: StatusCode, contact: Contact) -> Response {
     let etag = quoted(&contact).parse();
     let mut response = (status, Json(ContactView::from(contact))).into_response();
@@ -195,7 +191,9 @@ async fn matched(
     }
     let TypedHeader(condition) = condition.ok_or_else(required)?;
     let current = store.get(account, id).await?;
-    let passes = entity_tag(&current).is_some_and(|tag| condition.precondition_passes(&tag));
+    let passes = quoted(&current)
+        .parse::<EntityTag>()
+        .is_ok_and(|tag| condition.precondition_passes(&tag));
     if passes {
         Ok(current)
     } else {

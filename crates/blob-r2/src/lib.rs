@@ -8,6 +8,7 @@ use futures_util::{Stream, StreamExt};
 use jiff::Timestamp;
 use metis_gateway_blob::{
     BlobError, BlobKey, BlobStore, Limits, PartsId, Presigned, Stored, lifetime, logged, ordered,
+    part_number,
 };
 use metis_gateway_contract::backend::{BackendError, Chain};
 use metis_gateway_contract::body::{Body, BodyError};
@@ -63,7 +64,7 @@ impl R2Blobs {
                 .map_err(R2Error::Address)?;
                 let bucket = rusty_s3::Bucket::new(endpoint, UrlStyle::Path, signer.bucket, "auto")
                     .map_err(R2Error::Bucket)?;
-                Ok(Signer {
+                Ok::<_, R2Error>(Signer {
                     bucket,
                     credentials: Credentials::new(signer.access_key, signer.secret),
                 })
@@ -80,12 +81,16 @@ impl R2Blobs {
     }
 }
 
-fn failure(error: &worker::Error) -> BlobError {
-    BlobError::Backend(BackendError::new(R2Error::R2(error.to_string())))
+impl From<worker::Error> for R2Error {
+    fn from(error: worker::Error) -> Self {
+        Self::R2(error.to_string())
+    }
 }
 
-fn part_number(number: u32) -> Result<u16, BlobError> {
-    u16::try_from(number).map_err(|_| BlobError::PartsIncomplete)
+impl From<R2Error> for BlobError {
+    fn from(error: R2Error) -> Self {
+        Self::Backend(BackendError::new(error))
+    }
 }
 
 fn data(body: Body, size: u64) -> Data {
@@ -135,8 +140,8 @@ impl BlobStore for R2Blobs {
                 .put(key.as_str(), data.0)
                 .execute()
                 .await
-                .map(drop)
-                .map_err(|error| failure(&error))
+                .map_err(R2Error::from)?;
+            Ok(())
         })
         .await;
         logged("put", key, answer)
@@ -150,14 +155,14 @@ impl BlobStore for R2Blobs {
                 .get(key.as_str())
                 .execute()
                 .await
-                .map_err(|error| failure(&error))?
+                .map_err(R2Error::from)?
                 .ok_or(BlobError::NotFound)?;
             let size = object.size();
             let stream = object
                 .body()
                 .ok_or(BlobError::NotFound)?
                 .stream()
-                .map_err(|error| failure(&error))?;
+                .map_err(R2Error::from)?;
             let body: Body = Box::pin(R2Stream(SendWrapper(Box::pin(stream))));
             Ok(Stored { body, size })
         })
@@ -170,7 +175,7 @@ impl BlobStore for R2Blobs {
             let names: Vec<String> = batch.iter().map(|key| key.as_str().to_owned()).collect();
             SendFuture::new(self.bucket.0.delete_multiple(names))
                 .await
-                .map_err(|error| failure(&error))?;
+                .map_err(R2Error::from)?;
             tracing::debug!(files = batch.len(), "the storage deleted files");
         }
         Ok(())
@@ -184,7 +189,7 @@ impl BlobStore for R2Blobs {
                 .create_multipart_upload(key.as_str())
                 .execute()
                 .await
-                .map_err(|error| failure(&error))?;
+                .map_err(R2Error::from)?;
             Ok(PartsId::new(upload.upload_id().await))
         })
         .await;
@@ -206,11 +211,11 @@ impl BlobStore for R2Blobs {
                 .bucket
                 .0
                 .resume_multipart_upload(key.as_str(), parts.as_str())
-                .map_err(|error| failure(&error))?;
+                .map_err(R2Error::from)?;
             let part = upload
                 .upload_part(number, data.0)
                 .await
-                .map_err(|error| failure(&error))?;
+                .map_err(R2Error::from)?;
             Ok(part.etag())
         })
         .await;
@@ -232,7 +237,7 @@ impl BlobStore for R2Blobs {
                 .bucket
                 .0
                 .resume_multipart_upload(key.as_str(), parts.as_str())
-                .map_err(|error| failure(&error))?;
+                .map_err(R2Error::from)?;
             upload
                 .complete(
                     uploaded
@@ -240,8 +245,8 @@ impl BlobStore for R2Blobs {
                         .map(|(number, etag)| UploadedPart::new(number, etag)),
                 )
                 .await
-                .map(drop)
-                .map_err(|error| failure(&error))
+                .map_err(R2Error::from)?;
+            Ok(())
         })
         .await;
         logged("complete parts", key, answer)
@@ -253,8 +258,9 @@ impl BlobStore for R2Blobs {
                 .bucket
                 .0
                 .resume_multipart_upload(key.as_str(), parts.as_str())
-                .map_err(|error| failure(&error))?;
-            upload.abort().await.map_err(|error| failure(&error))
+                .map_err(R2Error::from)?;
+            upload.abort().await.map_err(R2Error::from)?;
+            Ok(())
         })
         .await;
         logged("abort parts", key, answer)

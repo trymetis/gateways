@@ -6,7 +6,7 @@ use aws_sdk_sesv2::types::{Destination, EmailContent, MessageTag, RawMessage};
 use bytes::Bytes;
 use metis_gateway_contract::backend::BackendError;
 use metis_gateway_contract::id::AccountId;
-use metis_gateway_contract::mail::{MessageIdHeader, ParseError, ParsedMail, parse_mail};
+use metis_gateway_contract::mail::{MessageIdHeader, ParseError, ParsedMail, offset, parse_mail};
 use metis_gateway_stores::{Receipt, SendError, Sender};
 
 const ACCOUNT_TAG: &str = "account";
@@ -55,17 +55,13 @@ impl SesSender {
     }
 }
 
-fn index(offset: u32) -> usize {
-    usize::try_from(offset).unwrap_or(usize::MAX)
-}
-
 fn without_blind_copies(raw: &[u8], mail: &ParsedMail) -> Vec<u8> {
     let mut removed: Vec<(usize, usize)> = mail
         .header_block
         .headers
         .iter()
         .filter(|header| header.name.as_str().eq_ignore_ascii_case(BLIND_COPY))
-        .map(|header| (index(header.name_range.start), index(header.raw.end)))
+        .map(|header| (offset(header.name_range.start), offset(header.raw.end)))
         .collect();
     removed.sort_unstable();
     let mut kept = Vec::with_capacity(raw.len());

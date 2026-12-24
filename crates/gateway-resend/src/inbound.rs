@@ -193,10 +193,6 @@ impl Inbound {
             .with_state(self)
     }
 
-    fn now(&self) -> Timestamp {
-        self.gateway.platform.now()
-    }
-
     async fn handle(&self, event: Event) -> Result<(), InboundError> {
         let Event::EmailEvent(event) = event else {
             tracing::debug!("a webhook carried an event the gateway ignores");
@@ -275,7 +271,7 @@ impl Inbound {
         };
         let account = AccountId::try_from(tag.clone())?;
         let mail = self.gateway.mail.as_ref().ok_or(InboundError::NoMail)?;
-        let at = timestamp(&event.created_at).unwrap_or_else(|| self.now());
+        let at = timestamp(&event.created_at).unwrap_or_else(|| self.gateway.platform.now());
         let delivery = Delivery {
             status,
             detail: detail(data),
@@ -345,7 +341,12 @@ impl Inbound {
 }
 
 async fn webhook(State(inbound): State<Inbound>, headers: HeaderMap, body: Bytes) -> StatusCode {
-    if let Err(error) = verify(&inbound.secret, &headers, &body, inbound.now()) {
+    if let Err(error) = verify(
+        &inbound.secret,
+        &headers,
+        &body,
+        inbound.gateway.platform.now(),
+    ) {
         tracing::warn!(error = %Chain(&error), "a webhook was refused");
         return StatusCode::UNAUTHORIZED;
     }

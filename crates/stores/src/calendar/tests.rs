@@ -448,7 +448,7 @@ async fn answering_a_series_answers_its_unanswered_occurrences_too() {
 fn link(group: Option<&str>, secret: &str) -> CalendarLink {
     CalendarLink {
         group: group.map(id),
-        secret: LinkSecret::try_from(secret.to_owned()).unwrap(),
+        secret: secret.parse().unwrap(),
     }
 }
 

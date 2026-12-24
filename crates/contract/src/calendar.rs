@@ -1,3 +1,4 @@
+use std::str::FromStr;
 use std::sync::LazyLock;
 
 use async_trait::async_trait;
@@ -447,17 +448,17 @@ impl LinkSecret {
     }
 }
 
-impl TryFrom<String> for LinkSecret {
-    type Error = LinkSecretError;
+impl FromStr for LinkSecret {
+    type Err = LinkSecretError;
 
-    fn try_from(value: String) -> Result<Self, Self::Error> {
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
         let plain = value
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'));
         if value.is_empty() || value.len() > MAX_LINK_SECRET_BYTES || !plain {
             return Err(LinkSecretError);
         }
-        Ok(Self(value))
+        Ok(Self(value.to_owned()))
     }
 }
 

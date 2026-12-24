@@ -1,16 +1,14 @@
 use jiff::Timestamp;
-use metis_gateway_contract::id::{AccountId, ClientId, EntryId, SubscriptionId};
+use metis_gateway_contract::id::{AccountId, ClientId, SubscriptionId};
 use metis_gateway_contract::meta::Resource;
 use metis_gateway_contract::page::{Cursor, Limit, Page};
-use metis_gateway_contract::slug::Slug;
-use metis_gateway_contract::subscription::{
-    Subscription, SubscriptionError, SubscriptionTarget, SubscriptionUrl,
-};
+use metis_gateway_contract::subscription::{Subscription, SubscriptionError, SubscriptionTarget};
 
 use crate::cursor::{self, Start};
 use crate::database::{DatabaseError, Row, Value};
-use crate::encode::{name, parsed};
-use crate::sql::{Sql, first, json_list};
+use crate::drive::parent_of;
+use crate::encode::name;
+use crate::sql::{Sql, json_list};
 
 #[derive(Debug, Clone, Copy)]
 pub struct SqlSubscriptions<'a> {
@@ -31,36 +29,23 @@ fn target_key(target: &SubscriptionTarget) -> (&'static str, String) {
     (name(target.resource()), location)
 }
 
-fn target(resource: &str, location: String) -> Result<SubscriptionTarget, DatabaseError> {
-    Ok(match parsed::<Resource>(resource, "a resource")? {
-        Resource::Mail => SubscriptionTarget::Mail(parsed(&location, "a folder")?),
-        Resource::Drive => SubscriptionTarget::Drive(if location.is_empty() {
-            None
-        } else {
-            Some(EntryId::try_from(location).map_err(|_| DatabaseError::Stored("an entry id"))?)
-        }),
-        Resource::Calendar => SubscriptionTarget::Calendar(if location.is_empty() {
-            None
-        } else {
-            Some(Slug::try_from(location).map_err(|_| DatabaseError::Stored("a group slug"))?)
-        }),
+fn target(row: &Row) -> Result<SubscriptionTarget, DatabaseError> {
+    Ok(match row.parsed(3)? {
+        Resource::Mail => SubscriptionTarget::Mail(row.parsed(4)?),
+        Resource::Drive => SubscriptionTarget::Drive(parent_of(row, 4)?),
+        Resource::Calendar if row.text(4)?.is_empty() => SubscriptionTarget::Calendar(None),
+        Resource::Calendar => SubscriptionTarget::Calendar(Some(row.parsed(4)?)),
         Resource::Contacts => SubscriptionTarget::Contacts,
     })
 }
 
 fn subscription(row: &Row) -> Result<Subscription, DatabaseError> {
     Ok(Subscription {
-        id: SubscriptionId::try_from(row.text(0)?)
-            .map_err(|_| DatabaseError::Stored("a subscription id"))?,
-        client: ClientId::try_from(row.text(1)?)
-            .map_err(|_| DatabaseError::Stored("a client id"))?,
-        account: AccountId::try_from(row.text(2)?)
-            .map_err(|_| DatabaseError::Stored("an account id"))?,
-        target: target(&row.text(3)?, row.text(4)?)?,
-        url: row
-            .text(5)?
-            .parse::<SubscriptionUrl>()
-            .map_err(|_| DatabaseError::Stored("a subscription address"))?,
+        id: row.parsed(0)?,
+        client: row.parsed(1)?,
+        account: row.parsed(2)?,
+        target: target(row)?,
+        url: row.parsed(5)?,
         expires_at: row.timestamp(6)?,
         failing_since: row.optional_timestamp(7)?,
     })
@@ -99,8 +84,8 @@ impl SqlSubscriptions<'_> {
                 vec![Value::from(client.as_str()), Value::from(id.as_str())],
             )
             .await?;
-        let row = first(rows).ok_or(SubscriptionError::NotFound)?;
-        Ok(subscription(&row)?)
+        let row = rows.first().ok_or(SubscriptionError::NotFound)?;
+        Ok(subscription(row)?)
     }
 
     pub async fn list(

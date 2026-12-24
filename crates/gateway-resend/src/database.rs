@@ -10,11 +10,7 @@ pub enum DatabaseOpenError {
     #[error(transparent)]
     Setting(#[from] SettingError),
     #[error("the database cannot be opened")]
-    Driver(#[source] BackendError),
-}
-
-fn driver(error: impl std::error::Error + Send + Sync + 'static) -> DatabaseOpenError {
-    DatabaseOpenError::Driver(BackendError::new(error))
+    Driver(#[from] BackendError),
 }
 
 #[cfg(feature = "db-sqlite")]
@@ -25,7 +21,7 @@ mod db {
     use metis_gateway_config::settings;
     use metis_gateway_db_sqlite::SqliteDatabase;
 
-    use super::{Arc, Database, DatabaseOpenError, HashMap, driver};
+    use super::{Arc, BackendError, Database, DatabaseOpenError, HashMap};
 
     const READERS: NonZeroUsize = NonZeroUsize::new(4).unwrap();
 
@@ -42,7 +38,8 @@ mod db {
         vars: &HashMap<String, String>,
     ) -> Result<Arc<dyn Database>, DatabaseOpenError> {
         let settings = DatabaseSettings::from_vars(vars)?;
-        let database = SqliteDatabase::open(&settings.path, settings.readers).map_err(driver)?;
+        let database =
+            SqliteDatabase::open(&settings.path, settings.readers).map_err(BackendError::new)?;
         Ok(Arc::new(database))
     }
 }
@@ -52,7 +49,7 @@ mod db {
     use metis_gateway_config::settings;
     use metis_gateway_db_libsql::LibsqlDatabase;
 
-    use super::{Arc, Database, DatabaseOpenError, HashMap, driver};
+    use super::{Arc, BackendError, Database, DatabaseOpenError, HashMap};
     use metis_gateway_config::Secret;
 
     #[settings(prefix = "DATABASE_")]
@@ -69,7 +66,7 @@ mod db {
         let token = settings.token.map(|token| token.expose().to_owned());
         let database = LibsqlDatabase::connect(settings.url, token)
             .await
-            .map_err(driver)?;
+            .map_err(BackendError::new)?;
         Ok(Arc::new(database))
     }
 }
@@ -79,7 +76,7 @@ mod db {
     use metis_gateway_config::settings;
     use metis_gateway_db_turso::TursoDatabase;
 
-    use super::{Arc, Database, DatabaseOpenError, HashMap, driver};
+    use super::{Arc, BackendError, Database, DatabaseOpenError, HashMap};
 
     #[settings(prefix = "DATABASE_")]
     #[derive(Debug)]
@@ -92,7 +89,9 @@ mod db {
         vars: &HashMap<String, String>,
     ) -> Result<Arc<dyn Database>, DatabaseOpenError> {
         let settings = DatabaseSettings::from_vars(vars)?;
-        let database = TursoDatabase::open(&settings.path).await.map_err(driver)?;
+        let database = TursoDatabase::open(&settings.path)
+            .await
+            .map_err(BackendError::new)?;
         Ok(Arc::new(database))
     }
 }
@@ -104,7 +103,7 @@ mod db {
     use metis_gateway_config::settings;
     use metis_gateway_db_postgres::PostgresDatabase;
 
-    use super::{Arc, Database, DatabaseOpenError, HashMap, driver};
+    use super::{Arc, BackendError, Database, DatabaseOpenError, HashMap};
     use metis_gateway_config::Secret;
 
     const CONNECTIONS: NonZeroUsize = NonZeroUsize::new(8).unwrap();
@@ -122,7 +121,7 @@ mod db {
     ) -> Result<Arc<dyn Database>, DatabaseOpenError> {
         let settings = DatabaseSettings::from_vars(vars)?;
         let database = PostgresDatabase::connect(settings.url.expose(), settings.connections)
-            .map_err(driver)?;
+            .map_err(BackendError::new)?;
         Ok(Arc::new(database))
     }
 }

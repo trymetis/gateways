@@ -6,6 +6,7 @@ use futures_util::TryStreamExt;
 use jiff::Timestamp;
 use metis_gateway_blob::{
     BlobError, BlobKey, BlobStore, Limits, PartsId, Presigned, Stored, lifetime, ordered,
+    part_number,
 };
 use metis_gateway_contract::backend::{BackendError, Chain};
 use metis_gateway_contract::body::{Body, BodyError};
@@ -97,21 +98,19 @@ async fn answered(
         Err(error) => {
             let error = S3Error::Request(error.without_url());
             tracing::debug!(operation, key, error = %Chain(&error), "a storage request failed");
-            Err(failure(error))
+            Err(error.into())
         }
     }
 }
 
-fn failure(error: S3Error) -> BlobError {
-    BlobError::Backend(BackendError::new(error))
+impl From<S3Error> for BlobError {
+    fn from(error: S3Error) -> Self {
+        Self::Backend(BackendError::new(error))
+    }
 }
 
 fn request(error: reqwest::Error) -> BlobError {
-    failure(S3Error::Request(error.without_url()))
-}
-
-fn part_number(number: u32) -> Result<u16, BlobError> {
-    u16::try_from(number).map_err(|_| BlobError::PartsIncomplete)
+    S3Error::Request(error.without_url()).into()
 }
 
 async fn checked(response: Response) -> Result<Response, BlobError> {
@@ -123,14 +122,15 @@ async fn checked(response: Response) -> Result<Response, BlobError> {
         return Err(BlobError::NotFound);
     }
     let body = response.text().await.map_err(request)?;
-    Err(failure(S3Error::Status {
+    Err(S3Error::Status {
         status: status.as_u16(),
         body,
-    }))
+    }
+    .into())
 }
 
 fn unreadable(error: impl Error + Send + Sync + 'static) -> BlobError {
-    failure(S3Error::Response(BackendError::new(error)))
+    S3Error::Response(BackendError::new(error)).into()
 }
 
 #[async_trait]
@@ -193,10 +193,11 @@ impl BlobStore for S3Blobs {
             let text = checked(response).await?.text().await.map_err(request)?;
             let answer = DeleteObjectsResponse::parse(&text).map_err(unreadable)?;
             if let Some(error) = answer.errors.iter().find(|error| error.code != "NoSuchKey") {
-                return Err(failure(S3Error::Delete(format!(
+                return Err(S3Error::Delete(format!(
                     "{}: {} {}",
                     error.key, error.code, error.message
-                ))));
+                ))
+                .into());
             }
         }
         Ok(())
@@ -243,7 +244,7 @@ impl BlobStore for S3Blobs {
             .get(ETAG)
             .and_then(|tag| tag.to_str().ok())
             .map(ToOwned::to_owned)
-            .ok_or_else(|| failure(S3Error::NoTag))
+            .ok_or_else(|| S3Error::NoTag.into())
     }
 
     async fn complete_parts(
@@ -270,10 +271,11 @@ impl BlobStore for S3Blobs {
             return Err(BlobError::PartsIncomplete);
         }
         if !status.is_success() || text.contains("<Error>") {
-            return Err(failure(S3Error::Status {
+            return Err(S3Error::Status {
                 status: status.as_u16(),
                 body: text,
-            }));
+            }
+            .into());
         }
         Ok(())
     }

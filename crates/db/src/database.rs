@@ -1,8 +1,13 @@
+use std::any::type_name;
 use std::borrow::Cow;
+use std::str::FromStr;
 
 use async_trait::async_trait;
 use jiff::Timestamp;
+use metis_gateway_contract::account::CredentialStamp;
 use metis_gateway_contract::backend::BackendError;
+use metis_gateway_contract::oauth::TokenHash;
+use serde::de::DeserializeOwned;
 
 use crate::statements::Statements;
 
@@ -57,6 +62,18 @@ impl From<Timestamp> for Value {
     }
 }
 
+impl From<&TokenHash> for Value {
+    fn from(value: &TokenHash) -> Self {
+        Self::Blob(value.bytes().to_vec())
+    }
+}
+
+impl From<&CredentialStamp> for Value {
+    fn from(value: &CredentialStamp) -> Self {
+        Self::Blob(value.bytes().to_vec())
+    }
+}
+
 impl<T: Into<Self>> From<Option<T>> for Value {
     fn from(value: Option<T>) -> Self {
         value.map_or(Self::Null, Into::into)
@@ -94,6 +111,8 @@ pub enum DatabaseError {
     },
     #[error("the database holds {0} that cannot be read")]
     Stored(&'static str),
+    #[error("a value cannot be written as JSON")]
+    Json(#[from] serde_json::Error),
     #[error(transparent)]
     Backend(#[from] BackendError),
 }
@@ -146,9 +165,9 @@ impl Row {
         }
     }
 
-    pub fn text(&self, index: usize) -> Result<String, DatabaseError> {
+    fn borrowed(&self, index: usize) -> Result<&str, DatabaseError> {
         match self.value(index) {
-            Value::Text(value) => Ok(value.clone()),
+            Value::Text(value) => Ok(value),
             _ => Err(DatabaseError::Column {
                 index,
                 expected: "text",
@@ -156,10 +175,47 @@ impl Row {
         }
     }
 
+    pub fn text(&self, index: usize) -> Result<String, DatabaseError> {
+        self.borrowed(index).map(str::to_owned)
+    }
+
     pub fn optional_text(&self, index: usize) -> Result<Option<String>, DatabaseError> {
         match self.value(index) {
             Value::Null => Ok(None),
             _ => self.text(index).map(Some),
+        }
+    }
+
+    pub fn parsed<T: FromStr>(&self, index: usize) -> Result<T, DatabaseError> {
+        self.borrowed(index)?
+            .parse()
+            .map_err(|_| DatabaseError::Column {
+                index,
+                expected: type_name::<T>(),
+            })
+    }
+
+    pub fn optional_parsed<T: FromStr>(&self, index: usize) -> Result<Option<T>, DatabaseError> {
+        match self.value(index) {
+            Value::Null => Ok(None),
+            _ => self.parsed(index).map(Some),
+        }
+    }
+
+    pub fn json<T: DeserializeOwned>(&self, index: usize) -> Result<T, DatabaseError> {
+        serde_json::from_str(self.borrowed(index)?).map_err(|_| DatabaseError::Column {
+            index,
+            expected: type_name::<T>(),
+        })
+    }
+
+    pub fn optional_json<T: DeserializeOwned>(
+        &self,
+        index: usize,
+    ) -> Result<Option<T>, DatabaseError> {
+        match self.value(index) {
+            Value::Null => Ok(None),
+            _ => self.json(index).map(Some),
         }
     }
 
@@ -206,3 +262,6 @@ pub trait Database: Send + Sync {
     async fn execute(&self, statement: Statement) -> Result<u64, DatabaseError>;
     async fn batch(&self, statements: Vec<Statement>) -> Result<Vec<u64>, DatabaseError>;
 }
+
+#[cfg(test)]
+mod tests;

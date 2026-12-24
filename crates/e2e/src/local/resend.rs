@@ -162,14 +162,6 @@ struct ListQuery {
     before: Option<String>,
 }
 
-fn now() -> String {
-    Timestamp::now().to_string()
-}
-
-fn new_id() -> String {
-    uuid::Uuid::new_v4().to_string()
-}
-
 fn attachments(given: Vec<AttachmentIn>) -> Result<Vec<Attachment>, ApiError> {
     given
         .into_iter()
@@ -215,7 +207,7 @@ fn received_from_raw(raw: Bytes, recipients: Vec<String>, verdict: Verdict) -> R
         authentication_results(verdict),
     );
     ReceivedEmail {
-        id: new_id(),
+        id: uuid::Uuid::new_v4().to_string(),
         from: find("from").unwrap_or_default(),
         to: list("to"),
         cc: list("cc"),
@@ -229,7 +221,7 @@ fn received_from_raw(raw: Bytes, recipients: Vec<String>, verdict: Verdict) -> R
             Verdict::Spam => "fail",
         },
         raw,
-        created_at: now(),
+        created_at: Timestamp::now().to_string(),
     }
 }
 
@@ -399,7 +391,7 @@ async fn send(
         .find(|(name, _)| name.eq_ignore_ascii_case(MESSAGE_ID))
         .map(|(_, value)| value.clone());
     let message_id = given.unwrap_or_else(|| {
-        let generated = format!("<{}@{MESSAGE_ID_HOST}>", new_id());
+        let generated = format!("<{}@{MESSAGE_ID_HOST}>", uuid::Uuid::new_v4());
         custom.push((MESSAGE_ID.to_owned(), generated.clone()));
         generated
     });
@@ -415,7 +407,7 @@ async fn send(
         html: request.html.as_deref(),
         attachments: &files,
     })?;
-    let id = new_id();
+    let id = uuid::Uuid::new_v4().to_string();
     let email = SentEmail {
         id: id.clone(),
         message_id,
@@ -434,7 +426,7 @@ async fn send(
             .map(|tag| (tag.name, tag.value))
             .collect(),
         headers: custom,
-        created_at: now(),
+        created_at: Timestamp::now().to_string(),
         last_event: Outbound::Sent.last_event(),
     };
     keep(&mut *fake.state.lock().await, email, Bytes::from(raw), key);

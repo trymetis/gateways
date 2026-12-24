@@ -163,11 +163,6 @@ impl<T> SearchQuery<T> {
     }
 
     #[must_use]
-    pub fn into_query(self) -> Query<T> {
-        self.query
-    }
-
-    #[must_use]
     pub const fn zone(&self) -> &TimeZoneName {
         &self.zone
     }

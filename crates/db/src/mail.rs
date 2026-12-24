@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use jiff::Timestamp;
 use metis_gateway_contract::address::{EmailAddress, HeaderText, Mailbox};
-use metis_gateway_contract::body::MediaType;
+use metis_gateway_contract::backend::BackendError;
 use metis_gateway_contract::id::{AccountId, AttachmentId, MessageId, ThreadId};
 use metis_gateway_contract::mail::{
     DeletedMarker, Delivery, Flags, Folder, HeaderBlock, HeaderName, MailError, MailTerm, Message,
@@ -14,9 +14,9 @@ use metis_gateway_contract::search::SearchQuery;
 
 use crate::cursor::{self, Start};
 use crate::database::{DatabaseError, Row, Statement, Value};
-use crate::encode::{from_json, json, mailbox_text, mailboxes_text, name, parsed};
+use crate::encode::{mailbox_text, mailboxes_text, name};
 use crate::search;
-use crate::sql::{Sql, count, first, json_list, search_failed, size};
+use crate::sql::{Sql, count, json_list, size};
 use crate::statements::After;
 
 pub const MAX_IDS_PAGE: i64 = 1000;
@@ -43,19 +43,15 @@ pub struct SqlMail<'a> {
     pub(crate) sql: &'a Sql,
 }
 
-fn stored<T: TryFrom<String>>(value: String, what: &'static str) -> Result<T, DatabaseError> {
-    T::try_from(value).map_err(|_| DatabaseError::Stored(what))
-}
-
 fn summary(row: &Row) -> Result<MessageSummary, DatabaseError> {
     Ok(MessageSummary {
-        id: stored(row.text(1)?, "a message id")?,
-        thread: stored(row.text(2)?, "a thread id")?,
-        folder: parsed(&row.text(3)?, "a folder")?,
+        id: row.parsed(1)?,
+        thread: row.parsed(2)?,
+        folder: row.parsed(3)?,
         head: MessageHead {
-            from: from_json(&row.text(4)?, "an address")?,
-            to: from_json(&row.text(5)?, "an address list")?,
-            subject: stored(row.text(6)?, "a subject")?,
+            from: row.json(4)?,
+            to: row.json(5)?,
+            subject: row.parsed(6)?,
         },
         snippet: row.text(7)?,
         date: row.timestamp(8)?,
@@ -69,32 +65,20 @@ fn message(row: &Row, attachments: Vec<StoredAttachment>) -> Result<Message, Dat
     Ok(Message {
         summary: summary(row)?,
         body: MessageBody {
-            cc: from_json(&row.text(12)?, "an address list")?,
-            bcc: from_json(&row.text(13)?, "an address list")?,
-            reply_to: from_json(&row.text(14)?, "an address list")?,
+            cc: row.json(12)?,
+            bcc: row.json(13)?,
+            reply_to: row.json(14)?,
             html: row.optional_text(15)?,
             text: row.optional_text(16)?,
-            in_reply_to: row
-                .optional_text(17)?
-                .map(|id| stored(id, "a Message-ID"))
-                .transpose()?,
-            references: from_json(&row.text(18)?, "a list of Message-IDs")?,
+            in_reply_to: row.optional_parsed(17)?,
+            references: row.json(18)?,
         },
         attachments,
         received_at: row.optional_timestamp(19)?,
-        message_id_header: row
-            .optional_text(20)?
-            .map(|id| stored(id, "a Message-ID"))
-            .transpose()?,
-        unsubscribe: row
-            .optional_text(21)?
-            .map(|text| from_json(&text, "an unsubscribe link"))
-            .transpose()?,
-        delivery: row
-            .optional_text(22)?
-            .map(|text| from_json(&text, "a delivery status"))
-            .transpose()?,
-        delivered_to: from_json(&row.text(23)?, "a list of addresses")?,
+        message_id_header: row.optional_parsed(20)?,
+        unsubscribe: row.optional_json(21)?,
+        delivery: row.optional_json(22)?,
+        delivered_to: row.json(23)?,
     })
 }
 
@@ -102,16 +86,10 @@ fn attachment(row: &Row) -> Result<(String, StoredAttachment), DatabaseError> {
     Ok((
         row.text(0)?,
         StoredAttachment {
-            id: stored(row.text(1)?, "an attachment id")?,
-            filename: row
-                .optional_text(2)?
-                .map(|name| stored(name, "a filename"))
-                .transpose()?,
-            media_type: stored::<MediaType>(row.text(3)?, "a media type")?,
-            content_id: row
-                .optional_text(4)?
-                .map(|id| stored(id, "a content id"))
-                .transpose()?,
+            id: row.parsed(1)?,
+            filename: row.optional_parsed(2)?,
+            media_type: row.parsed(3)?,
+            content_id: row.optional_parsed(4)?,
             inline: row.boolean(5)?,
             size: size(row.integer(6)?)?,
         },
@@ -166,8 +144,8 @@ fn message_params(
         Value::from(thread.as_str()),
         Value::from(parsed.thread_key.as_ref().map(MessageIdHeader::as_str)),
         Value::from(name(mail.placement.folder)),
-        Value::from(json(&head.from)?),
-        Value::from(json(&head.to)?),
+        Value::from(serde_json::to_string(&head.from)?),
+        Value::from(serde_json::to_string(&head.to)?),
         Value::from(head.subject.as_str()),
         Value::from(parsed.snippet.as_str()),
         Value::from(
@@ -179,13 +157,13 @@ fn message_params(
         Value::from(mail.placement.read),
         Value::from(mail.placement.starred),
         Value::from(!parsed.attachments.is_empty()),
-        Value::from(json(&body.cc)?),
-        Value::from(json(&body.bcc)?),
-        Value::from(json(&body.reply_to)?),
+        Value::from(serde_json::to_string(&body.cc)?),
+        Value::from(serde_json::to_string(&body.bcc)?),
+        Value::from(serde_json::to_string(&body.reply_to)?),
         Value::from(body.html.clone()),
         Value::from(body.text.clone()),
         Value::from(body.in_reply_to.as_ref().map(MessageIdHeader::as_str)),
-        Value::from(json(&body.references)?),
+        Value::from(serde_json::to_string(&body.references)?),
         Value::from(mail.placement.received_at),
         Value::from(
             parsed
@@ -193,9 +171,15 @@ fn message_params(
                 .as_ref()
                 .map(MessageIdHeader::as_str),
         ),
-        Value::from(parsed.unsubscribe.as_ref().map(json).transpose()?),
+        Value::from(
+            parsed
+                .unsubscribe
+                .as_ref()
+                .map(serde_json::to_string)
+                .transpose()?,
+        ),
         Value::Null,
-        Value::from(json(&parsed.header_block)?),
+        Value::from(serde_json::to_string(&parsed.header_block)?),
         Value::from(mail.raw_key),
         Value::from(mail.provider_id),
         Value::from(mailbox_text(&head.from)),
@@ -203,7 +187,7 @@ fn message_params(
         Value::from(mailboxes_text(&body.cc)),
         Value::from(search_body),
         Value::from(filenames),
-        Value::from(json(&mail.placement.delivered_to)?),
+        Value::from(serde_json::to_string(&mail.placement.delivered_to)?),
         Value::from(mail.filed_at),
     ])
 }
@@ -308,7 +292,7 @@ impl SqlMail<'_> {
         Ok(cursor::page(
             &rows,
             wanted,
-            |row| stored(row.text(1)?, "a message id"),
+            |row| row.parsed(1),
             |row| date_key(row, 2),
         )?)
     }
@@ -338,7 +322,8 @@ impl SqlMail<'_> {
                 vec![Value::from(account.as_str()), Value::from(name(folder))],
             )
             .await?;
-        let counted = first(rows)
+        let counted = rows
+            .first()
             .ok_or(DatabaseError::Stored("a count"))?
             .integer(0)?;
         Ok(u64::try_from(counted).map_err(|_| DatabaseError::Stored("a count"))?)
@@ -368,9 +353,9 @@ impl SqlMail<'_> {
                 vec![Value::from(account.as_str()), Value::from(id.as_str())],
             )
             .await?;
-        let row = first(rows).ok_or(MailError::NotFound)?;
+        let row = rows.first().ok_or(MailError::NotFound)?;
         let attachments = self.attachments(account, id).await?;
-        Ok(message(&row, attachments)?)
+        Ok(message(row, attachments)?)
     }
 
     pub async fn threads(
@@ -514,7 +499,7 @@ impl SqlMail<'_> {
             return Ok(cursor::empty());
         };
         let plan = search::mail(query, account.as_str(), after, i64::from(limit.get()) + 1)
-            .map_err(search_failed)?;
+            .map_err(BackendError::new)?;
         let statement = (self.sql.statements().search)(&plan);
         let rows = self.sql.query_statement(statement).await?;
         Ok(cursor::page(
@@ -535,9 +520,7 @@ impl SqlMail<'_> {
             .sql
             .query(sql, vec![Value::from(account.as_str()), Value::from(value)])
             .await?;
-        Ok(first(rows)
-            .map(|row| stored(row.text(0)?, "a message id"))
-            .transpose()?)
+        Ok(rows.first().map(|row| row.parsed(0)).transpose()?)
     }
 
     pub async fn find_received(
@@ -579,8 +562,8 @@ impl SqlMail<'_> {
                 vec![Value::from(account.as_str()), Value::from(id.as_str())],
             )
             .await?;
-        let row = first(rows).ok_or(MailError::NotFound)?;
-        let block: HeaderBlock = from_json(&row.text(0)?, "a header block")?;
+        let row = rows.first().ok_or(MailError::NotFound)?;
+        let block: HeaderBlock = row.json(0)?;
         Ok(block
             .headers
             .into_iter()
@@ -597,17 +580,18 @@ impl SqlMail<'_> {
     ) -> Result<ThreadId, MailError> {
         let statements = &self.sql.statements().mail;
         let thread = match &mail.parsed.thread_key {
-            Some(key) => first(
-                self.sql
-                    .query(
-                        statements.thread_of_key,
-                        vec![Value::from(account.as_str()), Value::from(key.as_str())],
-                    )
-                    .await?,
-            )
-            .map(|row| stored(row.text(0)?, "a thread id"))
-            .transpose()?
-            .unwrap_or_else(|| thread.clone()),
+            Some(key) => self
+                .sql
+                .query(
+                    statements.thread_of_key,
+                    vec![Value::from(account.as_str()), Value::from(key.as_str())],
+                )
+                .await?
+                .into_iter()
+                .next()
+                .map(|row| row.parsed(0))
+                .transpose()?
+                .unwrap_or_else(|| thread.clone()),
             None => thread.clone(),
         };
         let mut batch = vec![Statement::new(
@@ -632,29 +616,31 @@ impl SqlMail<'_> {
         mail: NewMail<'_>,
     ) -> Result<String, MailError> {
         let statements = &self.sql.statements().mail;
-        let row = first(
-            self.sql
-                .query(
-                    statements.raw_key,
-                    vec![Value::from(account.as_str()), Value::from(id.as_str())],
-                )
-                .await?,
-        )
-        .ok_or(MailError::NotFound)?;
-        let previous = row.text(0)?;
-        let current: ThreadId = stored(row.text(1)?, "a thread id")?;
-        let thread = match &mail.parsed.thread_key {
-            Some(key) => first(
-                self.sql
-                    .query(
-                        statements.thread_of_key,
-                        vec![Value::from(account.as_str()), Value::from(key.as_str())],
-                    )
-                    .await?,
+        let row = self
+            .sql
+            .query(
+                statements.raw_key,
+                vec![Value::from(account.as_str()), Value::from(id.as_str())],
             )
-            .map(|found| stored(found.text(0)?, "a thread id"))
-            .transpose()?
-            .unwrap_or_else(|| current.clone()),
+            .await?
+            .into_iter()
+            .next()
+            .ok_or(MailError::NotFound)?;
+        let previous = row.text(0)?;
+        let current: ThreadId = row.parsed(1)?;
+        let thread = match &mail.parsed.thread_key {
+            Some(key) => self
+                .sql
+                .query(
+                    statements.thread_of_key,
+                    vec![Value::from(account.as_str()), Value::from(key.as_str())],
+                )
+                .await?
+                .into_iter()
+                .next()
+                .map(|found| found.parsed(0))
+                .transpose()?
+                .unwrap_or_else(|| current.clone()),
             None => current.clone(),
         };
         let mut batch = vec![
@@ -715,10 +701,10 @@ impl SqlMail<'_> {
             .iter()
             .map(|row| {
                 Ok(DeletedMessage {
-                    id: stored(row.text(0)?, "a message id")?,
-                    folder: parsed(&row.text(1)?, "a folder")?,
+                    id: row.parsed(0)?,
+                    folder: row.parsed(1)?,
                     raw_key: row.text(2)?,
-                    thread: stored(row.text(3)?, "a thread id")?,
+                    thread: row.parsed(3)?,
                 })
             })
             .collect()
@@ -782,7 +768,7 @@ impl SqlMail<'_> {
                 )
                 .await?
                 .iter()
-                .map(|row| stored(row.text(0)?, "a message id"))
+                .map(|row| row.parsed(0))
                 .collect::<Result<Vec<_>, DatabaseError>>()?;
             let Ok(ids) = MessageIds::try_from(expired) else {
                 return Ok(Vec::new());
@@ -860,7 +846,7 @@ impl SqlMail<'_> {
                 vec![Value::from(account.as_str()), Value::from(id.as_str())],
             )
             .await?;
-        Ok(first(rows).ok_or(MailError::NotFound)?.text(0)?)
+        Ok(rows.first().ok_or(MailError::NotFound)?.text(0)?)
     }
 
     pub async fn attachment(
@@ -880,11 +866,11 @@ impl SqlMail<'_> {
                 ],
             )
             .await?;
-        let Some(row) = first(rows) else {
+        let Some(row) = rows.first() else {
             self.raw(account, id).await?;
             return Err(MailError::AttachmentNotFound);
         };
-        let (_, found) = attachment(&row)?;
+        let (_, found) = attachment(row)?;
         Ok((found, row.text(7)?))
     }
 
@@ -934,7 +920,7 @@ impl SqlMail<'_> {
                 Value::from(account.as_str()),
                 Value::from(provider_id),
                 Value::from(delivery.at),
-                Value::from(json(delivery)?),
+                Value::from(serde_json::to_string(delivery).map_err(BackendError::new)?),
             ],
         )];
         batch.extend(self.early_delivery(account, Some(provider_id)));

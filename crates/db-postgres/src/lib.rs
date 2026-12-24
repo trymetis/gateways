@@ -85,11 +85,7 @@ impl PostgresDatabase {
     }
 
     async fn client(&self) -> Result<deadpool_postgres::Client, DatabaseError> {
-        let client = self
-            .pool
-            .get()
-            .await
-            .map_err(|error| failure(PostgresError::Connection(error)))?;
+        let client = self.pool.get().await.map_err(PostgresError::Connection)?;
         let status = self.pool.status();
         tracing::debug!(
             open = status.size,
@@ -272,12 +268,14 @@ fn database_error(error: tokio_postgres::Error) -> DatabaseError {
             tracing::debug!(code = code.code(), "the database was busy");
             DatabaseError::Busy
         }
-        _ => failure(PostgresError::Postgres(error)),
+        _ => PostgresError::Postgres(error).into(),
     }
 }
 
-fn failure(error: PostgresError) -> DatabaseError {
-    DatabaseError::Backend(BackendError::new(error))
+impl From<PostgresError> for DatabaseError {
+    fn from(error: PostgresError) -> Self {
+        Self::Backend(BackendError::new(error))
+    }
 }
 
 #[cfg(test)]

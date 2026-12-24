@@ -12,7 +12,7 @@ use metis_gateway_contract::account::{
 use metis_gateway_contract::backend::BackendError;
 use metis_gateway_contract::id::AccountId;
 use metis_gateway_contract::oauth::TokenHash;
-use metis_gateway_contract::platform::{Platform, PlatformError};
+use metis_gateway_contract::platform::Platform;
 use sha2::{Digest, Sha256};
 
 use crate::hasher::PasswordHasher;
@@ -29,10 +29,6 @@ pub struct LocalAccounts {
     #[debug(skip)]
     platform: Arc<dyn Platform>,
     policy: Policy,
-}
-
-fn backend(error: PlatformError) -> AccountsError {
-    AccountsError::Backend(BackendError::new(error))
 }
 
 fn digest(bytes: &[u8]) -> TokenHash {
@@ -64,12 +60,14 @@ impl LocalAccounts {
 
     fn random<const N: usize>(&self) -> Result<[u8; N], AccountsError> {
         let mut bytes = [0_u8; N];
-        self.platform.fill_random(&mut bytes).map_err(backend)?;
+        self.platform
+            .fill_random(&mut bytes)
+            .map_err(BackendError::new)?;
         Ok(bytes)
     }
 
     fn new_id(&self) -> Result<AccountId, AccountsError> {
-        let id = ids::uuid(self.platform.as_ref()).map_err(backend)?;
+        let id = ids::uuid(self.platform.as_ref())?;
         AccountId::try_from(id).map_err(|error| AccountsError::Backend(BackendError::new(error)))
     }
 

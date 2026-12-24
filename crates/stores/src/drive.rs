@@ -22,14 +22,18 @@ use metis_gateway_db::{Freed, NewFile, Sql, StoredUpload};
 use crate::ids;
 use crate::settings::DriveSettings;
 
-const UNKNOWN_MEDIA_TYPE: &str = "application/octet-stream";
-
 #[derive(Debug, thiserror::Error)]
 pub enum DriveStoreError {
     #[error("an upload of {0} parts is more than a part number can count")]
     PartCount(u64),
     #[error("DRIVE_TRANSFER is links, but the blob store hands out no links")]
     NoLinks,
+}
+
+impl From<DriveStoreError> for DriveError {
+    fn from(error: DriveStoreError) -> Self {
+        Self::Backend(BackendError::new(error))
+    }
 }
 
 const fn transfer(
@@ -44,26 +48,22 @@ const fn transfer(
     }
 }
 
-fn backend(error: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> DriveError {
-    DriveError::Backend(BackendError::new(error))
-}
-
 fn blob(error: BlobError) -> DriveError {
     match error {
         BlobError::PartsIncomplete => DriveError::UploadIncomplete,
-        other => backend(other),
+        other => DriveError::Backend(BackendError::new(other)),
     }
 }
 
-fn key(stored: String) -> Result<BlobKey, DriveError> {
-    BlobKey::try_from(stored).map_err(backend)
+fn key(stored: String) -> Result<BlobKey, BackendError> {
+    BlobKey::try_from(stored).map_err(BackendError::new)
 }
 
 fn parts(size: u64, wanted: u64, limits: Limits) -> Result<(u64, u32), DriveError> {
     let floor = size.div_ceil(u64::from(limits.max_parts.max(1))).max(1);
     let part_size = wanted.max(limits.min_part).max(floor);
     let count = size.div_ceil(part_size).max(1);
-    let count = u32::try_from(count).map_err(|_| backend(DriveStoreError::PartCount(count)))?;
+    let count = u32::try_from(count).map_err(|_| DriveStoreError::PartCount(count))?;
     Ok((part_size, count))
 }
 
@@ -132,10 +132,6 @@ impl StoredDrive {
             platform,
             settings,
         })
-    }
-
-    fn uuid(&self) -> Result<String, DriveError> {
-        ids::uuid(self.platform.as_ref()).map_err(backend)
     }
 
     fn expiry(&self, now: Timestamp) -> Timestamp {
@@ -247,7 +243,8 @@ impl Drive for StoredDrive {
         parent: Option<&EntryId>,
         name: EntryName,
     ) -> Result<Entry, DriveError> {
-        let id = EntryId::try_from(self.uuid()?).map_err(backend)?;
+        let id =
+            EntryId::try_from(ids::uuid(self.platform.as_ref())?).map_err(BackendError::new)?;
         self.sql
             .drive()
             .create_folder(account, &id, parent, name, self.platform.now())
@@ -273,11 +270,11 @@ impl Drive for StoredDrive {
         parent: Option<&EntryId>,
         name: Option<EntryName>,
     ) -> Result<Entry, DriveError> {
-        let mut next = ids::sequence(self.platform.as_ref()).map_err(backend)?;
+        let mut next = ids::sequence(self.platform.as_ref())?;
         self.sql
             .drive()
             .copy(account, id, parent, name, self.platform.now(), || {
-                EntryId::try_from(next()).map_err(backend)
+                Ok(EntryId::try_from(next()).map_err(BackendError::new)?)
             })
             .await
     }
@@ -317,11 +314,11 @@ impl Drive for StoredDrive {
         id: &EntryId,
         place: EntryUpdate,
     ) -> Result<RestoredEntry, DriveError> {
-        let mut next = ids::sequence(self.platform.as_ref()).map_err(backend)?;
+        let mut next = ids::sequence(self.platform.as_ref())?;
         self.sql
             .drive()
             .restore(account, id, &place, self.platform.now(), || {
-                EntryId::try_from(next()).map_err(backend)
+                Ok(EntryId::try_from(next()).map_err(BackendError::new)?)
             })
             .await
     }
@@ -367,10 +364,7 @@ impl Drive for StoredDrive {
         let file = self.sql.drive().file(account, id).await?;
         let stored = self.blobs.get(&key(file.blob_key)?).await.map_err(blob)?;
         tracing::debug!(account = %account, entry = %id, bytes = stored.size, "a drive file was read");
-        let media_type = match file.entry.media_type {
-            Some(media_type) => media_type,
-            None => MediaType::try_from(UNKNOWN_MEDIA_TYPE.to_owned()).map_err(backend)?,
-        };
+        let media_type = file.entry.media_type.unwrap_or_else(MediaType::unknown);
         Ok(Blob {
             media_type,
             size: Some(stored.size),
@@ -388,8 +382,9 @@ impl Drive for StoredDrive {
             .room(account, upload.size, self.settings.max_bytes)
             .await?;
         let now = self.platform.now();
-        let id = UploadId::try_from(self.uuid()?).map_err(backend)?;
-        let key = BlobKey::file(account, &self.uuid()?);
+        let id =
+            UploadId::try_from(ids::uuid(self.platform.as_ref())?).map_err(BackendError::new)?;
+        let key = BlobKey::file(account, &ids::uuid(self.platform.as_ref())?);
         let limits = self.blobs.limits();
         let single = self.transfer == Transfer::Links && upload.size <= limits.max_single;
         let (part_size, part_count) = if single {
@@ -498,8 +493,9 @@ impl Drive for StoredDrive {
             outcome => outcome?,
         }
         let file = NewFile {
-            id: self.uuid()?,
-            entry: EntryId::try_from(self.uuid()?).map_err(backend)?,
+            id: ids::uuid(self.platform.as_ref())?,
+            entry: EntryId::try_from(ids::uuid(self.platform.as_ref())?)
+                .map_err(BackendError::new)?,
             limit: self.settings.max_bytes,
             now: self.platform.now(),
         };

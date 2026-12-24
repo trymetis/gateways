@@ -116,6 +116,11 @@ pub struct HeaderBlock {
     pub invalid: Vec<InvalidHeader>,
 }
 
+#[must_use]
+pub fn offset(position: u32) -> usize {
+    usize::try_from(position).unwrap_or(usize::MAX)
+}
+
 pub type MessageIds = Bounded<MessageId, 1, MAX_BATCH_IDS>;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

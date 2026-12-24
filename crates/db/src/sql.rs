@@ -10,7 +10,6 @@ use metis_gateway_contract::contacts::ContactsError;
 use metis_gateway_contract::drive::DriveError;
 use metis_gateway_contract::mail::MailError;
 use metis_gateway_contract::oauth::OAuthStoreError;
-use metis_gateway_contract::search::SearchError;
 use metis_gateway_contract::subscription::SubscriptionError;
 
 use crate::accounts::SqlAccounts;
@@ -184,16 +183,8 @@ impl fmt::Display for Batch<'_> {
     }
 }
 
-pub fn backend(error: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> BackendError {
-    BackendError::new(error)
-}
-
 pub fn one(changed: &[u64], index: usize) -> bool {
     changed.get(index).copied().unwrap_or(0) > 0
-}
-
-pub fn first(rows: Vec<Row>) -> Option<Row> {
-    rows.into_iter().next()
 }
 
 pub fn json_list<T: AsRef<str>>(items: &[T]) -> String {
@@ -216,52 +207,48 @@ pub fn size(value: i64) -> Result<u64, DatabaseError> {
 
 impl From<DatabaseError> for AccountsError {
     fn from(error: DatabaseError) -> Self {
-        Self::Backend(backend(error))
+        Self::Backend(BackendError::new(error))
     }
 }
 
 impl From<DatabaseError> for OAuthStoreError {
     fn from(error: DatabaseError) -> Self {
-        Self::Backend(backend(error))
+        Self::Backend(BackendError::new(error))
     }
 }
 
 impl From<DatabaseError> for SubscriptionError {
     fn from(error: DatabaseError) -> Self {
-        Self::Backend(backend(error))
+        Self::Backend(BackendError::new(error))
     }
 }
 
 impl From<DatabaseError> for ChangeLogError {
     fn from(error: DatabaseError) -> Self {
-        Self::Backend(backend(error))
+        Self::Backend(BackendError::new(error))
     }
 }
 
 impl From<DatabaseError> for MailError {
     fn from(error: DatabaseError) -> Self {
-        Self::Backend(backend(error))
+        Self::Backend(BackendError::new(error))
     }
 }
 
 impl From<DatabaseError> for DriveError {
     fn from(error: DatabaseError) -> Self {
-        Self::Backend(backend(error))
+        Self::Backend(BackendError::new(error))
     }
 }
 
 impl From<DatabaseError> for CalendarError {
     fn from(error: DatabaseError) -> Self {
-        Self::Backend(backend(error))
+        Self::Backend(BackendError::new(error))
     }
 }
 
 impl From<DatabaseError> for ContactsError {
     fn from(error: DatabaseError) -> Self {
-        Self::Backend(backend(error))
+        Self::Backend(BackendError::new(error))
     }
-}
-
-pub fn search_failed(error: SearchError) -> BackendError {
-    backend(error)
 }

@@ -1,5 +1,6 @@
 use jiff::Timestamp;
 use metis_gateway_contract::address::EmailAddress;
+use metis_gateway_contract::backend::BackendError;
 use metis_gateway_contract::contacts::{
     Contact, ContactCard, ContactTerm, ContactsError, ETag, Group, LookupEmails,
 };
@@ -8,11 +9,10 @@ use metis_gateway_contract::name::ShortName;
 use metis_gateway_contract::page::{Cursor, Limit, Page};
 use metis_gateway_contract::search::SearchQuery;
 
-use crate::cursor::{self, Start};
+use crate::cursor::{self, Start, name_key};
 use crate::database::{DatabaseError, Row, Statement, Value};
-use crate::encode::{from_json, json};
 use crate::search;
-use crate::sql::{Sql, first, json_list, search_failed};
+use crate::sql::{Sql, json_list};
 
 const ANY_VERSION: &str = "*";
 
@@ -21,21 +21,20 @@ pub struct SqlContacts<'a> {
     pub(crate) sql: &'a Sql,
 }
 
-fn stored<T: TryFrom<String>>(value: String, what: &'static str) -> Result<T, DatabaseError> {
-    T::try_from(value).map_err(|_| DatabaseError::Stored(what))
+fn etag(version: i64) -> Result<ETag, DatabaseError> {
+    version
+        .to_string()
+        .parse()
+        .map_err(|_| DatabaseError::Stored("an etag"))
 }
 
 fn contact(row: &Row) -> Result<Contact, DatabaseError> {
     Ok(Contact {
-        id: stored(row.text(1)?, "a contact id")?,
-        etag: stored::<ETag>(row.integer(2)?.to_string(), "an etag")?,
-        card: from_json(&row.text(4)?, "a contact card")?,
+        id: row.parsed(1)?,
+        etag: etag(row.integer(2)?)?,
+        card: row.json(4)?,
         updated_at: row.timestamp(5)?,
     })
-}
-
-fn name_key(row: &Row) -> Result<Vec<String>, DatabaseError> {
-    Ok(vec![row.text(3)?, row.integer(0)?.to_string()])
 }
 
 fn after(cursor: Option<&Cursor>) -> Option<(String, i64)> {
@@ -54,7 +53,7 @@ fn card_params(card: &ContactCard, updated_at: Timestamp) -> Result<Vec<Value>, 
     let name = &card.name;
     Ok(vec![
         Value::from(name.display.as_str()),
-        Value::from(json(card)?),
+        Value::from(serde_json::to_string(card)?),
         Value::from(updated_at),
         Value::from(joined([
             Some(name.display.clone()),
@@ -135,7 +134,7 @@ impl SqlContacts<'_> {
                 vec![Value::from(account.as_str()), Value::from(id.as_str())],
             )
             .await?;
-        Ok(contact(&first(rows).ok_or(ContactsError::NotFound)?)?)
+        Ok(contact(rows.first().ok_or(ContactsError::NotFound)?)?)
     }
 
     async fn check_groups(
@@ -159,7 +158,7 @@ impl SqlContacts<'_> {
                 ],
             )
             .await?;
-        let found = first(rows).map_or(Ok(0), |row| row.integer(0))?;
+        let found = rows.first().map_or(Ok(0), |row| row.integer(0))?;
         if usize::try_from(found).ok() == Some(wanted.len()) {
             Ok(())
         } else {
@@ -219,7 +218,7 @@ impl SqlContacts<'_> {
         self.sql.batch(batch).await.map_err(grouped)?;
         Ok(Contact {
             id: id.clone(),
-            etag: stored::<ETag>("1".to_owned(), "an etag")?,
+            etag: etag(1)?,
             card,
             updated_at: now,
         })
@@ -272,7 +271,7 @@ impl SqlContacts<'_> {
         }
         Ok(Contact {
             id: id.clone(),
-            etag: stored::<ETag>(next.to_string(), "an etag")?,
+            etag: etag(next)?,
             card,
             updated_at: now,
         })
@@ -334,8 +333,8 @@ impl SqlContacts<'_> {
             .iter()
             .map(|row| {
                 Ok(Group {
-                    id: stored(row.text(0)?, "a group id")?,
-                    name: stored(row.text(1)?, "a group name")?,
+                    id: row.parsed(0)?,
+                    name: row.parsed(1)?,
                 })
             })
             .collect::<Result<_, DatabaseError>>()?)
@@ -404,7 +403,7 @@ impl SqlContacts<'_> {
             .query(statements.members, group())
             .await?
             .iter()
-            .map(|row| stored(row.text(0)?, "a contact id"))
+            .map(|row| row.parsed(0))
             .collect::<Result<_, DatabaseError>>()?;
         let mut leaving = group();
         leaving.push(Value::from(now));
@@ -438,7 +437,7 @@ impl SqlContacts<'_> {
             seq,
             i64::from(limit.get()) + 1,
         )
-        .map_err(search_failed)?;
+        .map_err(BackendError::new)?;
         let statement = (self.sql.statements().search)(&plan);
         let rows = self.sql.query_statement(statement).await?;
         Ok(cursor::page(

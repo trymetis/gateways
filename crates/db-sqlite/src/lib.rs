@@ -98,29 +98,27 @@ impl SqliteDatabase {
         let pool = Arc::clone(&self.pool);
         tokio::task::spawn_blocking(move || work(&mut *pool.writer()?))
             .await
-            .map_err(|error| failure(SqliteError::Stopped(error)))?
+            .map_err(SqliteError::Stopped)?
     }
 }
 
 impl Pool {
     fn writer(&self) -> Result<MutexGuard<'_, Connection>, DatabaseError> {
-        self.writer
-            .lock()
-            .map_err(|_| failure(SqliteError::Poisoned))
+        self.writer.lock().map_err(|_| SqliteError::Poisoned.into())
     }
 
     fn take_reader(&self) -> Result<Connection, DatabaseError> {
         self.readers
             .lock()
-            .map_err(|_| failure(SqliteError::Poisoned))?
+            .map_err(|_| SqliteError::Poisoned)?
             .pop()
-            .ok_or_else(|| failure(SqliteError::NoReader))
+            .ok_or_else(|| SqliteError::NoReader.into())
     }
 
     fn return_reader(&self, reader: Connection) -> Result<(), DatabaseError> {
         self.readers
             .lock()
-            .map_err(|_| failure(SqliteError::Poisoned))?
+            .map_err(|_| SqliteError::Poisoned)?
             .push(reader);
         Ok(())
     }
@@ -136,7 +134,7 @@ impl Database for SqliteDatabase {
         let permit = Arc::clone(&self.pool.free)
             .acquire_owned()
             .await
-            .map_err(|_| failure(SqliteError::NoReader))?;
+            .map_err(|_| SqliteError::NoReader)?;
         let pool = Arc::clone(&self.pool);
         tokio::task::spawn_blocking(move || {
             let reader = pool.take_reader()?;
@@ -149,7 +147,7 @@ impl Database for SqliteDatabase {
             }
         })
         .await
-        .map_err(|error| failure(SqliteError::Stopped(error)))?
+        .map_err(SqliteError::Stopped)?
     }
 
     async fn execute(&self, statement: Statement) -> Result<u64, DatabaseError> {
@@ -209,7 +207,7 @@ fn changed(connection: &Connection, statement: &Statement) -> Result<u64, Databa
         .map_err(database_error)?
         .execute(params_from_iter(statement.params.iter().map(to_sqlite)))
         .map_err(database_error)?;
-    u64::try_from(count).map_err(|_| failure(SqliteError::Count))
+    u64::try_from(count).map_err(|_| SqliteError::Count.into())
 }
 
 fn to_sqlite(value: &Value) -> SqliteValue {
@@ -256,10 +254,12 @@ fn database_error(error: rusqlite::Error) -> DatabaseError {
             tracing::debug!(error = %Chain(&error), "the database was busy");
             DatabaseError::Busy
         }
-        _ => failure(SqliteError::Sqlite(error)),
+        _ => SqliteError::Sqlite(error).into(),
     }
 }
 
-fn failure(error: SqliteError) -> DatabaseError {
-    DatabaseError::Backend(BackendError::new(error))
+impl From<SqliteError> for DatabaseError {
+    fn from(error: SqliteError) -> Self {
+        Self::Backend(BackendError::new(error))
+    }
 }

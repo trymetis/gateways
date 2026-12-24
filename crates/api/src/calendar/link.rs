@@ -18,7 +18,7 @@ use super::ics::{self, Part};
 use super::{drained, store_limit};
 use crate::auth::Account;
 use crate::error::{ApiError, ErrorBody};
-use crate::extract::{Segments, checked};
+use crate::extract::{Segments, parsed};
 use crate::gateway::Gateway;
 use crate::token;
 
@@ -40,7 +40,7 @@ fn fresh(gateway: &Gateway, group: Option<Slug>) -> Result<CalendarLink, ApiErro
     let secret = token::random(gateway.platform.as_ref(), token::CALENDAR_LINK_PREFIX)?;
     Ok(CalendarLink {
         group,
-        secret: checked("link", secret)?,
+        secret: parsed("link", &secret)?,
     })
 }
 
@@ -320,7 +320,7 @@ pub async fn linked_calendar(
 ) -> Result<Response, ApiError> {
     let secret = file
         .strip_suffix(EXTENSION)
-        .and_then(|secret| LinkSecret::try_from(secret.to_owned()).ok())
+        .and_then(|secret| secret.parse().ok())
         .ok_or_else(no_link)?;
     let (account, group) = store.linked(&secret).await?.ok_or_else(no_link)?;
     let owner = owner(&gateway, &account).await?;

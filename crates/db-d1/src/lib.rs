@@ -100,9 +100,7 @@ fn to_js(value: &Value) -> Result<JsValue, DatabaseError> {
 }
 
 fn row(value: JsValue) -> Result<Row, DatabaseError> {
-    let cells = value
-        .dyn_into::<Array>()
-        .map_err(|_| failure(D1Error::Row))?;
+    let cells = value.dyn_into::<Array>().map_err(|_| D1Error::Row)?;
     cells
         .iter()
         .map(|cell| from_js(&cell))
@@ -133,12 +131,12 @@ fn from_js(value: &JsValue) -> Result<Value, DatabaseError> {
                 byte.as_f64()
                     .and_then(integer)
                     .and_then(|byte| u8::try_from(byte).ok())
-                    .ok_or_else(|| failure(D1Error::Column))
+                    .ok_or_else(|| D1Error::Column.into())
             })
             .collect::<Result<Vec<_>, _>>()
             .map(Value::Blob);
     }
-    Err(failure(D1Error::Column))
+    Err(D1Error::Column.into())
 }
 
 #[expect(
@@ -156,7 +154,7 @@ fn number(value: i64) -> Result<f64, DatabaseError> {
     if (-EXACT..=EXACT).contains(&value) {
         Ok(value as f64)
     } else {
-        Err(failure(D1Error::Integer(value)))
+        Err(D1Error::Integer(value).into())
     }
 }
 
@@ -175,7 +173,7 @@ fn changes(result: &D1Result) -> Result<u64, DatabaseError> {
         .map_err(|error| database_error(&error))?
         .and_then(|meta| meta.changes)
         .and_then(|changes| u64::try_from(changes).ok())
-        .ok_or_else(|| failure(D1Error::Count))
+        .ok_or_else(|| D1Error::Count.into())
 }
 
 fn database_error(error: &worker::Error) -> DatabaseError {
@@ -184,12 +182,14 @@ fn database_error(error: &worker::Error) -> DatabaseError {
         tracing::debug!(error = text, "a statement met a constraint");
         constraint
     } else {
-        failure(D1Error::D1(text))
+        D1Error::D1(text).into()
     }
 }
 
-fn failure(error: D1Error) -> DatabaseError {
-    DatabaseError::Backend(BackendError::new(error))
+impl From<D1Error> for DatabaseError {
+    fn from(error: D1Error) -> Self {
+        Self::Backend(BackendError::new(error))
+    }
 }
 
 #[cfg(test)]

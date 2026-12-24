@@ -1,5 +1,5 @@
 use futures_executor::block_on;
-use metis_gateway_contract::calendar::{Calendar, CalendarLink, LinkSecret};
+use metis_gateway_contract::calendar::{Calendar, CalendarLink};
 use serde_json::json;
 use utoipa::OpenApi;
 
@@ -158,7 +158,7 @@ fn the_router_serves_every_route() {
     let (account, _) = signed_in_account(&fakes);
     let link = CalendarLink {
         group: None,
-        secret: LinkSecret::try_from("mgl_kiln".to_owned()).unwrap(),
+        secret: "mgl_kiln".parse().unwrap(),
     };
     block_on(fakes.calendar.create_link(&account, link)).unwrap();
     let unserved: Vec<&(&str, &str)> = ROUTES

@@ -116,10 +116,6 @@ fn equals(field: Field, value: impl Into<Value>) -> Condition {
     }
 }
 
-const fn flag(field: Field, set: bool) -> Condition {
-    Condition::Flag { field, set }
-}
-
 pub fn mail(
     query: &SearchQuery<MailTerm>,
     account: &str,
@@ -136,10 +132,22 @@ pub fn mail(
             MailTerm::Body(found) => text(Field::Body, found),
             MailTerm::Filename(found) => text(Field::Filenames, found),
             MailTerm::Folder(folder) => equals(Field::Folder, name(*folder)),
-            MailTerm::HasAttachment => flag(Field::HasAttachments, true),
-            MailTerm::Is(MailState::Read) => flag(Field::Read, true),
-            MailTerm::Is(MailState::Unread) => flag(Field::Read, false),
-            MailTerm::Is(MailState::Starred) => flag(Field::Starred, true),
+            MailTerm::HasAttachment => Condition::Flag {
+                field: Field::HasAttachments,
+                set: true,
+            },
+            MailTerm::Is(MailState::Read) => Condition::Flag {
+                field: Field::Read,
+                set: true,
+            },
+            MailTerm::Is(MailState::Unread) => Condition::Flag {
+                field: Field::Read,
+                set: false,
+            },
+            MailTerm::Is(MailState::Starred) => Condition::Flag {
+                field: Field::Starred,
+                set: true,
+            },
             MailTerm::After(date) => Condition::AtLeast {
                 field: Field::Date,
                 value: query.end_of(*date)?,

@@ -50,7 +50,7 @@ fn zone() -> TimeZoneName {
 }
 
 fn parsed(query: &str) -> Result<Query<Probe>, SearchError> {
-    parse_search::<Probe>(query, zone()).map(SearchQuery::into_query)
+    parse_search::<Probe>(query, zone()).map(|search| search.query)
 }
 
 fn term(value: u8) -> Query<u8> {

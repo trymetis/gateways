@@ -8,8 +8,9 @@ use metis_gateway_contract::slug::Slug;
 
 use crate::cursor::{self, Start};
 use crate::database::{DatabaseError, Row, Value};
-use crate::encode::{name, parsed};
-use crate::sql::{Sql, first};
+use crate::drive::parent_of;
+use crate::encode::name;
+use crate::sql::Sql;
 
 #[derive(Debug, Clone, Copy)]
 pub struct SqlChangeLog<'a> {
@@ -30,61 +31,41 @@ fn located<L>(
 }
 
 fn locate<L>(
-    kind: &str,
-    location: Option<String>,
-    previous: Option<String>,
-    read: impl Fn(String) -> Result<L, DatabaseError>,
+    row: &Row,
+    read: impl Fn(usize) -> Result<L, DatabaseError>,
 ) -> Result<LocatedKind<L>, DatabaseError> {
-    let missing = || DatabaseError::Stored("a change location");
-    let location = read(location.ok_or_else(missing)?)?;
-    Ok(match parsed::<ChangeKind>(kind, "a change kind")? {
+    let location = read(4)?;
+    Ok(match row.parsed(3)? {
         ChangeKind::Created => LocatedKind::Created(location),
         ChangeKind::Updated => LocatedKind::Updated {
             location,
-            previous: read(previous.ok_or_else(missing)?)?,
+            previous: read(5)?,
         },
         ChangeKind::Deleted => LocatedKind::Deleted(location),
     })
 }
 
-fn parent_of(name: String) -> Result<Option<EntryId>, DatabaseError> {
-    if name.is_empty() {
-        return Ok(None);
-    }
-    id(name).map(Some)
-}
-
-fn id<T: TryFrom<String>>(value: String) -> Result<T, DatabaseError> {
-    T::try_from(value).map_err(|_| DatabaseError::Stored("an item id"))
-}
-
 fn change(row: &Row) -> Result<Change, DatabaseError> {
-    let item = row.text(2)?;
-    let kind = row.text(3)?;
-    let location = row.optional_text(4)?;
-    let previous = row.optional_text(5)?;
     let at = row.timestamp(6)?;
-    Ok(match parsed::<Resource>(&row.text(1)?, "a resource")? {
+    Ok(match row.parsed(1)? {
         Resource::Mail => Change::Mail(ItemChange {
-            id: id(item)?,
-            kind: locate(&kind, location, previous, |folder| {
-                parsed(&folder, "a folder")
-            })?,
+            id: row.parsed(2)?,
+            kind: locate(row, |column| row.parsed(column))?,
             at,
         }),
         Resource::Drive => Change::Drive(ItemChange {
-            id: id(item)?,
-            kind: locate(&kind, location, previous, parent_of)?,
+            id: row.parsed(2)?,
+            kind: locate(row, |column| parent_of(row, column))?,
             at,
         }),
         Resource::Calendar => Change::Calendar(ItemChange {
-            id: id(item)?,
-            kind: locate(&kind, location, previous, id)?,
+            id: row.parsed(2)?,
+            kind: locate(row, |column| row.parsed(column))?,
             at,
         }),
         Resource::Contacts => Change::Contacts(ItemChange {
-            id: id(item)?,
-            kind: parsed(&kind, "a change kind")?,
+            id: row.parsed(2)?,
+            kind: row.parsed(3)?,
             at,
         }),
     })
@@ -199,9 +180,7 @@ impl SqlChangeLog<'_> {
                 ],
             )
             .await?;
-        Ok(first(rows)
-            .map(|row| parsed(&row.text(0)?, "a folder"))
-            .transpose()?)
+        Ok(rows.first().map(|row| row.parsed(0)).transpose()?)
     }
 
     pub async fn purge(&self, account: &AccountId) -> Result<(), ChangeLogError> {

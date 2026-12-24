@@ -100,10 +100,6 @@ impl Outbound {
     }
 }
 
-fn now() -> String {
-    Timestamp::now().to_string()
-}
-
 pub fn outbound(kind: Outbound, email: &SentEmail) -> Value {
     let mut data = json!({
         "email_id": email.id,
@@ -131,13 +127,13 @@ pub fn outbound(kind: Outbound, email: &SentEmail) -> Value {
         Outbound::Failed => data["failed"] = json!({ "reason": FAILED_REASON }),
         Outbound::Sent | Outbound::Delivered => {}
     }
-    json!({ "type": kind.event(), "created_at": now(), "data": data })
+    json!({ "type": kind.event(), "created_at": Timestamp::now().to_string(), "data": data })
 }
 
 pub fn received(email: &ReceivedEmail) -> Value {
     json!({
         "type": "email.received",
-        "created_at": now(),
+        "created_at": Timestamp::now().to_string(),
         "data": {
             "email_id": email.id,
             "created_at": email.created_at,

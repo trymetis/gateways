@@ -3,6 +3,7 @@ use std::collections::HashMap;
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
 use metis_gateway_contract::address::EmailAddress;
+use metis_gateway_contract::backend::BackendError;
 use metis_gateway_contract::calendar::{
     Attendee, AttendeeResponse, CalendarError, CalendarLink, CalendarTerm, Color, DateTimeValue,
     Event, EventDetails, EventDraft, EventGroup, EventPatch, EventTime, EventUid, Invitee,
@@ -17,9 +18,9 @@ use metis_gateway_contract::slug::Slug;
 
 use crate::cursor::{self, Start};
 use crate::database::{DatabaseError, Row, Statement, Value};
-use crate::encode::{from_json, json, name, parsed};
+use crate::encode::name;
 use crate::search;
-use crate::sql::{Sql, first, json_list, search_failed};
+use crate::sql::{Sql, json_list};
 use crate::statements::{After, Range};
 
 const PRIMARY_NAME: &str = "Primary";
@@ -60,20 +61,16 @@ fn key(time: &EventTime, margin: SignedDuration) -> Result<i64, DatabaseError> {
     Ok(widened.as_microsecond())
 }
 
-fn stored<T: TryFrom<String>>(value: String, what: &'static str) -> Result<T, DatabaseError> {
-    T::try_from(value).map_err(|_| DatabaseError::Stored(what))
-}
-
 fn attendee(row: &Row) -> Result<(String, Attendee), DatabaseError> {
     Ok((
         row.text(0)?,
         Attendee {
             invitee: Invitee {
-                email: stored::<EmailAddress>(row.text(1)?, "an attendee address")?,
+                email: row.parsed(1)?,
                 name: row.optional_text(2)?,
                 optional: row.boolean(3)?,
             },
-            response: parsed(&row.text(4)?, "an attendee response")?,
+            response: row.parsed(4)?,
             organizer: row.boolean(5)?,
             response_at: row.optional_timestamp(6)?,
         },
@@ -81,14 +78,11 @@ fn attendee(row: &Row) -> Result<(String, Attendee), DatabaseError> {
 }
 
 fn event(row: &Row, people: Vec<Attendee>) -> Result<Event, DatabaseError> {
-    let original = row
-        .optional_text(3)?
-        .map(|original| from_json(&original, "an event time"))
-        .transpose()?;
-    let (series, occurrence) = match (row.optional_text(2)?, original) {
+    let original = row.optional_json(3)?;
+    let (series, occurrence) = match (row.optional_parsed(2)?, original) {
         (Some(series), Some(original_start)) => (
             Some(SeriesRef {
-                series: stored(series, "an event id")?,
+                series,
                 original_start,
             }),
             None,
@@ -98,30 +92,26 @@ fn event(row: &Row, people: Vec<Attendee>) -> Result<Event, DatabaseError> {
     let (organizers, attendees): (Vec<Attendee>, Vec<Attendee>) =
         people.into_iter().partition(|person| person.organizer);
     Ok(Event {
-        id: stored(row.text(1)?, "an event id")?,
+        id: row.parsed(1)?,
         details: EventDetails {
             series,
-            group: stored(
-                row.optional_text(15)?
-                    .unwrap_or_else(|| PRIMARY_GROUP.to_owned()),
-                "a group slug",
-            )?,
+            group: match row.optional_parsed(15)? {
+                Some(slug) => slug,
+                None => primary()?.slug,
+            },
             title: row.text(4)?,
             description: row.optional_text(5)?,
             location: row.optional_text(6)?,
-            start: from_json(&row.text(7)?, "an event time")?,
-            end: from_json(&row.text(8)?, "an event time")?,
-            status: parsed(&row.text(9)?, "an event status")?,
-            recurrence: from_json(&row.text(10)?, "a recurrence")?,
-            conference: row
-                .optional_text(11)?
-                .map(|text| from_json(&text, "meeting details"))
-                .transpose()?,
+            start: row.json(7)?,
+            end: row.json(8)?,
+            status: row.parsed(9)?,
+            recurrence: row.json(10)?,
+            conference: row.optional_json(11)?,
         },
         organizer: organizers.into_iter().next(),
         attendees,
         scheduling: Scheduling {
-            uid: stored(row.text(16)?, "an event's shared id")?,
+            uid: row.parsed(16)?,
             sequence: u32::try_from(row.integer(17)?)
                 .map_err(|_| DatabaseError::Stored("an event's sequence"))?,
             stamped_at: row.optional_timestamp(18)?,
@@ -153,7 +143,7 @@ fn event_params(account: &AccountId, event: &Event) -> Result<Vec<Value>, Databa
         Value::from(account.as_str()),
         Value::from(event.id.as_str()),
         Value::from(details.series.as_ref().map(|series| series.series.as_str())),
-        Value::from(original.map(json).transpose()?),
+        Value::from(original.map(serde_json::to_string).transpose()?),
         Value::from(
             original
                 .map(|time| instant(time).map(Timestamp::as_microsecond))
@@ -162,14 +152,20 @@ fn event_params(account: &AccountId, event: &Event) -> Result<Vec<Value>, Databa
         Value::from(details.title.as_str()),
         Value::from(details.description.clone()),
         Value::from(details.location.clone()),
-        Value::from(json(&details.start)?),
-        Value::from(json(&details.end)?),
+        Value::from(serde_json::to_string(&details.start)?),
+        Value::from(serde_json::to_string(&details.end)?),
         Value::from(key(&details.start, -DATE_MARGIN)?),
         Value::from(key(&details.end, DATE_MARGIN)?),
         Value::from(name(details.status)),
-        Value::from(json(&details.recurrence)?),
+        Value::from(serde_json::to_string(&details.recurrence)?),
         Value::from(!details.recurrence.is_empty()),
-        Value::from(details.conference.as_ref().map(json).transpose()?),
+        Value::from(
+            details
+                .conference
+                .as_ref()
+                .map(serde_json::to_string)
+                .transpose()?,
+        ),
         Value::from(event.created_at),
         Value::from(event.updated_at),
         Value::from(attendee_text),
@@ -246,27 +242,22 @@ fn start_key(row: &Row) -> Result<Vec<String>, DatabaseError> {
 
 fn group(row: &Row) -> Result<EventGroup, DatabaseError> {
     Ok(EventGroup {
-        slug: stored(row.text(0)?, "a group slug")?,
-        name: stored(row.text(1)?, "a group name")?,
-        color: row
-            .optional_text(2)?
-            .map(|color| stored(color, "a color"))
-            .transpose()?,
+        slug: row.parsed(0)?,
+        name: row.parsed(1)?,
+        color: row.optional_parsed(2)?,
     })
 }
 
 fn primary() -> Result<EventGroup, DatabaseError> {
     Ok(EventGroup {
-        slug: stored(PRIMARY_GROUP.to_owned(), "a group slug")?,
-        name: stored(PRIMARY_NAME.to_owned(), "a group name")?,
+        slug: PRIMARY_GROUP
+            .parse()
+            .map_err(|_| DatabaseError::Stored("a group slug"))?,
+        name: PRIMARY_NAME
+            .parse()
+            .map_err(|_| DatabaseError::Stored("a group name"))?,
         color: None,
     })
-}
-
-fn link_group(row: &Row, index: usize) -> Result<Option<Slug>, DatabaseError> {
-    row.optional_text(index)?
-        .map(|slug| stored(slug, "a group slug"))
-        .transpose()
 }
 
 fn link_params(account: &AccountId, link: &CalendarLink) -> Vec<Value> {
@@ -293,8 +284,8 @@ impl SqlCalendar<'_> {
                 vec![Value::from(account.as_str()), Value::from(slug.as_str())],
             )
             .await?;
-        match first(rows) {
-            Some(row) => Ok(group(&row)?),
+        match rows.first() {
+            Some(row) => Ok(group(row)?),
             None if EventGroup::is_primary(slug) => Ok(primary()?),
             None => Err(CalendarError::GroupNotFound),
         }
@@ -422,7 +413,7 @@ impl SqlCalendar<'_> {
                 vec![Value::from(account.as_str()), Value::from(id.as_str())],
             )
             .await?;
-        let row = first(rows).ok_or(CalendarError::NotFound)?;
+        let row = rows.into_iter().next().ok_or(CalendarError::NotFound)?;
         self.events(account, &[row])
             .await?
             .into_iter()
@@ -470,8 +461,8 @@ impl SqlCalendar<'_> {
             .iter()
             .map(|row| {
                 Ok(SeriesRef {
-                    series: stored(row.text(0)?, "an event id")?,
-                    original_start: from_json(&row.text(1)?, "an event time")?,
+                    series: row.parsed(0)?,
+                    original_start: row.json(1)?,
                 })
             })
             .collect::<Result<_, DatabaseError>>()?)
@@ -664,7 +655,7 @@ impl SqlCalendar<'_> {
             after,
             i64::from(limit.get()) + 1,
         )
-        .map_err(search_failed)?;
+        .map_err(BackendError::new)?;
         let statement = (self.sql.statements().search)(&plan);
         let rows = self.sql.query_statement(statement).await?;
         self.paged(account, rows, limit).await
@@ -764,7 +755,7 @@ impl SqlCalendar<'_> {
             .query(statements.group_events, group())
             .await?
             .iter()
-            .map(|row| stored(row.text(0)?, "an event id"))
+            .map(|row| row.parsed(0))
             .collect::<Result<_, DatabaseError>>()?;
         let mut clearing = group();
         clearing.push(Value::from(now));
@@ -793,8 +784,8 @@ impl SqlCalendar<'_> {
             .iter()
             .map(|row| {
                 Ok(CalendarLink {
-                    group: link_group(row, 0)?,
-                    secret: stored(row.text(1)?, "a calendar link")?,
+                    group: row.optional_parsed(0)?,
+                    secret: row.parsed(1)?,
                 })
             })
             .collect::<Result<_, DatabaseError>>()?)
@@ -811,10 +802,11 @@ impl SqlCalendar<'_> {
                 vec![Value::from(secret.expose())],
             )
             .await?;
-        Ok(first(rows)
+        Ok(rows
+            .first()
             .map(|row| {
-                let account = stored(row.text(0)?, "an account id")?;
-                Ok::<_, DatabaseError>((account, link_group(&row, 1)?))
+                let account = row.parsed(0)?;
+                Ok::<_, DatabaseError>((account, row.optional_parsed(1)?))
             })
             .transpose()?)
     }

@@ -26,14 +26,14 @@ pub enum HashError {
     Format,
 }
 
-fn crypto(error: &JsValue) -> BackendError {
-    BackendError::new(HashError::Crypto(format!("{error:?}")))
+impl From<JsValue> for HashError {
+    fn from(error: JsValue) -> Self {
+        Self::Crypto(format!("{error:?}"))
+    }
 }
 
-fn subtle() -> Result<SubtleCrypto, BackendError> {
-    let crypto: Crypto = Reflect::get(&global(), &JsValue::from_str("crypto"))
-        .map_err(|error| crypto(&error))?
-        .unchecked_into();
+fn subtle() -> Result<SubtleCrypto, HashError> {
+    let crypto: Crypto = Reflect::get(&global(), &JsValue::from_str("crypto"))?.unchecked_into();
     Ok(crypto.subtle())
 }
 
@@ -41,35 +41,26 @@ fn derive(
     password: Vec<u8>,
     salt: Vec<u8>,
     iterations: u32,
-) -> SendFuture<impl Future<Output = Result<Vec<u8>, BackendError>>> {
+) -> SendFuture<impl Future<Output = Result<Vec<u8>, HashError>>> {
     SendFuture::new(async move {
         let subtle = subtle()?;
         let usages = Array::of1(&JsValue::from_str("deriveBits"));
-        let imported = subtle
-            .import_key_with_str(
-                "raw",
-                &Uint8Array::from(password.as_slice()),
-                "PBKDF2",
-                false,
-                &usages,
-            )
-            .map_err(|error| crypto(&error))?;
-        let key: CryptoKey = JsFuture::from(imported)
-            .await
-            .map_err(|error| crypto(&error))?
-            .unchecked_into();
+        let imported = subtle.import_key_with_str(
+            "raw",
+            &Uint8Array::from(password.as_slice()),
+            "PBKDF2",
+            false,
+            &usages,
+        )?;
+        let key: CryptoKey = JsFuture::from(imported).await?.unchecked_into();
         let params = Pbkdf2Params::new(
             "PBKDF2",
             &JsValue::from_str("SHA-256"),
             iterations,
             &Uint8Array::from(salt.as_slice()),
         );
-        let derived = subtle
-            .derive_bits_with_object(&params, &key, HASH_BITS)
-            .map_err(|error| crypto(&error))?;
-        let bits = JsFuture::from(derived)
-            .await
-            .map_err(|error| crypto(&error))?;
+        let derived = subtle.derive_bits_with_object(&params, &key, HASH_BITS)?;
+        let bits = JsFuture::from(derived).await?;
         Ok(Uint8Array::new(&bits).to_vec())
     })
 }
@@ -118,7 +109,9 @@ impl PasswordHasher for Pbkdf2Hasher {
         let mut salt = vec![0_u8; SALT_BYTES];
         getrandom::fill(&mut salt).map_err(|error| BackendError::new(HashError::Salt(error)))?;
         let password = password.expose().as_bytes().to_vec();
-        let hash = derive(password, salt.clone(), ITERATIONS).await?;
+        let hash = derive(password, salt.clone(), ITERATIONS)
+            .await
+            .map_err(BackendError::new)?;
         Ok(PasswordHash::new(format!(
             "${ALGORITHM}$i={ITERATIONS},l={HASH_BYTES}${}${}",
             STANDARD_NO_PAD.encode(salt),
@@ -133,7 +126,9 @@ impl PasswordHasher for Pbkdf2Hasher {
     ) -> Result<bool, BackendError> {
         let stored = parse(stored.as_str()).ok_or_else(|| BackendError::new(HashError::Format))?;
         let password = password.expose().as_bytes().to_vec();
-        let hash = derive(password, stored.salt, stored.iterations).await?;
+        let hash = derive(password, stored.salt, stored.iterations)
+            .await
+            .map_err(BackendError::new)?;
         Ok(same(&hash, &stored.hash))
     }
 }

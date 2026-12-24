@@ -9,7 +9,7 @@ use metis_gateway_contract::id::AccountId;
 use metis_gateway_contract::oauth::TokenHash;
 
 use crate::database::{DatabaseError, Row, Statement, Value};
-use crate::sql::{Sql, first, one};
+use crate::sql::{Sql, one};
 
 #[derive(Clone, PartialEq, Eq, DebugCustom)]
 pub struct PasswordHash(#[debug(redact)] String);
@@ -60,34 +60,17 @@ pub struct SqlAccounts<'a> {
     pub(crate) sql: &'a Sql,
 }
 
-fn hash(hash: &TokenHash) -> Value {
-    Value::Blob(hash.bytes().to_vec())
-}
-
-fn stamp(stamp: &CredentialStamp) -> Value {
-    Value::Blob(stamp.bytes().to_vec())
-}
-
-fn account_id(row: &Row, index: usize) -> Result<AccountId, DatabaseError> {
-    AccountId::try_from(row.text(index)?).map_err(|_| DatabaseError::Stored("an account id"))
-}
-
 fn identity(row: &Row) -> Result<AccountIdentity, DatabaseError> {
     Ok(AccountIdentity {
-        id: account_id(row, 0)?,
-        name: AccountName::try_from(row.text(1)?)
-            .map_err(|_| DatabaseError::Stored("an account name"))?,
-        display_name: row
-            .optional_text(2)?
-            .map(DisplayName::try_from)
-            .transpose()
-            .map_err(|_| DatabaseError::Stored("a display name"))?,
+        id: row.parsed(0)?,
+        name: row.parsed(1)?,
+        display_name: row.optional_parsed(2)?,
     })
 }
 
 fn codes(account: &AccountId, recovery: &[TokenHash; RECOVERY_CODE_COUNT]) -> Vec<Value> {
     let mut params = vec![Value::from(account.as_str())];
-    params.extend(recovery.iter().map(hash));
+    params.extend(recovery.iter().map(Value::from));
     params
 }
 
@@ -107,7 +90,7 @@ impl SqlAccounts<'_> {
                         .as_ref()
                         .map(|password| password.hash.as_str()),
                 ),
-                stamp(&account.stamp),
+                Value::from(&account.stamp),
                 Value::from(account.created_at),
             ],
         )];
@@ -149,7 +132,7 @@ impl SqlAccounts<'_> {
                 vec![Value::from(name.as_str())],
             )
             .await?;
-        Ok(first(rows).map(|row| account_id(&row, 0)).transpose()?)
+        Ok(rows.first().map(|row| row.parsed(0)).transpose()?)
     }
 
     async fn state(&self, name: &AccountName) -> Result<(AccountId, bool), AccountsError> {
@@ -160,8 +143,8 @@ impl SqlAccounts<'_> {
                 vec![Value::from(name.as_str())],
             )
             .await?;
-        let row = first(rows).ok_or(AccountsError::NotFound)?;
-        Ok((account_id(&row, 0)?, row.boolean(1)?))
+        let row = rows.first().ok_or(AccountsError::NotFound)?;
+        Ok((row.parsed(0)?, row.boolean(1)?))
     }
 
     pub async fn credentials(
@@ -175,10 +158,11 @@ impl SqlAccounts<'_> {
                 vec![Value::from(name.as_str())],
             )
             .await?;
-        Ok(first(rows)
+        Ok(rows
+            .first()
             .map(|row| {
                 Ok::<_, DatabaseError>(Credentials {
-                    account: account_id(&row, 0)?,
+                    account: row.parsed(0)?,
                     password: row.optional_text(1)?.map(PasswordHash::new),
                     deleted: row.boolean(2)?,
                     failures: u32::try_from(row.integer(3)?)
@@ -197,7 +181,7 @@ impl SqlAccounts<'_> {
                 vec![Value::from(account.as_str())],
             )
             .await?;
-        let row = first(rows).ok_or(AccountsError::NotFound)?;
+        let row = rows.first().ok_or(AccountsError::NotFound)?;
         Ok(u32::try_from(row.integer(0)?).map_err(|_| DatabaseError::Stored("a failure count"))?)
     }
 
@@ -238,22 +222,25 @@ impl SqlAccounts<'_> {
         let mut set_params = vec![
             id.clone(),
             Value::from(password.hash.as_str()),
-            stamp(&new_stamp),
-            hash(&secret_hash),
+            Value::from(&new_stamp),
+            Value::from(&secret_hash),
         ];
         if matches!(secret, Secret::Link(_)) {
             set_params.push(Value::from(now));
         }
         let mut add_params = codes(account, &password.recovery);
-        add_params.push(stamp(&new_stamp));
+        add_params.push(Value::from(&new_stamp));
         let batch = vec![
             Statement::new(set, set_params),
             Statement::new(
                 statements.clear_codes_after,
-                vec![id.clone(), stamp(&new_stamp)],
+                vec![id.clone(), Value::from(&new_stamp)],
             ),
             Statement::new(statements.add_codes_after, add_params),
-            Statement::new(statements.clear_links_after, vec![id, stamp(&new_stamp)]),
+            Statement::new(
+                statements.clear_links_after,
+                vec![id, Value::from(&new_stamp)],
+            ),
         ];
         let changed = self.sql.batch(batch).await?;
         Ok(one(&changed, 0))
@@ -271,7 +258,7 @@ impl SqlAccounts<'_> {
                 self.sql.statements().accounts.add_link,
                 vec![
                     Value::from(name.as_str()),
-                    hash(&link),
+                    Value::from(&link),
                     Value::from(expires_at),
                 ],
             )
@@ -294,11 +281,11 @@ impl SqlAccounts<'_> {
             .sql
             .query(
                 self.sql.statements().accounts.delete,
-                vec![Value::from(name.as_str()), stamp(&new_stamp)],
+                vec![Value::from(name.as_str()), Value::from(&new_stamp)],
             )
             .await?;
-        if let Some(row) = first(rows) {
-            return Ok(account_id(&row, 0)?);
+        if let Some(row) = rows.first() {
+            return Ok(row.parsed(0)?);
         }
         match self.state(name).await? {
             (_, true) => Err(AccountsError::Deleted),
@@ -329,11 +316,11 @@ impl SqlAccounts<'_> {
                 vec![Value::from(account.as_str())],
             )
             .await?;
-        let row = first(rows).ok_or(AccountsError::NotFound)?;
+        let row = rows.first().ok_or(AccountsError::NotFound)?;
         let stamp = <[u8; CREDENTIAL_STAMP_BYTES]>::try_from(row.blob(4)?)
             .map_err(|_| DatabaseError::Stored("a credential stamp"))?;
         Ok(AccountProfile {
-            identity: identity(&row)?,
+            identity: identity(row)?,
             avatar: row
                 .optional_blob(3)?
                 .map(|bytes| Avatar::try_from(bytes::Bytes::from(bytes)))

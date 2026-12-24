@@ -44,15 +44,17 @@ impl LocalBlobs {
     }
 }
 
-fn failure(error: std::io::Error) -> BlobError {
-    BlobError::Backend(BackendError::new(LocalError::Io(error)))
+impl From<LocalError> for BlobError {
+    fn from(error: LocalError) -> Self {
+        Self::Backend(BackendError::new(error))
+    }
 }
 
 fn missing(error: std::io::Error) -> BlobError {
     if error.kind() == ErrorKind::NotFound {
         BlobError::NotFound
     } else {
-        failure(error)
+        LocalError::Io(error).into()
     }
 }
 
@@ -62,72 +64,76 @@ fn tag(number: u32, size: u64) -> String {
 
 async fn write(path: &Path, mut body: Body, size: u64) -> Result<(), BlobError> {
     if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).await.map_err(failure)?;
+        fs::create_dir_all(parent).await.map_err(LocalError::Io)?;
     }
     let partial = path.with_extension(PARTIAL);
-    let mut file = File::create(&partial).await.map_err(failure)?;
+    let mut file = File::create(&partial).await.map_err(LocalError::Io)?;
     let mut written = 0_u64;
     while let Some(chunk) = body.next().await {
-        let chunk = chunk.map_err(|error| BlobError::Backend(BackendError::new(error)))?;
-        file.write_all(&chunk).await.map_err(failure)?;
+        let chunk = chunk.map_err(BackendError::new)?;
+        file.write_all(&chunk).await.map_err(LocalError::Io)?;
         written += u64::try_from(chunk.len()).map_err(|_| BlobError::Size {
             expected: size,
             written: u64::MAX,
         })?;
     }
-    file.flush().await.map_err(failure)?;
+    file.flush().await.map_err(LocalError::Io)?;
     drop(file);
     if written != size {
-        fs::remove_file(&partial).await.map_err(failure)?;
+        fs::remove_file(&partial).await.map_err(LocalError::Io)?;
         return Err(BlobError::Size {
             expected: size,
             written,
         });
     }
-    fs::rename(&partial, path).await.map_err(failure)
+    fs::rename(&partial, path).await.map_err(LocalError::Io)?;
+    Ok(())
 }
 
 async fn open(path: &Path) -> Result<Stored, BlobError> {
     let file = File::open(path).await.map_err(missing)?;
-    let size = file.metadata().await.map_err(failure)?.len();
+    let size = file.metadata().await.map_err(LocalError::Io)?.len();
     let body: Body = Box::pin(ReaderStream::new(file).map(|chunk| chunk.map_err(BodyError::new)));
     Ok(Stored { body, size })
 }
 
 fn absent(removed: std::io::Result<()>) -> Result<(), BlobError> {
     match removed {
-        Err(error) if error.kind() != ErrorKind::NotFound => Err(failure(error)),
+        Err(error) if error.kind() != ErrorKind::NotFound => Err(LocalError::Io(error).into()),
         _ => Ok(()),
     }
 }
 
 async fn join(directory: &Path, path: &Path, completed: &[CompletedPart]) -> Result<(), BlobError> {
     if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).await.map_err(failure)?;
+        fs::create_dir_all(parent).await.map_err(LocalError::Io)?;
     }
     let partial = path.with_extension(PARTIAL);
-    let mut joined = File::create(&partial).await.map_err(failure)?;
+    let mut joined = File::create(&partial).await.map_err(LocalError::Io)?;
     for part in ordered(completed)? {
         let piece = directory.join(part.number.to_string());
         let mut file = File::open(&piece).await.map_err(|error| {
             if error.kind() == ErrorKind::NotFound {
                 BlobError::PartsIncomplete
             } else {
-                failure(error)
+                LocalError::Io(error).into()
             }
         })?;
-        let size = file.metadata().await.map_err(failure)?.len();
+        let size = file.metadata().await.map_err(LocalError::Io)?.len();
         if tag(part.number, size) != part.etag {
             return Err(BlobError::PartsIncomplete);
         }
         tokio::io::copy(&mut file, &mut joined)
             .await
-            .map_err(failure)?;
+            .map_err(LocalError::Io)?;
     }
-    joined.flush().await.map_err(failure)?;
+    joined.flush().await.map_err(LocalError::Io)?;
     drop(joined);
-    fs::rename(&partial, path).await.map_err(failure)?;
-    fs::remove_dir_all(directory).await.map_err(failure)
+    fs::rename(&partial, path).await.map_err(LocalError::Io)?;
+    fs::remove_dir_all(directory)
+        .await
+        .map_err(LocalError::Io)?;
+    Ok(())
 }
 
 #[async_trait]
@@ -161,7 +167,11 @@ impl BlobStore for LocalBlobs {
 
     async fn start_parts(&self, key: &BlobKey) -> Result<PartsId, BlobError> {
         let created = fs::create_dir_all(self.uploads(key)).await;
-        logged("start parts", key, created.map_err(failure))?;
+        logged(
+            "start parts",
+            key,
+            created.map_err(|error| LocalError::Io(error).into()),
+        )?;
         Ok(PartsId::new(key.as_str().to_owned()))
     }
 
@@ -174,7 +184,7 @@ impl BlobStore for LocalBlobs {
         size: u64,
     ) -> Result<String, BlobError> {
         let directory = self.uploads(key);
-        if !fs::try_exists(&directory).await.map_err(failure)? {
+        if !fs::try_exists(&directory).await.map_err(LocalError::Io)? {
             return Err(BlobError::NotFound);
         }
         let written = write(&directory.join(number.to_string()), body, size).await;
