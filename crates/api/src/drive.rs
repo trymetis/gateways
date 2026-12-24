@@ -414,7 +414,7 @@ pub async fn empty_trash(
     State(store): State<Arc<dyn Drive>>,
     Account(account): Account,
 ) -> Result<StatusCode, ApiError> {
-    store.empty_trash(&account).await?;
+    store.empty_trash(&account, None).await?;
     tracing::info!(account = %account, "a drive's trash was emptied");
     Ok(StatusCode::NO_CONTENT)
 }

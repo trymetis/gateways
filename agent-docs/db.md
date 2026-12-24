@@ -33,6 +33,7 @@ The crates, how a gateway picks them and the traits it implements with these vie
   - A calendar event's group does not cascade, because deleting a group returns its events to `primary` first.
   - A root drive entry's `parent` is `NULL`, so its unique name index is on `coalesce(parent, '')`, and the statements read and bind the root as `''`.
   - A trashed entry's `parent` is `NULL` too, so its folder can be deleted without it. `trashed_from` keeps the folder's id without a reference, and `trashed_path` the names above it; what it holds keeps its `parent` and shares its `trashed_at`.
+  - Emptying old trash deletes only rows that are still in the trash and old enough inside its own batch, then asks what is left, so an entry or message taken out meanwhile keeps its row and its blob.
   - A blob key belongs to one `drive_files` row, so two requests completing one upload cannot store the file twice.
 - **A component is migrated together with the ones its tables reference**: every component needs `Accounts`, and `Subscriptions` needs `OAuth`.
 - **An account's purge runs each resource's purge before the account row is deleted**, so its blobs are listed while their rows exist.

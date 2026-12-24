@@ -1397,6 +1397,30 @@ impl Mail for FakeMail {
         }))
     }
 
+    async fn empty_trash(
+        &self,
+        account: &AccountId,
+        before: Timestamp,
+    ) -> Result<Vec<MessageFolder>, MailError> {
+        Ok(self.with(|state| {
+            let (gone, kept) = std::mem::take(&mut state.messages)
+                .into_iter()
+                .partition::<Vec<_>, _>(|stored| {
+                    let placement = &stored.placement;
+                    &stored.account == account
+                        && matches!(placement.folder, Folder::Trash | Folder::Spam)
+                        && placement.received_at.is_some_and(|at| at < before)
+                });
+            state.messages = kept;
+            gone.into_iter()
+                .map(|stored| MessageFolder {
+                    id: stored.id,
+                    folder: stored.placement.folder,
+                })
+                .collect()
+        }))
+    }
+
     async fn delete(
         &self,
         account: &AccountId,
@@ -2306,9 +2330,16 @@ impl Drive for FakeDrive {
         })
     }
 
-    async fn empty_trash(&self, account: &AccountId) -> Result<(), DriveError> {
+    async fn empty_trash(
+        &self,
+        account: &AccountId,
+        before: Option<Timestamp>,
+    ) -> Result<(), DriveError> {
         self.with(|entries| {
-            entries.retain(|(owner, entry)| owner != account || entry.trashed_at.is_none());
+            entries.retain(|(owner, entry)| {
+                let old = |at| before.is_none_or(|before| at < before);
+                owner != account || !entry.trashed_at.is_some_and(old)
+            });
         });
         Ok(())
     }
@@ -2380,6 +2411,7 @@ pub fn settings() -> Settings {
         token_key: TokenKey::new([7; 32]),
         signing_keys: SigningKeys::new(vec![SEED]).unwrap(),
         max_body_bytes: 65_536,
+        trash_lifetime: None,
     }
 }
 

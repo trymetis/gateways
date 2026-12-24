@@ -37,6 +37,8 @@ The crates it assembles are in [architecture.md](architecture.md), the stores it
   - The SES message id is the provider id: the object is read only when `api`'s `unstored` finds a recipient account that does not yet hold it, and deleted once stored, or at once when no recipient is claimed or all hold it.
   - A message whose spam, virus or DMARC verdict is `FAIL` goes to Spam.
 - **Sending events `Send`, `Delivery`, `DeliveryDelay`, `Bounce`, `Reject` and `Rendering Failure` update the Sent message's delivery**; `Complaint` and the rest are ignored, as is an event without the tag; an event for a message not stored yet waits for it.
+- **An AWS schedule that invokes the function once a day empties old trash** (`api`'s `sweep`), from EventBridge Scheduler or an EventBridge rule: both send a `Scheduled Event`. The deployment creates the schedule; without one `GATEWAY_EMPTY_TRASH_DAYS` does nothing.
+  - A run Lambda cuts short leaves the rest to the next one, and an account that fails makes the invocation fail, so Lambda retries it.
 - **Work deferred during an event runs before the function returns**, because Lambda freezes the environment once it answers.
 
 ## How it works

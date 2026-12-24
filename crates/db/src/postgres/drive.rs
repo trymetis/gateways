@@ -86,14 +86,18 @@ pub const STATEMENTS: DriveStatements = DriveStatements {
         ORDER BY tree.depth, e.seq",
     add_reference: "UPDATE drive_files SET refs = refs + $3 WHERE account = $1 AND id = $2",
     file: "SELECT blob_key FROM drive_files WHERE account = $1 AND id = $2",
-    file_references:
-        "SELECT id, blob_key, refs FROM drive_files
+    file_keys_of: "SELECT id, blob_key FROM drive_files
         WHERE account = $1 AND id IN (SELECT value FROM jsonb_array_elements_text($2::text::jsonb))",
-    delete_entries:
-        "DELETE FROM drive_entries
+    delete_entries: "DELETE FROM drive_entries
+        WHERE account = $1 AND id IN (SELECT value FROM jsonb_array_elements_text($2::text::jsonb))
+            AND ($3::bigint IS NULL OR trashed_at < $3)",
+    count_references: "UPDATE drive_files SET refs = (
+            SELECT count(*) FROM drive_entries
+            WHERE drive_entries.account = $1 AND drive_entries.file = drive_files.id
+        )
         WHERE account = $1 AND id IN (SELECT value FROM jsonb_array_elements_text($2::text::jsonb))",
-    drop_references: "UPDATE drive_files SET refs = refs - $3 WHERE account = $1 AND id = $2",
-    delete_file: "DELETE FROM drive_files WHERE account = $1 AND id = $2",
+    delete_unused_files: "DELETE FROM drive_files
+        WHERE account = $1 AND id IN (SELECT value FROM jsonb_array_elements_text($2::text::jsonb)) AND refs = 0",
     insert_upload: "INSERT INTO drive_uploads (account, id, parent, name, size, media_type,
             blob_key, parts_id, part_size, part_count, created_at)
         VALUES ($1, $2, nullif($3::text, ''), $4, $5, $6, $7, $8, $9, $10, $11)",

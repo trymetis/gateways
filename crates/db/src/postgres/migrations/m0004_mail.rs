@@ -12,6 +12,7 @@ pub const MIGRATION: Migration = Migration::new(
             thread TEXT NOT NULL,
             thread_key TEXT,
             folder TEXT NOT NULL,
+            filed_at BIGINT NOT NULL,
             sender TEXT NOT NULL,
             recipients TEXT NOT NULL,
             subject TEXT NOT NULL,
@@ -43,6 +44,7 @@ pub const MIGRATION: Migration = Migration::new(
             UNIQUE (account, id)
         )",
         "CREATE INDEX messages_folder ON messages (account, folder, date, seq)",
+        "CREATE INDEX messages_filed ON messages (account, folder, filed_at)",
         "CREATE INDEX messages_unread ON messages (account, folder) WHERE read = 0",
         "CREATE INDEX messages_thread ON messages (account, thread)",
         "CREATE INDEX messages_thread_key ON messages (account, thread_key)",

@@ -24,6 +24,7 @@ mod router;
 mod session;
 mod settings;
 mod subscription;
+mod sweep;
 mod token;
 mod wire;
 
@@ -37,4 +38,5 @@ pub use pages::{
 };
 pub use router::build_router;
 pub use settings::{PublicUrl, Settings, SettingsError, SigningKeys, TokenKey};
+pub use sweep::{SweepError, sweep};
 pub use token::{admin_key_sha256, hash as hash_token};

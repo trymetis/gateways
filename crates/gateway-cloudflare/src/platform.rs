@@ -1,5 +1,4 @@
 use std::pin::pin;
-use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -10,8 +9,11 @@ use metis_gateway_contract::platform::{
     OutboundRequest, OutboundResponse, Platform, PlatformError, Task,
 };
 use worker::js_sys::Uint8Array;
-use worker::send::SendFuture;
-use worker::{AbortController, Context, Date, Delay, Fetch, Headers, Method, Request, RequestInit};
+use worker::send::{SendFuture, SendWrapper};
+use worker::{
+    AbortController, Context, Date, Delay, Fetch, Headers, Method, Request, RequestInit,
+    ScheduleContext,
+};
 
 #[derive(Debug, thiserror::Error)]
 pub enum FetchError {
@@ -23,14 +25,20 @@ fn unreachable(error: &worker::Error) -> PlatformError {
     PlatformError::Unreachable(BackendError::new(FetchError::Worker(error.to_string())))
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug)]
+pub enum Lifetime {
+    Event(Context),
+    Schedule(SendWrapper<ScheduleContext>),
+}
+
+#[derive(Debug)]
 pub struct WorkerPlatform {
-    context: Arc<Context>,
+    lifetime: Lifetime,
 }
 
 impl WorkerPlatform {
-    pub const fn new(context: Arc<Context>) -> Self {
-        Self { context }
+    pub const fn new(lifetime: Lifetime) -> Self {
+        Self { lifetime }
     }
 }
 
@@ -86,6 +94,9 @@ impl Platform for WorkerPlatform {
     }
 
     fn defer(&self, task: Task) {
-        self.context.wait_until(task);
+        match &self.lifetime {
+            Lifetime::Event(context) => context.wait_until(task),
+            Lifetime::Schedule(context) => context.0.wait_until(task),
+        }
     }
 }

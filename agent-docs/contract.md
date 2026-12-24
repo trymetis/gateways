@@ -77,6 +77,10 @@ Workspace rules are in [AGENTS.md](../AGENTS.md), the crates in [architecture.md
 
 ### Mail
 
+- **`GATEWAY_EMPTY_TRASH_DAYS` deletes for good, once a day, what has been in Trash, Spam or the drive's trash longer than that many days**; without it nothing is deleted by itself.
+  - The days count from when a message or entry was put there, not from its date, and moving it out and back starts them again.
+  - It deletes as a client would: a received or sent message leaves its marker in the conversation, and the change log records it as `deleted`.
+  - A deleted account is left alone, because its data stays until it is purged.
 - **`DELETE` on a message moves it to trash, or deletes it for good when it is already in trash.** `POST /v2/mail/messages/delete` does the same for many ids in one call.
 - **A call for many messages, `messages/batch` or `messages/delete`, changes the ones that exist and answers `200` with `{ "missing": [ids] }`**, the ids that do not; a call for one message that does not exist answers `404`.
 - **`POST /v2/mail/messages/{id}/restore` moves a message in Trash back to the folder it left, and any other message to the inbox**, and answers the folder, because only the gateway knows where the message was.
@@ -324,4 +328,4 @@ Workspace rules are in [AGENTS.md](../AGENTS.md), the crates in [architecture.md
 - **Changes are recorded by the gateway as it makes them**, so an edit made outside the gateway, such as to a store's files by hand, reaches no change feed or notification.
 - **`/account/password` is the only page that changes a password.** A user changes a password, known or forgotten, by spending a recovery code on it or with a new link from the admin.
 - **A client token never reads account data.** Reading or changing mail, drive, calendar or contacts always takes that account's own token, so a client secret alone opens no account.
-- **Nothing runs on a timer.** Expiry is checked when a link, code, token or subscription is used, expired rows stay stored, and a deleted account keeps its data until the admin purges it.
+- **Only emptying old trash runs on a timer.** Expiry is checked when a link, code, token or subscription is used, expired rows stay stored, and a deleted account keeps its data until the admin purges it.

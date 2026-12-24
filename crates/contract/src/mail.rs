@@ -392,6 +392,11 @@ pub trait Mail: Send + Sync {
         ids: &MessageIds,
         folder: Folder,
     ) -> Result<Vec<MessageFolder>, MailError>;
+    async fn empty_trash(
+        &self,
+        account: &AccountId,
+        before: Timestamp,
+    ) -> Result<Vec<MessageFolder>, MailError>;
     async fn delete(
         &self,
         account: &AccountId,

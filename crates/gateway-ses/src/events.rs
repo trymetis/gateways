@@ -12,7 +12,9 @@ use lambda_http::request::LambdaRequest;
 use lambda_runtime::{
     FunctionResponse, LambdaEvent, MetadataPrelude, Service as _, StreamResponse,
 };
-use metis_gateway_api::{Gateway, Incoming, IngestError, Verdict, ingest, unstored};
+use metis_gateway_api::{
+    Gateway, Incoming, IngestError, SweepError, Verdict, ingest, sweep, unstored,
+};
 use metis_gateway_contract::address::EmailAddress;
 use metis_gateway_contract::backend::{BackendError, Chain};
 use metis_gateway_contract::id::{AccountId, IdError};
@@ -22,6 +24,8 @@ use serde_json::Value;
 
 use crate::platform::LambdaPlatform;
 
+const SCHEDULE_TYPE: &str = "Scheduled Event";
+const SCHEDULE_SOURCES: [&str; 2] = ["aws.scheduler", "aws.events"];
 const SES_SOURCE: &str = "aws:ses";
 const SNS_SOURCE: &str = "aws:sns";
 const ACCOUNT_TAG: &str = "account";
@@ -29,6 +33,8 @@ const FAILED: &str = "FAIL";
 
 #[derive(Debug, thiserror::Error)]
 pub enum EventError {
+    #[error(transparent)]
+    Sweep(SweepError),
     #[error("the event cannot be read: {0}")]
     Shape(#[from] serde_json::Error),
     #[error("the received message cannot be read from S3")]
@@ -231,6 +237,12 @@ fn source(payload: &Value) -> Option<&str> {
         .as_str()
 }
 
+fn is_schedule(payload: &Value) -> bool {
+    let text = |name: &str| payload.get(name).and_then(Value::as_str);
+    text("detail-type") == Some(SCHEDULE_TYPE)
+        && text("source").is_some_and(|source| SCHEDULE_SOURCES.contains(&source))
+}
+
 #[derive(Clone, DebugCustom)]
 pub struct Events {
     #[debug(skip)]
@@ -295,6 +307,10 @@ impl Events {
                 .delivered(event.payload)
                 .await
                 .map(|()| FunctionResponse::BufferedResponse(Value::Null)),
+            _ if is_schedule(&event.payload) => sweep(&self.gateway)
+                .await
+                .map(|()| FunctionResponse::BufferedResponse(Value::Null))
+                .map_err(EventError::Sweep),
             _ => {
                 let request: LambdaRequest = serde_json::from_value(event.payload)?;
                 let request: lambda_http::Request = request.into();
@@ -412,3 +428,6 @@ impl Events {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests;

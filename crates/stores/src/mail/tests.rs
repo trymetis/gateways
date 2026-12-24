@@ -642,3 +642,64 @@ async fn a_delivery_event_for_a_purged_account_is_dropped() {
         .unwrap();
     assert_eq!((found, studio.rows("pending_deliveries").await), (None, 0));
 }
+
+#[tokio::test]
+async fn a_message_is_emptied_by_the_time_it_was_put_away() {
+    let studio = Studio::open().await;
+    let mail = mail(&studio, studio.blobs.clone());
+    let mut stored = Vec::new();
+    for (number, folder) in [(1, Folder::Trash), (2, Folder::Spam), (3, Folder::Inbox)] {
+        let old = placed(folder, Some("2025-01-01T12:00:00Z"));
+        let raw = reply(number, "Noon works.");
+        stored.push(mail.store(&account(), raw, old, None).await.unwrap());
+    }
+    let empty = async |before: &str| {
+        let before = before.parse().unwrap();
+        let gone = mail.empty_trash(&account(), before).await.unwrap();
+        gone.into_iter().map(|gone| gone.id).collect::<Vec<_>>()
+    };
+    let moved = async |message: &MessageId, folder, at: &str| {
+        let ids = MessageIds::try_from(vec![message.clone()]).unwrap();
+        let sql = studio.sql.mail();
+        sql.move_to(&account(), &ids, folder, at.parse().unwrap())
+            .await
+            .unwrap();
+    };
+    assert_eq!(empty(NOW).await, []);
+    moved(&stored[0], Folder::Trash, "2026-03-09T12:00:00Z").await;
+    moved(&stored[1], Folder::Trash, "2026-03-09T12:00:00Z").await;
+    moved(&stored[2], Folder::Trash, "2026-03-08T12:00:00Z").await;
+    assert_eq!(empty("2026-03-08T00:00:00Z").await, stored[..1]);
+    assert_eq!(stored_markers(&studio).await, 1);
+    assert_eq!(empty("2026-03-09T00:00:00Z").await, stored[2..]);
+    assert_eq!((studio.rows("messages").await, studio.files()), (1, 1));
+}
+
+#[tokio::test]
+async fn a_message_taken_out_as_the_trash_is_emptied_is_kept_whole() {
+    let studio = Studio::open().await;
+    let mail = mail(&studio, studio.blobs.clone());
+    let mut stored = Vec::new();
+    for number in 0..2 {
+        let raw = reply(number, "Noon works.");
+        let arrived = placed(Folder::Trash, Some(NOW));
+        stored.push(mail.store(&account(), raw, arrived, None).await.unwrap());
+    }
+    let meddled = StoredMail::new(
+        studio.interrupted(&format!(
+            "UPDATE messages SET folder = 'inbox' WHERE id = '{}'",
+            stored[0]
+        )),
+        studio.blobs.clone(),
+        studio.platform.clone(),
+        Arc::new(Post),
+    );
+    let before = "2026-03-05T00:00:00Z".parse().unwrap();
+    let gone = meddled.empty_trash(&account(), before).await.unwrap();
+    assert_eq!(
+        gone.into_iter().map(|gone| gone.id).collect::<Vec<_>>(),
+        stored[1..]
+    );
+    assert!(mail.raw(&account(), &stored[0]).await.is_ok());
+    assert_eq!((stored_markers(&studio).await, studio.files()), (1, 1));
+}

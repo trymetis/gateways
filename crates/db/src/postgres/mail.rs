@@ -54,9 +54,10 @@ pub const STATEMENTS: MailStatements = MailStatements {
             subject, snippet, date, read, starred, has_attachments, copied, blind, reply_to, html,
             text, in_reply_to, refs, received_at, message_id_header, unsubscribe, delivery,
             header_block, raw_key, provider_id, search_from, search_to, search_cc, search_body,
-            search_filenames, delivered_to)
+            search_filenames, delivered_to, filed_at)
         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18,
-            $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33)",
+            $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33,
+            $34)",
     insert_attachment: "INSERT INTO message_attachments
             (account, message, id, position, filename, media_type, content_id, inline, size)
         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
@@ -68,20 +69,27 @@ pub const STATEMENTS: MailStatements = MailStatements {
             message_id_header = $22, unsubscribe = $23, delivery = $24, header_block = $25,
             raw_key = $26, provider_id = $27, search_from = $28, search_to = $29,
             search_cc = $30, search_body = $31, search_filenames = $32,
-            delivered_to = $33
+            delivered_to = $33,
+            filed_at = CASE WHEN folder = $5 THEN filed_at ELSE $34 END
         WHERE account = $1 AND id = $2",
     delete_attachments: "DELETE FROM message_attachments WHERE account = $1 AND message = $2",
     set_flags: "UPDATE messages SET read = coalesce($3, read), starred = coalesce($4, starred)
         WHERE account = $1 AND id IN (SELECT value FROM jsonb_array_elements_text($2::text::jsonb))",
     folders: "SELECT id, folder, raw_key, thread FROM messages
         WHERE account = $1 AND id IN (SELECT value FROM jsonb_array_elements_text($2::text::jsonb))",
-    move_to: "UPDATE messages SET folder = $3
+    expired: "SELECT id FROM messages
+        WHERE account = $1 AND folder IN ('trash', 'spam') AND filed_at < $2
+        ORDER BY filed_at, seq LIMIT $3",
+    move_to: "UPDATE messages SET folder = $3,
+            filed_at = CASE WHEN folder = $3 THEN filed_at ELSE $4::bigint END
         WHERE account = $1 AND id IN (SELECT value FROM jsonb_array_elements_text($2::text::jsonb))",
     delete_many: "DELETE FROM messages
-        WHERE account = $1 AND id IN (SELECT value FROM jsonb_array_elements_text($2::text::jsonb))",
+        WHERE account = $1 AND id IN (SELECT value FROM jsonb_array_elements_text($2::text::jsonb))
+            AND ($3::bigint IS NULL OR (folder IN ('trash', 'spam') AND filed_at < $3))",
     keep_markers: "INSERT INTO deleted_messages (account, thread, date, deleted_at)
         SELECT account, thread, date, $3 FROM (
-            SELECT account, id, thread, date, received_at, provider_id FROM messages
+            SELECT account, id, thread, date, received_at, provider_id, folder, filed_at
+            FROM messages
             WHERE account = $1 AND thread IN (
                 SELECT thread FROM messages WHERE account = $1
                     AND id IN (SELECT value FROM jsonb_array_elements_text($2::text::jsonb))
@@ -89,7 +97,8 @@ pub const STATEMENTS: MailStatements = MailStatements {
             ORDER BY id FOR UPDATE
         ) locked
         WHERE id IN (SELECT value FROM jsonb_array_elements_text($2::text::jsonb))
-            AND (received_at IS NOT NULL OR provider_id IS NOT NULL)",
+            AND (received_at IS NOT NULL OR provider_id IS NOT NULL)
+            AND ($4::bigint IS NULL OR (folder IN ('trash', 'spam') AND filed_at < $4))",
     markers: "SELECT date, deleted_at FROM deleted_messages
         WHERE account = $1 AND thread = $2 ORDER BY date, deleted_at",
     drop_markers: "DELETE FROM deleted_messages

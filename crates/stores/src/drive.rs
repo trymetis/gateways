@@ -326,11 +326,15 @@ impl Drive for StoredDrive {
             .await
     }
 
-    async fn empty_trash(&self, account: &AccountId) -> Result<(), DriveError> {
+    async fn empty_trash(
+        &self,
+        account: &AccountId,
+        before: Option<Timestamp>,
+    ) -> Result<(), DriveError> {
         while let Some(freed) = self
             .sql
             .drive()
-            .delete_trashed(account, Limit::default())
+            .delete_trashed(account, before, Limit::default())
             .await?
         {
             self.forget(freed).await?;

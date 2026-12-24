@@ -268,7 +268,11 @@ pub trait Drive: Send + Sync {
         id: &EntryId,
         place: EntryUpdate,
     ) -> Result<RestoredEntry, DriveError>;
-    async fn empty_trash(&self, account: &AccountId) -> Result<(), DriveError>;
+    async fn empty_trash(
+        &self,
+        account: &AccountId,
+        before: Option<Timestamp>,
+    ) -> Result<(), DriveError>;
     async fn download(
         &self,
         account: &AccountId,

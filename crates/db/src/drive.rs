@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use jiff::Timestamp;
 use metis_gateway_contract::body::MediaType;
@@ -15,7 +15,7 @@ use crate::cursor::{self, Start};
 use crate::database::{DatabaseError, Row, Statement, Value};
 use crate::encode::{self, name, parsed};
 use crate::search;
-use crate::sql::{Sql, count, first, json_list, search_failed, size};
+use crate::sql::{Sql, count, first, json_list, one, search_failed, size};
 
 const FILE: usize = 10;
 const NAMES_PER_ROUND: u32 = 50;
@@ -476,7 +476,7 @@ impl SqlDrive<'_> {
         account: &AccountId,
         id: &EntryId,
     ) -> Result<DeletedEntry, DriveError> {
-        let (found, freed) = self.remove(account, &[id.as_str()]).await?;
+        let (found, freed) = self.remove(account, &[id.as_str()], None).await?;
         Ok(DeletedEntry {
             entry: found.ok_or(DriveError::NotFound)?,
             freed,
@@ -486,14 +486,16 @@ impl SqlDrive<'_> {
     pub async fn delete_trashed(
         &self,
         account: &AccountId,
+        before: Option<Timestamp>,
         limit: Limit,
     ) -> Result<Option<Freed>, DriveError> {
-        let found = self.trashed(account, None, limit).await?.items;
+        let before = before.map_or(i64::MAX, Timestamp::as_microsecond);
+        let found = self.trashed_after(account, before, -1, limit).await?.items;
         if found.is_empty() {
             return Ok(None);
         }
         let ids: Vec<&str> = found.iter().map(|entry| entry.id.as_str()).collect();
-        let (_, freed) = self.remove(account, &ids).await?;
+        let (_, freed) = self.remove(account, &ids, Some(before)).await?;
         Ok(Some(freed))
     }
 
@@ -501,6 +503,7 @@ impl SqlDrive<'_> {
         &self,
         account: &AccountId,
         roots: &[&str],
+        trashed_before: Option<i64>,
     ) -> Result<(Option<Entry>, Freed), DriveError> {
         let statements = &self.sql.statements().drive;
         let rows = self
@@ -511,26 +514,18 @@ impl SqlDrive<'_> {
             )
             .await?;
         let first = rows.first().map(entry).transpose()?;
-        let mut ids = Vec::new();
-        let mut released: HashMap<String, i64> = HashMap::new();
-        for row in &rows {
-            ids.push(row.text(1)?);
-            if let Some(file) = row.optional_text(FILE)? {
-                *released.entry(file).or_default() += 1;
-            }
-        }
-        let files: Vec<String> = released.keys().cloned().collect();
-        let references = self
-            .sql
-            .query(
-                statements.file_references,
-                vec![
-                    Value::from(account.as_str()),
-                    Value::from(json_list(&files)),
-                ],
-            )
-            .await?;
+        let ids = rows
+            .iter()
+            .map(|row| row.text(1))
+            .collect::<Result<Vec<_>, _>>()?;
+        let held = rows
+            .iter()
+            .filter_map(|row| row.optional_text(FILE).transpose())
+            .collect::<Result<BTreeSet<_>, _>>()?;
+        let held: Vec<String> = held.into_iter().collect();
         let entries = || vec![Value::from(account.as_str()), Value::from(json_list(&ids))];
+        let files = || vec![Value::from(account.as_str()), Value::from(json_list(&held))];
+        let keys = self.sql.query(statements.file_keys_of, files()).await?;
         let uploads = self
             .sql
             .query(statements.folder_uploads, entries())
@@ -538,32 +533,29 @@ impl SqlDrive<'_> {
             .iter()
             .map(unfinished)
             .collect::<Result<_, _>>()?;
-        let mut batch = vec![
-            Statement::new(statements.delete_folder_uploads, entries()),
-            Statement::new(statements.delete_entries, entries()),
-        ];
+        let mut deleted = entries();
+        deleted.push(Value::from(trashed_before));
+        self.sql
+            .batch(vec![
+                Statement::new(statements.delete_folder_uploads, entries()),
+                Statement::new(statements.delete_entries, deleted),
+                Statement::new(statements.count_references, files()),
+                Statement::new(statements.delete_unused_files, files()),
+            ])
+            .await?;
+        let kept = self
+            .sql
+            .query(statements.file_keys_of, files())
+            .await?
+            .iter()
+            .map(|row| row.text(0))
+            .collect::<Result<HashSet<_>, _>>()?;
         let mut files = Vec::new();
-        for row in &references {
-            let file = row.text(0)?;
-            let dropped = released.get(&file).copied().unwrap_or(0);
-            if row.integer(2)? <= dropped {
+        for row in &keys {
+            if !kept.contains(&row.text(0)?) {
                 files.push(row.text(1)?);
-                batch.push(Statement::new(
-                    statements.delete_file,
-                    vec![Value::from(account.as_str()), Value::from(file)],
-                ));
-            } else {
-                batch.push(Statement::new(
-                    statements.drop_references,
-                    vec![
-                        Value::from(account.as_str()),
-                        Value::from(file),
-                        Value::from(dropped),
-                    ],
-                ));
             }
         }
-        self.sql.batch(batch).await?;
         Ok((first, Freed { files, uploads }))
     }
 
@@ -584,6 +576,16 @@ impl SqlDrive<'_> {
             }
             Start::Unreadable => return Ok(cursor::empty()),
         };
+        self.trashed_after(account, at, seq, limit).await
+    }
+
+    async fn trashed_after(
+        &self,
+        account: &AccountId,
+        at: i64,
+        seq: i64,
+        limit: Limit,
+    ) -> Result<Page<Entry>, DriveError> {
         let rows = self
             .sql
             .query(
@@ -668,7 +670,8 @@ impl SqlDrive<'_> {
             .iter()
             .map(unfinished)
             .collect::<Result<_, _>>()?;
-        self.sql
+        let changed = self
+            .sql
             .batch(vec![
                 Statement::new(statements.delete_folder_uploads, entries()),
                 Statement::new(
@@ -691,6 +694,9 @@ impl SqlDrive<'_> {
                 ),
             ])
             .await?;
+        if !one(&changed, 1) {
+            return Ok((self.get(account, id).await?, uploads));
+        }
         let trashed = Entry {
             parent: None,
             trashed_at: Some(now),
@@ -864,6 +870,9 @@ impl SqlDrive<'_> {
             match self.sql.batch(batch).await {
                 Err(DatabaseError::Unique) if attempt < NAME_ATTEMPTS => attempt += 1,
                 Err(error) => return Err(written(error)),
+                Ok(changed) if !one(&changed, folders.len()) && attempt < NAME_ATTEMPTS => {
+                    attempt += 1;
+                }
                 Ok(_) => {
                     return Ok(RestoredEntry {
                         entry: Entry {

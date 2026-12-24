@@ -11,7 +11,9 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
 
-use metis_gateway_api::{Gateway, Settings, SettingsError, SigningKeys, TokenKey, build_router};
+use metis_gateway_api::{
+    Gateway, Settings, SettingsError, SigningKeys, TokenKey, build_router, sweep,
+};
 use metis_gateway_config::{SettingError, exactly_one};
 use metis_gateway_contract::backend::Chain;
 use metis_gateway_contract::oauth::TokenHash;
@@ -49,6 +51,7 @@ exactly_one!(
 
 const DEFAULT_MAX_BODY_BYTES: usize = 32 * 1024 * 1024;
 
+const DAY: Duration = Duration::from_hours(24);
 const COMPONENTS: [Component; 8] = [
     Component::Accounts,
     Component::OAuth,
@@ -106,12 +109,22 @@ async fn shutdown() {
     }
 }
 
+async fn tidy(gateway: Arc<Gateway>) {
+    loop {
+        if let Err(error) = sweep(&gateway).await {
+            tracing::error!(error = %Chain(&error), "old trash was not all deleted");
+        }
+        tokio::time::sleep(DAY).await;
+    }
+}
+
 async fn run(vars: HashMap<String, String>) -> Result<(), StartError> {
     let shared = SharedSettings::from_vars(&vars)?;
     let own = ResendSettings::from_vars(&vars)?;
     let drive = DriveSettings::from_vars(&vars)?;
     let policy = shared.policy()?;
     let settings = Settings {
+        trash_lifetime: shared.trash_lifetime(),
         domain: shared.domain,
         public_url: shared.url,
         admin_key: TokenHash::new(shared.admin_key_hash.0),
@@ -166,6 +179,10 @@ async fn run(vars: HashMap<String, String>) -> Result<(), StartError> {
     let every = Duration::try_from(own.poll_every.0).unwrap_or(Duration::from_secs(300));
     tracing::info!(seconds = every.as_secs(), "the catch-up poll is running");
     tokio::spawn(inbound.clone().poll(every));
+    if gateway.settings.trash_lifetime.is_some() {
+        tracing::info!("old trash and spam are deleted once a day");
+        tokio::spawn(tidy(gateway.clone()));
+    }
     let router = build_router(gateway).merge(inbound.router());
     let listener = TcpListener::bind(own.listen)
         .await

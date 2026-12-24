@@ -25,6 +25,7 @@ The crates it assembles are in [architecture.md](architecture.md), the stores it
   - The Message-ID is the idempotency key, so a retried send within Resend's 24 hours delivers once.
   - Resend's docs leave open whether it keeps the `Message-ID` sent as a custom header, so after sending the gateway reads the email back and returns its `message_id`, and the Sent copy is stored under the one Resend delivered; when the read fails, the copy keeps the built one.
   - Each message carries an `account` tag with the account's id, because a delivery event names only Resend's email id, and the account is needed to find the stored message.
+- **Old trash is emptied at startup and every 24 hours after** (`main.rs` → `tidy`) when `GATEWAY_EMPTY_TRASH_DAYS` is set.
 - **Webhooks arrive at `POST /resend/webhook`, merged beside `api`'s router, and are refused unless their Svix signature matches `RESEND_WEBHOOK_SECRET` within five minutes.**
   - The signature headers are read as `svix-id`, `svix-timestamp` and `svix-signature`, or their unbranded `webhook-` forms.
   - The route sits outside `api`'s tracing and body-limit layers.

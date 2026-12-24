@@ -12,6 +12,7 @@ use metis_gateway_contract::edit::Edit;
 use metis_gateway_contract::id::{AccountId, EntryId};
 use metis_gateway_contract::page::Limit;
 use metis_gateway_contract::search::parse_search;
+use metis_gateway_db::Sql;
 
 use super::{DriveStoreError, StoredDrive, arrived, transfer};
 use crate::settings::DriveSettings;
@@ -174,8 +175,12 @@ fn drive(studio: &Studio) -> StoredDrive {
 }
 
 fn limited(studio: &Studio, max_bytes: Option<u64>) -> StoredDrive {
+    over(studio.sql.clone(), studio, max_bytes)
+}
+
+fn over(sql: Sql, studio: &Studio, max_bytes: Option<u64>) -> StoredDrive {
     StoredDrive::new(
-        studio.sql.clone(),
+        sql,
         studio.blobs.clone(),
         studio.platform.clone(),
         DriveSettings {
@@ -603,7 +608,7 @@ async fn emptying_the_trash_leaves_the_drive_as_it_is() {
         let folder = folder(&drive, None, &format!("Shelf {number}")).await;
         drive.trash(&account(), &folder).await.unwrap();
     }
-    drive.empty_trash(&account()).await.unwrap();
+    drive.empty_trash(&account(), None).await.unwrap();
     assert_eq!(
         (
             trashed(&drive).await,
@@ -658,7 +663,7 @@ async fn a_drive_fills_to_its_limit_and_no_further() {
     drive.trash(&account, &gone.id).await.unwrap();
     let with_trash = start(3).await;
     assert!(start(2).await.is_ok());
-    drive.empty_trash(&account).await.unwrap();
+    drive.empty_trash(&account, None).await.unwrap();
     assert!(start(7).await.is_ok());
     for refused in [full, with_trash, start(8).await] {
         assert!(matches!(refused, Err(DriveError::QuotaExceeded)));
@@ -703,4 +708,70 @@ async fn uploads_completed_at_once_cannot_pass_the_limit_together() {
     for refused in finished.into_iter().filter_map(Result::err) {
         assert!(matches!(refused, DriveError::QuotaExceeded), "{refused:?}");
     }
+}
+
+#[tokio::test]
+async fn only_trash_older_than_a_time_is_emptied_when_one_is_given() {
+    let studio = Studio::open().await;
+    let drive = drive(&studio);
+    for (name, at) in [
+        ("Old", "2026-02-01T12:00:00Z"),
+        ("Edge", "2026-02-02T12:00:00Z"),
+        ("New", "2026-02-03T12:00:00Z"),
+    ] {
+        let made = folder(&drive, None, name).await;
+        folder(&drive, Some(&made), "Logs").await;
+        let sql = studio.sql.drive();
+        sql.trash(&account(), &made, at.parse().unwrap())
+            .await
+            .unwrap();
+    }
+    let before = "2026-02-02T12:00:00Z".parse().unwrap();
+    drive.empty_trash(&account(), Some(before)).await.unwrap();
+    assert_eq!(trashed(&drive).await, ["New", "Edge"]);
+    assert_eq!(studio.rows("drive_entries").await, 4);
+}
+
+async fn two_trashed(drive: &StoredDrive) -> [(EntryId, EntryId); 2] {
+    let mut made = Vec::new();
+    for name in ["Kiln", "Shelf"] {
+        let folder = folder(drive, None, name).await;
+        let file = uploaded(drive, Some(folder.as_str())).await;
+        drive.trash(&account(), &folder).await.unwrap();
+        made.push((folder, file.id));
+    }
+    made.try_into().unwrap()
+}
+
+#[tokio::test]
+async fn a_folder_taken_out_as_the_trash_is_emptied_is_kept_whole() {
+    let studio = Studio::open().await;
+    let drive = drive(&studio);
+    let [(kiln, log), (shelf, _)] = two_trashed(&drive).await;
+    let meddled = over(
+        studio.interrupted(&format!(
+            "UPDATE drive_entries SET trashed_at = NULL WHERE id IN ('{kiln}', '{log}')"
+        )),
+        &studio,
+        None,
+    );
+    meddled.empty_trash(&account(), None).await.unwrap();
+    assert!(drive.read(&account(), &log).await.is_ok());
+    assert!(drive.get(&account(), &shelf).await.is_err());
+    assert_eq!((studio.rows("drive_files").await, studio.files()), (1, 1));
+}
+
+#[tokio::test]
+async fn an_entry_deleted_as_it_is_restored_is_not_found() {
+    let studio = Studio::open().await;
+    let drive = drive(&studio);
+    let kiln = folder(&drive, None, "Kiln").await;
+    drive.trash(&account(), &kiln).await.unwrap();
+    let meddled = over(
+        studio.interrupted("DELETE FROM drive_entries"),
+        &studio,
+        None,
+    );
+    let restored = meddled.restore(&account(), &kiln, back()).await;
+    assert!(matches!(restored, Err(DriveError::NotFound)));
 }

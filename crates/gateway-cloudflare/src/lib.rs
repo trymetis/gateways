@@ -12,7 +12,7 @@ use axum::body::Body;
 use bytes::Bytes;
 use metis_gateway_api::{
     Gateway, Incoming, Settings, SettingsError, SigningKeys, TokenKey, Verdict, build_router,
-    ingest,
+    ingest, sweep,
 };
 use metis_gateway_blob::BlobStore;
 use metis_gateway_blob_r2::{R2Blobs, R2Error, R2Signer};
@@ -31,12 +31,14 @@ use metis_gateway_stores::{
 };
 use tower_service::Service as _;
 use tracing::level_filters::LevelFilter;
-use worker::send::SendFuture;
-use worker::{Context, Env, ForwardableEmailMessage, HttpRequest, event};
+use worker::send::{SendFuture, SendWrapper};
+use worker::{
+    Context, Env, ForwardableEmailMessage, HttpRequest, ScheduleContext, ScheduledEvent, event,
+};
 
 use crate::console::Console;
 use crate::hasher::Pbkdf2Hasher;
-use crate::platform::WorkerPlatform;
+use crate::platform::{Lifetime, WorkerPlatform};
 use crate::send::WorkerSender;
 use crate::settings::{PartialSigner, R2Settings};
 
@@ -108,6 +110,7 @@ fn read(vars: &HashMap<String, String>) -> Result<Config, StartError> {
     let policy = shared.policy()?;
     Ok(Config {
         settings: Settings {
+            trash_lifetime: shared.trash_lifetime(),
             domain: shared.domain,
             public_url: shared.url,
             admin_key: TokenHash::new(shared.admin_key_hash.0),
@@ -146,9 +149,9 @@ fn binding(name: &'static str) -> impl FnOnce(worker::Error) -> StartError {
     move |error| StartError::Binding(name, error.to_string())
 }
 
-async fn assemble(env: &Env, context: Context) -> Result<Arc<Gateway>, StartError> {
+async fn assemble(env: &Env, context: Lifetime) -> Result<Arc<Gateway>, StartError> {
     let config = config(env)?;
-    let platform = Arc::new(WorkerPlatform::new(Arc::new(context)));
+    let platform = Arc::new(WorkerPlatform::new(context));
     let sql = Sql::new(Arc::new(D1::new(
         env.d1(DATABASE).map_err(binding(DATABASE))?,
     )));
@@ -223,7 +226,7 @@ async fn fetch(
     env: Env,
     context: Context,
 ) -> worker::Result<axum::http::Response<Body>> {
-    let gateway = assemble(&env, context)
+    let gateway = assemble(&env, Lifetime::Event(context))
         .await
         .map_err(|error| unstarted(&error))?;
     let Ok(response) = build_router(gateway).call(request).await;
@@ -236,7 +239,7 @@ fn receive(
     context: Context,
 ) -> SendFuture<impl Future<Output = worker::Result<()>>> {
     SendFuture::new(async move {
-        let gateway = assemble(&env, context)
+        let gateway = assemble(&env, Lifetime::Event(context))
             .await
             .map_err(|error| unstarted(&error))?;
         let raw = Bytes::from(message.raw_bytes().await?);
@@ -268,4 +271,24 @@ fn receive(
 #[event(email)]
 async fn email(message: ForwardableEmailMessage, env: Env, context: Context) -> worker::Result<()> {
     receive(message, env, context).await
+}
+
+fn tidy(env: Env, context: ScheduleContext) -> SendFuture<impl Future<Output = ()>> {
+    SendFuture::new(async move {
+        let gateway = match assemble(&env, Lifetime::Schedule(SendWrapper(context))).await {
+            Ok(gateway) => gateway,
+            Err(error) => {
+                tracing::error!(error = %Chain(&error), "the gateway cannot start");
+                return;
+            }
+        };
+        if let Err(error) = sweep(&gateway).await {
+            tracing::error!(error = %Chain(&error), "old trash was not all deleted");
+        }
+    })
+}
+
+#[event(scheduled)]
+async fn scheduled(_: ScheduledEvent, env: Env, context: ScheduleContext) {
+    tidy(env, context).await;
 }

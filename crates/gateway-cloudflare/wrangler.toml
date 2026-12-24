@@ -17,6 +17,9 @@ bucket_name = "metis-gateway"
 [[send_email]]
 name = "EMAIL"
 
+[triggers]
+crons = ["0 3 * * *"]
+
 [vars]
 GATEWAY_DOMAIN = "example.org"
 GATEWAY_URL = "https://gateway.example.org"

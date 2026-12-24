@@ -4,6 +4,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use bytes::{Bytes, BytesMut};
 use futures_util::StreamExt;
+use jiff::Timestamp;
 use metis_gateway_blob::{BlobKey, BlobStore};
 use metis_gateway_contract::address::EmailAddress;
 use metis_gateway_contract::backend::{BackendError, Chain};
@@ -17,7 +18,7 @@ use metis_gateway_contract::mail::{
 use metis_gateway_contract::page::{Cursor, Limit, Page};
 use metis_gateway_contract::platform::Platform;
 use metis_gateway_contract::search::SearchQuery;
-use metis_gateway_db::{NewMail, Sql};
+use metis_gateway_db::{DeletedMessage, NewMail, Sql};
 
 use crate::ids;
 
@@ -171,6 +172,7 @@ impl StoredMail {
                     placement,
                     raw_key: key.as_str(),
                     provider_id,
+                    filed_at: self.platform.now(),
                 },
             )
             .await;
@@ -203,6 +205,7 @@ impl StoredMail {
                     placement,
                     raw_key: key.as_str(),
                     provider_id,
+                    filed_at: self.platform.now(),
                 },
             )
             .await;
@@ -243,6 +246,21 @@ impl StoredMail {
         self.keep(account, &id, &raw, &mail, copy, provider_id)
             .await?;
         Ok(id)
+    }
+
+    async fn forget_deleted(
+        &self,
+        deleted: Vec<DeletedMessage>,
+    ) -> Result<Vec<MessageFolder>, MailError> {
+        self.forget(deleted.iter().map(|gone| gone.raw_key.clone()).collect())
+            .await?;
+        Ok(deleted
+            .into_iter()
+            .map(|gone| MessageFolder {
+                id: gone.id,
+                folder: gone.folder,
+            })
+            .collect())
     }
 
     async fn forget(&self, keys: Vec<String>) -> Result<(), MailError> {
@@ -447,7 +465,23 @@ impl Mail for StoredMail {
         ids: &MessageIds,
         folder: Folder,
     ) -> Result<Vec<MessageFolder>, MailError> {
-        self.sql.mail().move_to(account, ids, folder).await
+        self.sql
+            .mail()
+            .move_to(account, ids, folder, self.platform.now())
+            .await
+    }
+
+    async fn empty_trash(
+        &self,
+        account: &AccountId,
+        before: Timestamp,
+    ) -> Result<Vec<MessageFolder>, MailError> {
+        let deleted = self
+            .sql
+            .mail()
+            .empty_trash(account, before, Limit::default(), self.platform.now())
+            .await?;
+        self.forget_deleted(deleted).await
     }
 
     async fn delete(
@@ -460,15 +494,7 @@ impl Mail for StoredMail {
             .mail()
             .delete(account, ids, self.platform.now())
             .await?;
-        self.forget(deleted.iter().map(|gone| gone.raw_key.clone()).collect())
-            .await?;
-        Ok(deleted
-            .into_iter()
-            .map(|gone| MessageFolder {
-                id: gone.id,
-                folder: gone.folder,
-            })
-            .collect())
+        self.forget_deleted(deleted).await
     }
 
     async fn raw(&self, account: &AccountId, id: &MessageId) -> Result<Blob, MailError> {

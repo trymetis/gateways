@@ -88,6 +88,7 @@ async fn run(vars: HashMap<String, String>) -> Result<(), StartError> {
     let drive = DriveSettings::from_vars(&vars)?;
     let policy = shared.policy()?;
     let settings = Settings {
+        trash_lifetime: shared.trash_lifetime(),
         domain: shared.domain,
         public_url: shared.url,
         admin_key: TokenHash::new(shared.admin_key_hash.0),

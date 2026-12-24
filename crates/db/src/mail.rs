@@ -27,6 +27,7 @@ pub struct NewMail<'a> {
     pub placement: &'a Placement,
     pub raw_key: &'a str,
     pub provider_id: Option<&'a str>,
+    pub filed_at: Timestamp,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -204,6 +205,7 @@ fn message_params(
         Value::from(search_body),
         Value::from(filenames),
         Value::from(encode::addresses(&mail.placement.delivered_to)),
+        Value::from(mail.filed_at),
     ]
 }
 
@@ -742,6 +744,7 @@ impl SqlMail<'_> {
         account: &AccountId,
         ids: &MessageIds,
         folder: Folder,
+        now: Timestamp,
     ) -> Result<Vec<MessageFolder>, MailError> {
         let previous = self.folders(account, ids).await?;
         self.sql
@@ -751,10 +754,43 @@ impl SqlMail<'_> {
                     Value::from(account.as_str()),
                     ids_param(ids),
                     Value::from(name(folder)),
+                    Value::from(now),
                 ],
             )
             .await?;
         Ok(previous)
+    }
+
+    pub async fn empty_trash(
+        &self,
+        account: &AccountId,
+        before: Timestamp,
+        limit: Limit,
+        now: Timestamp,
+    ) -> Result<Vec<DeletedMessage>, MailError> {
+        loop {
+            let expired = self
+                .sql
+                .query(
+                    self.sql.statements().mail.expired,
+                    vec![
+                        Value::from(account.as_str()),
+                        Value::from(before),
+                        Value::from(i64::from(limit.get())),
+                    ],
+                )
+                .await?
+                .iter()
+                .map(|row| stored(row.text(0)?, "a message id"))
+                .collect::<Result<Vec<_>, DatabaseError>>()?;
+            let Ok(ids) = MessageIds::try_from(expired) else {
+                return Ok(Vec::new());
+            };
+            let deleted = self.remove(account, &ids, Some(before), now).await?;
+            if !deleted.is_empty() {
+                return Ok(deleted);
+            }
+        }
     }
 
     fn without_markers(self, account: &AccountId, threads: &[String]) -> Statement {
@@ -773,8 +809,18 @@ impl SqlMail<'_> {
         ids: &MessageIds,
         now: Timestamp,
     ) -> Result<Vec<DeletedMessage>, MailError> {
+        self.remove(account, ids, None, now).await
+    }
+
+    async fn remove(
+        &self,
+        account: &AccountId,
+        ids: &MessageIds,
+        before: Option<Timestamp>,
+        now: Timestamp,
+    ) -> Result<Vec<DeletedMessage>, MailError> {
         let statements = &self.sql.statements().mail;
-        let deleted = self.placed(account, ids).await?;
+        let mut deleted = self.placed(account, ids).await?;
         let threads: Vec<String> = deleted.iter().map(|gone| gone.thread.to_string()).collect();
         self.sql
             .batch(vec![
@@ -784,15 +830,24 @@ impl SqlMail<'_> {
                         Value::from(account.as_str()),
                         ids_param(ids),
                         Value::from(now),
+                        Value::from(before),
                     ],
                 ),
                 Statement::new(
                     statements.delete_many,
-                    vec![Value::from(account.as_str()), ids_param(ids)],
+                    vec![
+                        Value::from(account.as_str()),
+                        ids_param(ids),
+                        Value::from(before),
+                    ],
                 ),
                 self.without_markers(account, &threads),
             ])
             .await?;
+        if before.is_some() {
+            let kept = self.placed(account, ids).await?;
+            deleted.retain(|gone| kept.iter().all(|kept| kept.id != gone.id));
+        }
         Ok(deleted)
     }
 

@@ -189,6 +189,7 @@ fn the_shared_names_are_the_gateway_variables_in_field_order() {
             "GATEWAY_SIGN_IN_FIRST_WAIT_SECONDS",
             "GATEWAY_SIGN_IN_LONGEST_WAIT_SECONDS",
             "GATEWAY_LINK_LIFETIME_SECONDS",
+            "GATEWAY_EMPTY_TRASH_DAYS",
         ]
     );
 }
@@ -252,4 +253,17 @@ fn the_log_level_is_info_until_gateway_log_level_names_another() {
         ),
         (Ok(LevelFilter::INFO), Ok(LevelFilter::DEBUG), true)
     );
+}
+
+#[test]
+fn trash_is_kept_unless_a_number_of_days_is_set() {
+    let lifetime = |value: &str| {
+        read(&[("GATEWAY_EMPTY_TRASH_DAYS", value)]).map(|shared| shared.trash_lifetime())
+    };
+    assert_eq!(read(&[]).unwrap().trash_lifetime(), None);
+    assert_eq!(
+        lifetime("30").unwrap(),
+        Some(SignedDuration::from_hours(720))
+    );
+    assert!(lifetime("0").is_err() && lifetime("soon").is_err());
 }

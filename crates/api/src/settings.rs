@@ -4,6 +4,7 @@ use std::fmt;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use ed25519_dalek::SigningKey;
+use jiff::SignedDuration;
 use metis_gateway_contract::address::Domain;
 use metis_gateway_contract::oauth::TokenHash;
 use metis_gateway_contract::web::{HttpsOrLoopbackHttp, WebUrl};
@@ -107,6 +108,7 @@ pub struct Settings {
     pub token_key: TokenKey,
     pub signing_keys: SigningKeys,
     pub max_body_bytes: usize,
+    pub trash_lifetime: Option<SignedDuration>,
 }
 
 impl Settings {

@@ -1,7 +1,7 @@
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use bytes::Bytes;
@@ -15,7 +15,9 @@ use metis_gateway_contract::oauth::{Client, TokenHash};
 use metis_gateway_contract::platform::{
     OutboundRequest, OutboundResponse, Platform, PlatformError, Task,
 };
-use metis_gateway_db::{Component, Database, NewAccount, Sql, Statement};
+use metis_gateway_db::{
+    Component, Database, DatabaseError, NewAccount, Row, Sql, Statement, Statements,
+};
 use metis_gateway_db_sqlite::SqliteDatabase;
 
 static STUDIOS: AtomicU64 = AtomicU64::new(0);
@@ -148,10 +150,48 @@ impl Studio {
         files
     }
 
+    pub fn interrupted(&self, sql: &str) -> Sql {
+        Sql::new(Arc::new(Interrupted {
+            database: self.database.clone(),
+            first: Mutex::new(Some(Statement {
+                sql: sql.to_owned().into(),
+                params: Vec::new(),
+            })),
+        }))
+    }
+
     pub fn full_disk(&self) -> Arc<dyn BlobStore> {
         let file = self.folder.join("full");
         std::fs::write(&file, b"no folder can be made in a file").unwrap();
         Arc::new(LocalBlobs::new(file))
+    }
+}
+
+struct Interrupted {
+    database: Arc<dyn Database>,
+    first: Mutex<Option<Statement>>,
+}
+
+#[async_trait]
+impl Database for Interrupted {
+    fn statements(&self) -> &'static Statements {
+        self.database.statements()
+    }
+
+    async fn query(&self, statement: Statement) -> Result<Vec<Row>, DatabaseError> {
+        self.database.query(statement).await
+    }
+
+    async fn execute(&self, statement: Statement) -> Result<u64, DatabaseError> {
+        self.database.execute(statement).await
+    }
+
+    async fn batch(&self, statements: Vec<Statement>) -> Result<Vec<u64>, DatabaseError> {
+        let first = self.first.lock().unwrap().take();
+        if let Some(first) = first {
+            self.database.execute(first).await?;
+        }
+        self.database.batch(statements).await
     }
 }
 
