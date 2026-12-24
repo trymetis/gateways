@@ -8,27 +8,48 @@ use super::setup::Account;
 use super::view;
 
 const CONTENT: &[u8] = b"cone 6 firing log: 1222C reached at 14:05, held 15 minutes\n";
+const FILLABLE: u64 = 1_000_000;
 const MEDIA_TYPE: &str = "text/plain";
 const TIME_ZONE: &str = "UTC";
 
-async fn begin(account: &Account, name: &str, parent: &str) -> Result<Value, Failure> {
+async fn begin(
+    account: &Account,
+    name: &str,
+    parent: &str,
+    bytes: &[u8],
+) -> Result<Answer, Failure> {
     account
         .api
         .post(
             "/v2/drive/uploads",
             &json!({
                 "name": name,
-                "size": CONTENT.len(),
+                "size": bytes.len(),
                 "contentType": MEDIA_TYPE,
                 "parent": parent,
             }),
         )
+        .await
+}
+
+async fn started(
+    account: &Account,
+    name: &str,
+    parent: &str,
+    bytes: &[u8],
+) -> Result<Value, Failure> {
+    begin(account, name, parent, bytes)
         .await?
         .expect(StatusCode::CREATED)?
         .json()
 }
 
-async fn fill(context: &Context, account: &Account, started: &Value) -> Result<Value, Failure> {
+async fn fill(
+    context: &Context,
+    account: &Account,
+    started: &Value,
+    bytes: &[u8],
+) -> Result<Value, Failure> {
     let id = view::string(started, "/id")?;
     let target = started
         .get("target")
@@ -41,7 +62,7 @@ async fn fill(context: &Context, account: &Account, started: &Value) -> Result<V
                 .send(
                     Method::PUT,
                     &format!("/v2/drive/uploads/{id}/parts/1"),
-                    Body::Bytes(CONTENT.to_vec(), "application/octet-stream".to_owned()),
+                    Body::Bytes(bytes.to_vec(), "application/octet-stream".to_owned()),
                     &[],
                 )
                 .await?
@@ -51,7 +72,7 @@ async fn fill(context: &Context, account: &Account, started: &Value) -> Result<V
                 .api
                 .client()
                 .put(view::string(&target, "/url")?)
-                .body(CONTENT.to_vec());
+                .body(bytes.to_vec());
             for header in target
                 .get("headers")
                 .and_then(Value::as_array)
@@ -83,7 +104,7 @@ async fn fill(context: &Context, account: &Account, started: &Value) -> Result<V
                 .api
                 .client()
                 .put(link)
-                .body(CONTENT.to_vec())
+                .body(bytes.to_vec())
                 .send()
                 .await
                 .map_err(|error| Failure::new(format!("the part link failed: {error}")))?;
@@ -105,7 +126,7 @@ async fn fill(context: &Context, account: &Account, started: &Value) -> Result<V
                 .send(
                     Method::PUT,
                     &format!("/v2/drive/uploads/{id}/parts/1"),
-                    Body::Bytes(CONTENT.to_vec(), "application/octet-stream".to_owned()),
+                    Body::Bytes(bytes.to_vec(), "application/octet-stream".to_owned()),
                     &[],
                 )
                 .await?
@@ -138,9 +159,9 @@ async fn upload(
     name: &str,
     parent: &str,
 ) -> Result<Value, Failure> {
-    let started = begin(account, name, parent).await?;
-    let parts = fill(context, account, &started).await?;
-    finish(account, &started, &parts)
+    let upload = started(account, name, parent, CONTENT).await?;
+    let parts = fill(context, account, &upload, CONTENT).await?;
+    finish(account, &upload, &parts)
         .await?
         .expect(StatusCode::CREATED)?
         .json()
@@ -208,10 +229,10 @@ async fn interrupted(context: &Context) -> Result<(), Failure> {
     let ana = &context.world.accounts[0];
     let run = &context.world.run;
     let shelf = folder(ana, &format!("Shelf plans {run}")).await?;
-    let started = begin(ana, "shelf.txt", &shelf).await?;
-    let parts = fill(context, ana, &started).await?;
+    let first = started(ana, "shelf.txt", &shelf, CONTENT).await?;
+    let parts = fill(context, ana, &first, CONTENT).await?;
     upload(context, ana, "shelf.txt", &shelf).await?;
-    let file: Value = finish(ana, &started, &parts)
+    let file: Value = finish(ana, &first, &parts)
         .await?
         .expect(StatusCode::CREATED)?
         .json()?;
@@ -226,8 +247,8 @@ async fn interrupted(context: &Context) -> Result<(), Failure> {
         &CONTENT.to_vec(),
     )?;
     let before = used(ana).await?;
-    let orphan = begin(ana, "plan.txt", &shelf).await?;
-    let parts = fill(context, ana, &orphan).await?;
+    let orphan = started(ana, "plan.txt", &shelf, CONTENT).await?;
+    let parts = fill(context, ana, &orphan, CONTENT).await?;
     ana.api
         .delete(&format!("/v2/drive/entries/{shelf}"))
         .await?
@@ -412,21 +433,45 @@ async fn limit(account: &Account) -> Result<Option<u64>, Failure> {
     Ok(quota["total"].as_u64())
 }
 
-async fn full(account: &Account, total: u64) -> Result<(), Failure> {
-    let start = async |size: u64| {
-        let body = json!({
-            "parent": null,
-            "name": "kiln-plan.txt",
-            "size": size,
-            "contentType": MEDIA_TYPE,
-        });
-        account.api.post("/v2/drive/uploads", &body).await
-    };
-    let room = total.saturating_sub(used(account).await?);
-    start(room + 1)
+async fn full(context: &Context, account: &Account, total: u64) -> Result<(), Failure> {
+    let plans = folder(account, &format!("Kiln plans {}", context.world.run)).await?;
+    let before = used(account).await?;
+    let room = usize::try_from(total.saturating_sub(before))
+        .map_err(|error| Failure::new(format!("the free room cannot be filled: {error}")))?;
+    let bytes = vec![b'k'; room];
+    begin(account, "kiln.txt", &plans, &vec![b'k'; room + 1])
         .await?
         .expect(StatusCode::PAYLOAD_TOO_LARGE)?;
-    start(room).await?.expect(StatusCode::CREATED).map(|_| ())
+    let late = started(account, "late.txt", &plans, &bytes).await?;
+    let late_parts = fill(context, account, &late, &bytes).await?;
+    let first = started(account, "kiln.txt", &plans, &bytes).await?;
+    let parts = fill(context, account, &first, &bytes).await?;
+    let file: Value = finish(account, &first, &parts)
+        .await?
+        .expect(StatusCode::CREATED)?
+        .json()?;
+    equal(
+        "the bytes of the file that fills the drive",
+        &download(context, account, &view::string(&file, "/id")?).await?,
+        &bytes,
+    )?;
+    equal("the bytes used when full", &used(account).await?, &total)?;
+    finish(account, &late, &late_parts)
+        .await?
+        .expect(StatusCode::PAYLOAD_TOO_LARGE)?;
+    begin(account, "one.txt", &plans, b"k")
+        .await?
+        .expect(StatusCode::PAYLOAD_TOO_LARGE)?;
+    account
+        .api
+        .delete(&format!("/v2/drive/entries/{plans}"))
+        .await?
+        .expect(StatusCode::NO_CONTENT)?;
+    equal(
+        "the bytes used after the file is deleted",
+        &used(account).await?,
+        &before,
+    )
 }
 
 pub async fn run(context: &Context, report: &mut Report) {
@@ -443,9 +488,12 @@ pub async fn run(context: &Context, report: &mut Report) {
         interrupted(context).await,
     );
     let ana = &context.world.accounts[0];
-    let what = "drive: an upload past the storage limit is refused";
+    let what = "drive: a file fills the storage limit and nothing goes past it";
     match limit(ana).await {
-        Ok(Some(total)) => report.record(what, full(ana, total).await),
+        Ok(Some(total)) if total > FILLABLE => {
+            report.skip(what, "the gateway's limit is too large to fill");
+        }
+        Ok(Some(total)) => report.record(what, full(context, ana, total).await),
         Ok(None) => report.skip(what, "the gateway sets no limit"),
         Err(failure) => report.record(what, Err(failure)),
     }

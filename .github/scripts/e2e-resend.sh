@@ -21,6 +21,7 @@ RESEND_WEBHOOK_SECRET="$WEBHOOK_SECRET" \
 RESEND_LISTEN=127.0.0.1:8080 \
 DATABASE_PATH="$e2e_state/gateway.db" \
 BLOB_DIRECTORY="$e2e_state/blobs" \
+DRIVE_MAX_BYTES=1000 \
   target/release/metis-gateway-resend > "$e2e_logs/gateway.log" 2>&1 &
 
 emit GATEWAY_URL "$gateway_url"

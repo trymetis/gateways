@@ -29,6 +29,8 @@ The gateways are described in [resend.md](resend.md), [ses.md](ses.md) and [clou
 - **Checks only a provider can start run through the control API**, given with `--control`: `GET /features`, `GET /sent`, `POST /inbound`, `POST /inbound/{id}/redeliver` and `POST /sent/{id}/events`.
   - Each local answers `/features` with what its provider can do, and the runner skips the rest, so a delivery event is never expected from the Worker.
   - Without `--control` the runner runs the provider-free suites only.
+- **CI gives every gateway `DRIVE_MAX_BYTES=1000`, so a real file fills the drive** and the refusal past it is met at the start and at the end of an upload (`crates/e2e/src/runner/drive.rs` → `full`).
+  - 1000 bytes leave room for the few small files the other drive checks store at the same time. The runner skips the check on a gateway whose limit is unset or over 1 MB.
 - **Notifications are checked against a receiver on `https://hooks.kilnworks.test`**, with a certificate from the committed test CA, because subscription URLs are `https` only.
   - The runner verifies each notification's Ed25519 signature with the keys at `/.well-known/jwks.json` and the 300-second window.
   - The gateway trusts the CA through the system store; the workflow installs `ca.crt` and maps the host to `127.0.0.1`. The CA's key is committed on purpose: it signs nothing but test certificates no real system trusts.

@@ -30,6 +30,7 @@ target/debug/local-ses \
   --domain "$DOMAIN" --database-url "$DATABASE_URL" \
   --control-listen 127.0.0.1:4021 --url-file "$e2e_state/ses/url" \
   --gateway-env "GATEWAY_DOMAIN=$DOMAIN" \
+  --gateway-env "DRIVE_MAX_BYTES=1000" \
   --gateway-env "GATEWAY_ADMIN_KEY_SHA256=$GATEWAY_ADMIN_KEY_SHA256" \
   --gateway-env "GATEWAY_TOKEN_KEY=$GATEWAY_TOKEN_KEY" \
   --gateway-env "GATEWAY_SIGNING_KEYS=$GATEWAY_SIGNING_KEYS" > "$e2e_logs/local.log" 2>&1 &

@@ -24,5 +24,18 @@ pub fn find<'a>(list: &'a [Value], field: &str, expected: &str) -> Option<&'a Va
         .find(|item| item.get(field).and_then(Value::as_str) == Some(expected))
 }
 
+pub fn path_within(base: &str, link: &str) -> Result<String, Failure> {
+    let path = |address: &str| {
+        url::Url::parse(address)
+            .map(|address| address.path().trim_end_matches('/').to_owned())
+            .map_err(|error| Failure::new(format!("{address} is no address: {error}")))
+    };
+    let (base, whole) = (path(base)?, path(link)?);
+    whole
+        .strip_prefix(&base)
+        .map(str::to_owned)
+        .ok_or_else(|| Failure::new(format!("{link} is not under {base}")))
+}
+
 #[cfg(test)]
 mod tests;
