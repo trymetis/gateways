@@ -8,15 +8,15 @@ The crates, how a gateway picks them and the traits it implements with these vie
 | Concern                  | Where                                                                                          |
 | ------------------------ | ---------------------------------------------------------------------------------------------- |
 | The driver seam          | `crates/db/src/database.rs` → `Database`, `Statement`, `Value`, `Row`, `DatabaseError`          |
-| The statement sets       | `crates/db/src/statements.rs` → `Statements`                                                  |
-| The SQLite dialect       | `crates/db/src/sqlite.rs` → `STATEMENTS`, one statements file per component under `crates/db/src/sqlite/`, and `sqlite/migrations/mod.rs` → `MIGRATIONS` |
-| The Turso dialect        | `crates/db/src/turso.rs` → `STATEMENTS`, and `turso/migrations/mod.rs` → `MIGRATIONS`           |
-| The Postgres dialect     | `crates/db/src/postgres.rs` → `STATEMENTS`, one statements file per component under `crates/db/src/postgres/`, and `postgres/migrations/mod.rs` → `MIGRATIONS` |
+| The statement sets       | `crates/db/src/statements.rs` → `Statements`; the SQL is in `crates/db/sql/`, one folder per dialect, read by `crates/macros/src/statements.rs` |
+| The SQLite dialect       | `crates/db/src/sqlite.rs` → `STATEMENTS`, over `crates/db/sql/sqlite/`                          |
+| The Turso dialect        | `crates/db/src/turso.rs` → `STATEMENTS`, over `crates/db/sql/sqlite/` and `crates/db/sql/turso/` |
+| The Postgres dialect     | `crates/db/src/postgres.rs` → `STATEMENTS`, over `crates/db/sql/postgres/`                      |
 | Search                   | `crates/db/src/search.rs` → `Search`, `Condition`; each dialect's `search.rs` → `render`        |
 | Queries                  | `crates/db/src/sql.rs` → `Sql`, and one module per view: `SqlAccounts`, `SqlOAuth`, `SqlSubscriptions`, `SqlChangeLog`, `SqlMail`, `SqlDrive`, `SqlCalendar`, `SqlContacts` |
 | Reading a row            | `crates/db/src/database.rs` → `Row::parsed`, `Row::json` and their `optional_` forms           |
 | Paging                   | `crates/db/src/cursor.rs`                                                                      |
-| Migrations               | `crates/db/src/statements.rs` → `Migration`; `crates/db/src/migrate.rs` → `Component`, `check`, `Sql::migrate`, `Sql::ready`, `MigrateError` |
+| Migrations               | `crates/db/src/statements.rs` → `Migration`; `crates/db/src/migrate.rs` → `Component`, `Sql::migrate`, `Sql::ready`, `MigrateError` |
 | Drivers                  | `crates/db-sqlite` → `SqliteDatabase`, `crates/db-libsql` → `LibsqlDatabase`, `crates/db-d1` → `D1`, `crates/db-turso` → `TursoDatabase`, `crates/db-postgres` → `PostgresDatabase` |
 
 ## Rules
@@ -42,6 +42,11 @@ The crates, how a gateway picks them and the traits it implements with these vie
 - **`db` compiles every dialect with no features, and each driver names the dialect its database speaks**, because a workspace build turns on every driver's feature at once.
   - `db-sqlite`, `db-libsql` and `db-d1` speak SQLite, `db-turso` Turso and `db-postgres` Postgres.
   - A driver may replace statements in a copy of its dialect's `STATEMENTS`; a replaced statement binds the same parameters in the same order and returns the same columns, because the views read rows by position.
+- **SQL lives in `crates/db/sql/`, and Rust never lists its files or statements.** A file is a field of `Statements`, and each `-- name: …` marker in it a field of that field.
+  - `#[statement_fields]` declares the fields and `statements!` fills them for one dialect. A statement, file or migration only one of SQLite and Postgres has fails the build.
+  - `statements!` takes folders in order, and a file replaces the one of the same name in an earlier folder, so Turso reads SQLite's folder and then its own.
+  - A line starting with `--` is a marker, so a comment inside a statement is indented.
+  - `crates/db/build.rs` has Cargo watch `sql/`, because a macro cannot, and an added file would be missed.
 - **A search is planned once and rendered by each dialect.** `crates/db/src/search.rs` says what a query means and holds no SQL, so a dialect with other syntax writes only its own renderer.
   - Turso renders through SQLite's renderer with its own text clause, because both speak SQLite and only the full-text search differs.
 - **Turso has its own search because its engine has no FTS5**; its other statements and its table migrations are SQLite's.
@@ -60,7 +65,8 @@ The crates, how a gateway picks them and the traits it implements with these vie
 - **A migration number means the same change in every dialect.**
 - **A component's search is its own migration, after its tables**, so the dialects that share tables share those migrations.
 - **A database holding a migration this release does not ship is refused**, because the older code would query a schema it does not know; a release cannot run on a database a newer release migrated.
-- **A migration is a list of statements in Rust, never a `.sql` file split on `;`**, because the FTS5 triggers hold `;` inside `BEGIN … END`.
+- **A migration is a file in its dialect's `migrations/`, and the file name is its id**: four digits counting from `0000` without a gap, an underscore and a name.
+  - Its first line is `-- component: …` with a `Component` variant, and a lone `--` line separates its statements, never a `;`, because the FTS5 triggers hold `;` inside `BEGIN … END`.
 - **A migration runs as one `batch` together with its `schema_migration` insert**, so it applies whole or not at all.
 - **Migrations only go forward, and a migration on `main` is never edited.** A fix is a new migration.
 - **When two instances race the same migration, the loser's batch fails and the runner re-reads `schema_migration`.** It carries on when the id is recorded and returns the error otherwise.

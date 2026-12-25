@@ -1,11 +1,7 @@
-pub mod migrations;
 mod search;
 
-use crate::sqlite;
+use metis_gateway_macros::statements;
+
 use crate::statements::Statements;
 
-pub const STATEMENTS: Statements = Statements {
-    migrations: migrations::MIGRATIONS,
-    search: search::render,
-    ..sqlite::STATEMENTS
-};
+pub const STATEMENTS: Statements = statements!("sqlite", "turso", search: search::render);

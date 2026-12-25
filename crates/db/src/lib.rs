@@ -29,9 +29,5 @@ pub use migrate::{Component, MigrateError};
 pub use oauth::SqlOAuth;
 pub use search::{Condition, Field, Keyset, Search, Target};
 pub use sql::Sql;
-pub use statements::{
-    AccountStatements, After, CalendarStatements, ChangeStatements, ContactStatements,
-    DriveStatements, MailStatements, Migration, OAuthStatements, Range, Render, SchemaStatements,
-    Statements, SubscriptionStatements,
-};
+pub use statements::{After, Migration, Range, Render, Statements};
 pub use subscriptions::SqlSubscriptions;

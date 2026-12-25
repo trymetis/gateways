@@ -29,45 +29,6 @@ pub enum MigrateError {
     Database(#[from] DatabaseError),
 }
 
-const NUMBER_DIGITS: usize = 4;
-
-#[expect(
-    clippy::as_conversions,
-    clippy::cast_possible_truncation,
-    reason = "a remainder of division by ten fits a byte"
-)]
-pub const fn check(migrations: &[Migration]) {
-    let mut index = 0;
-    while index < migrations.len() {
-        let id = migrations[index].id.as_bytes();
-        assert!(
-            id.len() > NUMBER_DIGITS + 1 && id[NUMBER_DIGITS] == b'_',
-            "a migration id is four digits, an underscore and a name"
-        );
-        let mut place = 0;
-        let mut rest = index;
-        while place < NUMBER_DIGITS {
-            assert!(
-                id[NUMBER_DIGITS - 1 - place] == b'0' + (rest % 10) as u8,
-                "a migration id starts with its position in the list as four digits"
-            );
-            rest /= 10;
-            place += 1;
-        }
-        assert!(rest == 0, "a list holds at most ten thousand migrations");
-        let mut at = NUMBER_DIGITS + 1;
-        while at < id.len() {
-            let byte = id[at];
-            assert!(
-                byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_',
-                "a migration name is lowercase letters, digits and underscores"
-            );
-            at += 1;
-        }
-        index += 1;
-    }
-}
-
 fn pending<'a>(
     migrations: &'a [Migration],
     components: &[Component],
@@ -155,3 +116,6 @@ impl Sql {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests;

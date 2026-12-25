@@ -11,6 +11,11 @@ use metis_gateway_contract::oauth::TokenHash;
 use crate::database::{DatabaseError, Row, Statement, Value};
 use crate::sql::{Sql, one};
 
+const _: () = assert!(
+    RECOVERY_CODE_COUNT == 10,
+    "the recovery code statements bind exactly ten codes"
+);
+
 #[derive(Clone, PartialEq, Eq, DebugCustom)]
 pub struct NewPassword {
     #[debug(redact)]
