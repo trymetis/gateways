@@ -285,6 +285,21 @@ impl SqlAccounts<'_> {
         }
     }
 
+    pub async fn restore(&self, name: &AccountName) -> Result<AccountId, AccountsError> {
+        let rows = self
+            .sql
+            .query(
+                self.sql.statements().accounts.restore,
+                vec![Value::from(name.as_str())],
+            )
+            .await?;
+        if let Some(row) = rows.first() {
+            return Ok(row.parsed(0)?);
+        }
+        self.state(name).await?;
+        Err(AccountsError::NotDeleted)
+    }
+
     pub async fn purge(&self, name: &AccountName) -> Result<AccountId, AccountsError> {
         let statements = &self.sql.statements().accounts;
         let (account, deleted) = self.state(name).await?;

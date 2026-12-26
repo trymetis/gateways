@@ -8,7 +8,7 @@ use crate::fakes::{
 };
 use crate::openapi::ApiDoc;
 
-const ROUTES: [(&str, &str); 103] = [
+const ROUTES: [(&str, &str); 111] = [
     ("get", "/v2/health"),
     ("get", "/v2/capabilities"),
     ("get", "/.well-known/oauth-authorization-server"),
@@ -31,6 +31,14 @@ const ROUTES: [(&str, &str); 103] = [
     ("get", "/v2/admin/accounts"),
     ("post", "/v2/admin/accounts"),
     ("delete", "/v2/admin/accounts/{name}"),
+    ("patch", "/v2/admin/accounts/{name}"),
+    ("put", "/v2/admin/accounts/{name}/avatar"),
+    ("delete", "/v2/admin/accounts/{name}/avatar"),
+    ("post", "/v2/admin/accounts/{name}/sign-out"),
+    ("post", "/v2/admin/accounts/{name}/unlock"),
+    ("post", "/v2/admin/accounts/{name}/restore"),
+    ("get", "/v2/admin/accounts/{name}/usage"),
+    ("get", "/v2/admin/status"),
     ("post", "/v2/admin/accounts/{name}/link"),
     ("post", "/v2/admin/accounts/{name}/purge"),
     ("get", "/v2/subscriptions"),

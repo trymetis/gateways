@@ -712,3 +712,42 @@ async fn a_message_taken_out_as_the_trash_is_emptied_is_kept_whole() {
         (1, 1)
     );
 }
+
+#[tokio::test]
+async fn the_space_mail_takes_follows_what_one_account_keeps() {
+    let test_store = TestStore::open().await;
+    let mail = mail(&test_store, test_store.blobs.clone());
+    let raw = Bytes::from_static(BUILT);
+    let mut longer = BUILT.to_vec();
+    longer.extend_from_slice(b"And ends at dusk.\r\n");
+    let other = id("account-bo.tanaka");
+    let empty = mail.used(&account()).await.unwrap();
+    let draft = mail
+        .store(&account(), raw.clone(), placed(Folder::Trash, None), None)
+        .await
+        .unwrap();
+    mail.store(&other, raw.clone(), placed(Folder::Inbox, None), None)
+        .await
+        .unwrap();
+    let stored = mail.used(&account()).await.unwrap();
+    mail.replace(
+        &account(),
+        &draft,
+        Bytes::from(longer),
+        placed(Folder::Trash, None),
+    )
+    .await
+    .unwrap();
+    let replaced = mail.used(&account()).await.unwrap();
+    delete(&mail, &[&draft]).await;
+    assert_eq!(
+        (
+            empty,
+            stored,
+            replaced,
+            mail.used(&account()).await.unwrap(),
+            mail.used(&other).await.unwrap(),
+        ),
+        (0, 202, 221, 0, 202)
+    );
+}

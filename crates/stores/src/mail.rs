@@ -166,6 +166,7 @@ impl StoredMail {
                     parsed: mail,
                     placement,
                     raw_key: key.as_str(),
+                    raw_size: size(raw),
                     provider_id,
                     filed_at: self.platform.now(),
                 },
@@ -199,6 +200,7 @@ impl StoredMail {
                     parsed: mail,
                     placement,
                     raw_key: key.as_str(),
+                    raw_size: size(raw),
                     provider_id,
                     filed_at: self.platform.now(),
                 },
@@ -549,6 +551,10 @@ impl Mail for StoredMail {
             .mail()
             .record_delivery(account, provider_id, &delivery)
             .await
+    }
+
+    async fn used(&self, account: &AccountId) -> Result<u64, MailError> {
+        self.sql.mail().used(account).await
     }
 
     async fn purge(&self, account: &AccountId) -> Result<(), MailError> {

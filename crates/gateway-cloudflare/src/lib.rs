@@ -110,6 +110,8 @@ fn read(vars: &HashMap<String, String>) -> Result<Config, StartError> {
     Ok(Config {
         settings: Settings {
             trash_lifetime: shared.trash_lifetime(),
+            gateway: "cloudflare",
+            version: env!("CARGO_PKG_VERSION"),
             domain: shared.domain,
             public_url: shared.url,
             admin_key: TokenHash::new(shared.admin_key_hash.0),

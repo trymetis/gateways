@@ -665,6 +665,181 @@
             "admin": []
           }
         ]
+      },
+      "patch": {
+        "tags": [
+          "admin"
+        ],
+        "operationId": "update_account",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "description": "The account name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminAccountPatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The account after the change",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountSummary"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A value is refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No account has that name",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "admin": []
+          }
+        ]
+      }
+    },
+    "/v2/admin/accounts/{name}/avatar": {
+      "put": {
+        "tags": [
+          "admin"
+        ],
+        "operationId": "put_account_avatar",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "description": "The account name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "image/webp": {
+              "schema": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                }
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "The avatar is stored"
+          },
+          "400": {
+            "description": "Not a WebP of the right size",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No account has that name",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The image is too large",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "admin": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "admin"
+        ],
+        "operationId": "delete_account_avatar",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "description": "The account name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The generated avatar is used again"
+          },
+          "404": {
+            "description": "No account has that name",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "admin": []
+          }
+        ]
       }
     },
     "/v2/admin/accounts/{name}/link": {
@@ -746,6 +921,186 @@
           },
           "409": {
             "description": "Only a deleted account can be purged",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "admin": []
+          }
+        ]
+      }
+    },
+    "/v2/admin/accounts/{name}/restore": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "operationId": "restore_account",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "description": "The account name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The account is back with its data, password and address; its apps connect again",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountSummary"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No account has that name",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The account is not deleted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "admin": []
+          }
+        ]
+      }
+    },
+    "/v2/admin/accounts/{name}/sign-out": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "operationId": "sign_out_account",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "description": "The account name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Every connected app has lost its access, and its subscriptions are gone"
+          },
+          "404": {
+            "description": "No account has that name",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "admin": []
+          }
+        ]
+      }
+    },
+    "/v2/admin/accounts/{name}/unlock": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "operationId": "unlock_account",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "description": "The account name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The failed attempts are forgotten, so the account can sign in at once"
+          },
+          "404": {
+            "description": "No account has that name",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "admin": []
+          }
+        ]
+      }
+    },
+    "/v2/admin/accounts/{name}/usage": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "operationId": "account_usage",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "description": "The account name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The bytes the account's messages and drive files take, null for a resource the gateway does not serve",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountUsage"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No account has that name",
             "content": {
               "application/json": {
                 "schema": {
@@ -921,6 +1276,31 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "admin": []
+          }
+        ]
+      }
+    },
+    "/v2/admin/status": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "operationId": "status",
+        "responses": {
+          "200": {
+            "description": "Which gateway answers, its version, and the domain and resources it serves",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayStatus"
                 }
               }
             }
@@ -4863,6 +5243,42 @@
           }
         ]
       },
+      "AccountUsage": {
+        "type": "object",
+        "required": [
+          "mail",
+          "drive"
+        ],
+        "properties": {
+          "drive": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          },
+          "mail": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
+      "AdminAccountPatch": {
+        "type": "object",
+        "properties": {
+          "displayName": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
       "AttachmentInput": {
         "oneOf": [
           {
@@ -6252,6 +6668,32 @@
           "spam",
           "trash"
         ]
+      },
+      "GatewayStatus": {
+        "type": "object",
+        "required": [
+          "gateway",
+          "version",
+          "domain",
+          "resources"
+        ],
+        "properties": {
+          "domain": {
+            "type": "string"
+          },
+          "gateway": {
+            "type": "string"
+          },
+          "resources": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Resource"
+            }
+          },
+          "version": {
+            "type": "string"
+          }
+        }
       },
       "Group": {
         "type": "object",

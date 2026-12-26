@@ -61,6 +61,9 @@ SELECT id, ?2, ?3 FROM accounts WHERE name = ?1 AND deleted = 0
 UPDATE accounts SET deleted = 1, stamp = ?2
 WHERE name = ?1 AND deleted = 0 RETURNING id
 
+-- name: restore
+UPDATE accounts SET deleted = 0 WHERE name = ?1 AND deleted = 1 RETURNING id
+
 -- name: purge_account
 DELETE FROM accounts WHERE id = ?1 AND deleted = 1
 

@@ -4,7 +4,7 @@ use axum::Router;
 use axum::extract::{DefaultBodyLimit, FromRef, MatchedPath, Request, State};
 use axum::middleware::{self, Next};
 use axum::response::Response;
-use axum::routing::{delete, get, patch, post, put};
+use axum::routing::{get, patch, post, put};
 use metis_gateway_contract::account::MAX_AVATAR_BYTES;
 use metis_gateway_contract::calendar::Calendar;
 use metis_gateway_contract::contacts::Contacts;
@@ -78,7 +78,30 @@ fn common() -> Router<Arc<Gateway>> {
             "/v2/admin/accounts",
             get(admin::list_accounts).post(admin::create_account),
         )
-        .route("/v2/admin/accounts/{name}", delete(admin::delete_account))
+        .route(
+            "/v2/admin/accounts/{name}",
+            patch(admin::update_account).delete(admin::delete_account),
+        )
+        .route(
+            "/v2/admin/accounts/{name}/avatar",
+            put(admin::put_account_avatar)
+                .delete(admin::delete_account_avatar)
+                .layer(DefaultBodyLimit::max(MAX_AVATAR_BYTES)),
+        )
+        .route(
+            "/v2/admin/accounts/{name}/sign-out",
+            post(admin::sign_out_account),
+        )
+        .route(
+            "/v2/admin/accounts/{name}/unlock",
+            post(admin::unlock_account),
+        )
+        .route(
+            "/v2/admin/accounts/{name}/restore",
+            post(admin::restore_account),
+        )
+        .route("/v2/admin/accounts/{name}/usage", get(admin::account_usage))
+        .route("/v2/admin/status", get(admin::status))
         .route("/v2/admin/accounts/{name}/link", post(admin::issue_link))
         .route(
             "/v2/admin/accounts/{name}/purge",

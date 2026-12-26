@@ -102,6 +102,8 @@ fn thumbprint(public: &[u8; 32]) -> String {
 
 #[derive(Debug, Clone)]
 pub struct Settings {
+    pub gateway: &'static str,
+    pub version: &'static str,
     pub domain: Domain,
     pub public_url: PublicUrl,
     pub admin_key: TokenHash,

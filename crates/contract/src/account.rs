@@ -394,7 +394,7 @@ pub enum AccountsError {
     AlreadyExists,
     #[error("the account is deleted")]
     Deleted,
-    #[error("only a deleted account can be purged")]
+    #[error("the account is not deleted")]
     NotDeleted,
     #[error("the password is wrong")]
     WrongPassword,
@@ -417,7 +417,9 @@ pub trait Accounts: Send + Sync {
     async fn list(&self) -> Result<Vec<AccountSummary>, AccountsError>;
     async fn find(&self, name: &AccountName) -> Result<Option<AccountId>, AccountsError>;
     async fn delete(&self, name: &AccountName) -> Result<AccountId, AccountsError>;
+    async fn restore(&self, name: &AccountName) -> Result<AccountId, AccountsError>;
     async fn purge(&self, name: &AccountName) -> Result<AccountId, AccountsError>;
+    async fn unlock(&self, account: &AccountId) -> Result<(), AccountsError>;
     async fn issue_link(&self, name: &AccountName) -> Result<IssuedLink, AccountsError>;
     async fn sign_in(
         &self,

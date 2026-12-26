@@ -4,17 +4,21 @@ use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
 use jiff::Timestamp;
-use metis_gateway_contract::account::{AccountName, AccountSummary, DisplayName, Password};
+use metis_gateway_contract::account::{
+    AccountName, AccountSummary, AccountsError, Avatar, DisplayName, Password,
+};
 use metis_gateway_contract::edit::Edit;
 use metis_gateway_contract::id::{AccountId, ClientId};
+use metis_gateway_contract::meta::Resource;
 use metis_gateway_contract::oauth::{Client, ClientDomain, ClientName, RedirectUri};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 use crate::auth::Admin;
 use crate::error::{ApiError, ErrorBody};
-use crate::extract::{JsonBody, Segments, parsed};
+use crate::extract::{JsonBody, RawBody, Segments, parsed};
 use crate::gateway::Gateway;
+use crate::oauth::sign_out_apps;
 use crate::token::{self, CLIENT_SECRET_PREFIX};
 use crate::wire::list;
 
@@ -248,6 +252,24 @@ pub async fn create_account(
 
 list!(AccountList, AccountSummary);
 
+async fn account_id(gateway: &Gateway, name: &AccountName) -> Result<AccountId, ApiError> {
+    Ok(gateway
+        .accounts
+        .find(name)
+        .await?
+        .ok_or(AccountsError::NotFound)?)
+}
+
+async fn summary(gateway: &Gateway, name: &AccountName) -> Result<AccountSummary, ApiError> {
+    Ok(gateway
+        .accounts
+        .list()
+        .await?
+        .into_iter()
+        .find(|summary| &summary.identity.name == name)
+        .ok_or(AccountsError::NotFound)?)
+}
+
 #[utoipa::path(
     get,
     path = "/v2/admin/accounts",
@@ -318,8 +340,7 @@ pub async fn delete_account(
     Segments(name): Segments<AccountName>,
 ) -> Result<StatusCode, ApiError> {
     let id = gateway.accounts.delete(&name).await?;
-    gateway.oauth.revoke_account(&id).await?;
-    gateway.subscriptions.end_for_account(&id).await?;
+    sign_out_apps(&gateway, &id).await?;
     tracing::info!(account = %name, "an account was deleted");
     Ok(StatusCode::NO_CONTENT)
 }
@@ -341,13 +362,7 @@ pub async fn purge_account(
     _admin: Admin,
     Segments(name): Segments<AccountName>,
 ) -> Result<StatusCode, ApiError> {
-    let summary = gateway
-        .accounts
-        .list()
-        .await?
-        .into_iter()
-        .find(|summary| summary.identity.name == name)
-        .ok_or_else(|| ApiError::not_found("no account has that name"))?;
+    let summary = summary(&gateway, &name).await?;
     if !summary.deleted {
         return Err(ApiError::conflict("only a deleted account can be purged"));
     }
@@ -368,6 +383,223 @@ pub async fn purge_account(
     gateway.accounts.purge(&name).await?;
     tracing::info!(account = %name, "an account was purged");
     Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct AdminAccountPatch {
+    #[serde(default)]
+    #[schema(value_type = Option<DisplayName>)]
+    display_name: Edit<DisplayName>,
+}
+
+#[utoipa::path(
+    patch,
+    path = "/v2/admin/accounts/{name}",
+    params(("name" = String, Path, description = "The account name")),
+    request_body = AdminAccountPatch,
+    responses(
+        (status = 200, description = "The account after the change", body = AccountSummary),
+        (status = 400, description = "A value is refused", body = ErrorBody),
+        (status = 404, description = "No account has that name", body = ErrorBody),
+    ),
+    security(("admin" = [])),
+    tag = "admin"
+)]
+pub async fn update_account(
+    State(gateway): State<Arc<Gateway>>,
+    _admin: Admin,
+    Segments(name): Segments<AccountName>,
+    JsonBody(patch): JsonBody<AdminAccountPatch>,
+) -> Result<Json<AccountSummary>, ApiError> {
+    let id = account_id(&gateway, &name).await?;
+    let display_name = match patch.display_name {
+        Edit::Keep => None,
+        Edit::Clear => Some(None),
+        Edit::Set(name) => Some(Some(name)),
+    };
+    if let Some(display_name) = display_name {
+        gateway.accounts.set_display_name(&id, display_name).await?;
+        tracing::info!(account = %name, "an account's display name was changed");
+    }
+    Ok(Json(summary(&gateway, &name).await?))
+}
+
+#[utoipa::path(
+    put,
+    path = "/v2/admin/accounts/{name}/avatar",
+    params(("name" = String, Path, description = "The account name")),
+    request_body(content = Vec<u8>, content_type = "image/webp"),
+    responses(
+        (status = 204, description = "The avatar is stored"),
+        (status = 400, description = "Not a WebP of the right size", body = ErrorBody),
+        (status = 404, description = "No account has that name", body = ErrorBody),
+        (status = 413, description = "The image is too large", body = ErrorBody),
+    ),
+    security(("admin" = [])),
+    tag = "admin"
+)]
+pub async fn put_account_avatar(
+    State(gateway): State<Arc<Gateway>>,
+    _admin: Admin,
+    Segments(name): Segments<AccountName>,
+    RawBody(body): RawBody,
+) -> Result<StatusCode, ApiError> {
+    let id = account_id(&gateway, &name).await?;
+    gateway
+        .accounts
+        .set_avatar(&id, Avatar::try_from(body)?)
+        .await?;
+    tracing::info!(account = %name, "an account's avatar was changed");
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[utoipa::path(
+    delete,
+    path = "/v2/admin/accounts/{name}/avatar",
+    params(("name" = String, Path, description = "The account name")),
+    responses(
+        (status = 204, description = "The generated avatar is used again"),
+        (status = 404, description = "No account has that name", body = ErrorBody),
+    ),
+    security(("admin" = [])),
+    tag = "admin"
+)]
+pub async fn delete_account_avatar(
+    State(gateway): State<Arc<Gateway>>,
+    _admin: Admin,
+    Segments(name): Segments<AccountName>,
+) -> Result<StatusCode, ApiError> {
+    let id = account_id(&gateway, &name).await?;
+    gateway.accounts.clear_avatar(&id).await?;
+    tracing::info!(account = %name, "an account's avatar was removed");
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[utoipa::path(
+    post,
+    path = "/v2/admin/accounts/{name}/sign-out",
+    params(("name" = String, Path, description = "The account name")),
+    responses(
+        (status = 204, description = "Every connected app has lost its access, and its subscriptions are gone"),
+        (status = 404, description = "No account has that name", body = ErrorBody),
+    ),
+    security(("admin" = [])),
+    tag = "admin"
+)]
+pub async fn sign_out_account(
+    State(gateway): State<Arc<Gateway>>,
+    _admin: Admin,
+    Segments(name): Segments<AccountName>,
+) -> Result<StatusCode, ApiError> {
+    let id = account_id(&gateway, &name).await?;
+    sign_out_apps(&gateway, &id).await?;
+    tracing::info!(account = %name, "an account was signed out of its apps");
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[utoipa::path(
+    post,
+    path = "/v2/admin/accounts/{name}/unlock",
+    params(("name" = String, Path, description = "The account name")),
+    responses(
+        (status = 204, description = "The failed attempts are forgotten, so the account can sign in at once"),
+        (status = 404, description = "No account has that name", body = ErrorBody),
+    ),
+    security(("admin" = [])),
+    tag = "admin"
+)]
+pub async fn unlock_account(
+    State(gateway): State<Arc<Gateway>>,
+    _admin: Admin,
+    Segments(name): Segments<AccountName>,
+) -> Result<StatusCode, ApiError> {
+    let id = account_id(&gateway, &name).await?;
+    gateway.accounts.unlock(&id).await?;
+    tracing::info!(account = %name, "an account was unlocked");
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[utoipa::path(
+    post,
+    path = "/v2/admin/accounts/{name}/restore",
+    params(("name" = String, Path, description = "The account name")),
+    responses(
+        (status = 200, description = "The account is back with its data, password and address; its apps connect again", body = AccountSummary),
+        (status = 404, description = "No account has that name", body = ErrorBody),
+        (status = 409, description = "The account is not deleted", body = ErrorBody),
+    ),
+    security(("admin" = [])),
+    tag = "admin"
+)]
+pub async fn restore_account(
+    State(gateway): State<Arc<Gateway>>,
+    _admin: Admin,
+    Segments(name): Segments<AccountName>,
+) -> Result<Json<AccountSummary>, ApiError> {
+    gateway.accounts.restore(&name).await?;
+    tracing::info!(account = %name, "a deleted account was restored");
+    Ok(Json(summary(&gateway, &name).await?))
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct AccountUsage {
+    #[schema(required)]
+    mail: Option<u64>,
+    #[schema(required)]
+    drive: Option<u64>,
+}
+
+#[utoipa::path(
+    get,
+    path = "/v2/admin/accounts/{name}/usage",
+    params(("name" = String, Path, description = "The account name")),
+    responses(
+        (status = 200, description = "The bytes the account's messages and drive files take, null for a resource the gateway does not serve", body = AccountUsage),
+        (status = 404, description = "No account has that name", body = ErrorBody),
+    ),
+    security(("admin" = [])),
+    tag = "admin"
+)]
+pub async fn account_usage(
+    State(gateway): State<Arc<Gateway>>,
+    _admin: Admin,
+    Segments(name): Segments<AccountName>,
+) -> Result<Json<AccountUsage>, ApiError> {
+    let id = account_id(&gateway, &name).await?;
+    let mail = match &gateway.mail {
+        Some(mail) => Some(mail.used(&id).await?),
+        None => None,
+    };
+    let drive = match &gateway.drive {
+        Some(drive) => Some(drive.quota(&id).await?.used),
+        None => None,
+    };
+    Ok(Json(AccountUsage { mail, drive }))
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct GatewayStatus {
+    gateway: String,
+    version: String,
+    domain: String,
+    resources: Vec<Resource>,
+}
+
+#[utoipa::path(
+    get,
+    path = "/v2/admin/status",
+    responses((status = 200, description = "Which gateway answers, its version, and the domain and resources it serves", body = GatewayStatus)),
+    security(("admin" = [])),
+    tag = "admin"
+)]
+pub async fn status(State(gateway): State<Arc<Gateway>>, _admin: Admin) -> Json<GatewayStatus> {
+    Json(GatewayStatus {
+        gateway: gateway.settings.gateway.to_owned(),
+        version: gateway.settings.version.to_owned(),
+        domain: gateway.settings.domain.to_string(),
+        resources: gateway.resources(),
+    })
 }
 
 #[cfg(test)]

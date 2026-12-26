@@ -467,6 +467,7 @@ pub trait Mail: Send + Sync {
         provider_id: &str,
         delivery: Delivery,
     ) -> Result<Option<MessageId>, MailError>;
+    async fn used(&self, account: &AccountId) -> Result<u64, MailError>;
     async fn purge(&self, account: &AccountId) -> Result<(), MailError>;
 }
 

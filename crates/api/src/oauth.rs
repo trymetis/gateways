@@ -1132,12 +1132,17 @@ pub struct PasswordForm {
     sign_out_apps: bool,
 }
 
-async fn sign_out_apps(gateway: &Gateway, name: &AccountName) -> Result<(), ApiError> {
-    if let Some(account) = gateway.accounts.find(name).await? {
-        gateway.oauth.revoke_account(&account).await?;
-        gateway.subscriptions.end_for_account(&account).await?;
-    }
+pub async fn sign_out_apps(gateway: &Gateway, account: &AccountId) -> Result<(), ApiError> {
+    gateway.oauth.revoke_account(account).await?;
+    gateway.subscriptions.end_for_account(account).await?;
     Ok(())
+}
+
+async fn sign_out_apps_of(gateway: &Gateway, name: &AccountName) -> Result<(), ApiError> {
+    match gateway.accounts.find(name).await? {
+        Some(account) => sign_out_apps(gateway, &account).await,
+        None => Ok(()),
+    }
 }
 
 #[utoipa::path(
@@ -1204,7 +1209,7 @@ pub async fn set_password(
             tracing::info!(account = %account, "a password was set");
             let mut apps_kept = false;
             if form.sign_out_apps {
-                match sign_out_apps(&gateway, &account).await {
+                match sign_out_apps_of(&gateway, &account).await {
                     Ok(()) => {
                         tracing::info!(account = %account, "every connected app was signed out");
                     }

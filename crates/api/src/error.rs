@@ -4,7 +4,7 @@ use std::fmt::Display;
 use axum::Json;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use metis_gateway_contract::account::AccountsError;
+use metis_gateway_contract::account::{AccountsError, AvatarError};
 use metis_gateway_contract::backend::Chain;
 use metis_gateway_contract::calendar::CalendarError;
 use metis_gateway_contract::change::ChangeLogError;
@@ -147,6 +147,15 @@ impl From<AccountsError> for ApiError {
             AccountsError::InvalidToken => Self::bad_request(error),
             AccountsError::Throttled { .. } => Self::throttled(error),
             AccountsError::Backend(_) => Self::unavailable(&error),
+        }
+    }
+}
+
+impl From<AvatarError> for ApiError {
+    fn from(error: AvatarError) -> Self {
+        match error {
+            AvatarError::TooLarge => Self::too_large(error),
+            other => Self::bad_request(other),
         }
     }
 }

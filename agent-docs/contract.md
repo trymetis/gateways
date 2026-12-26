@@ -121,6 +121,7 @@ Workspace rules are in [AGENTS.md](../AGENTS.md), the crates in [architecture.md
 - **`GET /v2/capabilities` takes only a client token** and answers `{ "domain", "resources" }`; a resource not listed is not served.
   - A client reads it before any user signs in, to offer the resources the gateway serves; an account token and the admin key are refused.
   - Metis compares `domain` with its server entry.
+- **`GET /v2/admin/status` answers which gateway runs, its version, its domain and its resources**, for the admin alone, so nobody else learns which release to attack.
 - **The OAuth metadata at `/.well-known/oauth-authorization-server` lists every scope in `scopes_supported`**: one per resource, named after it, and `subscriptions` for the client token.
 
 ### Clients
@@ -177,16 +178,20 @@ Workspace rules are in [AGENTS.md](../AGENTS.md), the crates in [architecture.md
 - **Each gateway keeps its own accounts, created by the admin, who may set the first password and never changes it afterwards.**
 - **An account name is lowercase letters, digits, dots, hyphens and underscores**, starting and ending with a letter or digit, so `name@domain` is always a valid address.
 - **A password's minimum length is the one NIST SP 800-63B sets for a password that is the only factor.**
-- **A display name is optional and one line.** The admin sets it when creating the account, and the user changes or clears it with `PATCH /v2/account`.
+- **A display name is optional and one line.** The user changes or clears it with `PATCH /v2/account`, and the admin with `PATCH /v2/admin/accounts/{name}`.
 - **Deleting an account is soft.** A deleted account cannot sign in, its grants and subscriptions are revoked, mail for it is dropped, and its data stays.
   - `POST /v2/admin/accounts/{name}/purge` removes all of its data and files.
   - Its name stays taken until it is purged.
+  - `POST /v2/admin/accounts/{name}/restore` undoes the delete: the account signs in with the password it had and has its data, and its apps connect again. Mail dropped meanwhile is not recovered.
+- **The admin can sign an account out of every app, forget its failed sign-ins and read the bytes its mail and drive take**, with `sign-out`, `unlock` and `usage` under `/v2/admin/accounts/{name}`.
+  - Mail counts each raw message whole, and drive counts each stored file once, as its quota does. A resource the gateway does not serve is `null`.
 
 ### Profile and avatar
 
 - **`GET /v2/account` answers `{ id, name, displayName, email, image }`**, the profile Metis's OAuth drivers read right after sign-in; `email` is the account's `name@domain`.
 - **Every account has a generated avatar**, an SVG the gateway draws from the account's name.
 - **An uploaded avatar is a small square WebP, stored in the gateway's database**, so every gateway accepts uploads and the route is required.
+  - The user sets and removes it at `/v2/account/avatar`, and the admin at `/v2/admin/accounts/{name}/avatar`, under the same limits.
   - The gateway reads only the WebP header to check the format and size, and never encodes an image; Rust's `image` crate encodes WebP lossless only.
   - Metis shrinks the picked image before sending it, as it does workspace logos.
 - **`image` is a data URL**: the uploaded WebP, otherwise the generated SVG. Metis shows the stored string in the browser, where no token is sent.

@@ -305,6 +305,25 @@ impl Accounts for FakeAccounts {
         })
     }
 
+    async fn restore(&self, name: &AccountName) -> Result<AccountId, AccountsError> {
+        self.with(|records| {
+            let record = records
+                .iter_mut()
+                .find(|record| &record.identity.name == name)
+                .ok_or(AccountsError::NotFound)?;
+            if !record.deleted {
+                return Err(AccountsError::NotDeleted);
+            }
+            record.deleted = false;
+            Ok(record.identity.id.clone())
+        })
+    }
+
+    async fn unlock(&self, _: &AccountId) -> Result<(), AccountsError> {
+        *self.throttled.lock().unwrap() = None;
+        Ok(())
+    }
+
     async fn purge(&self, name: &AccountName) -> Result<AccountId, AccountsError> {
         self.with(|records| {
             let index = records
@@ -1526,6 +1545,14 @@ impl Mail for FakeMail {
         self.find_by_provider_id(account, provider_id).await
     }
 
+    async fn used(&self, account: &AccountId) -> Result<u64, MailError> {
+        Ok(self
+            .mine(account, None)
+            .iter()
+            .map(|stored| u64::try_from(stored.raw.len()).unwrap())
+            .sum())
+    }
+
     async fn purge(&self, account: &AccountId) -> Result<(), MailError> {
         self.with(|state| state.messages.retain(|stored| &stored.account != account));
         Ok(())
@@ -2420,6 +2447,8 @@ pub fn settings() -> Settings {
         signing_keys: SigningKeys::new(vec![SEED]).unwrap(),
         max_body_bytes: 65_536,
         trash_lifetime: None,
+        gateway: "resend",
+        version: "0.2.7",
     }
 }
 

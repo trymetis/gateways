@@ -124,6 +124,8 @@ async fn run(vars: HashMap<String, String>) -> Result<(), StartError> {
     let policy = shared.policy()?;
     let settings = Settings {
         trash_lifetime: shared.trash_lifetime(),
+        gateway: "resend",
+        version: env!("CARGO_PKG_VERSION"),
         domain: shared.domain,
         public_url: shared.url,
         admin_key: TokenHash::new(shared.admin_key_hash.0),

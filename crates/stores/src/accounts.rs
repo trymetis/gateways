@@ -162,8 +162,16 @@ impl Accounts for LocalAccounts {
         self.sql.accounts().delete(name, self.stamp()?).await
     }
 
+    async fn restore(&self, name: &AccountName) -> Result<AccountId, AccountsError> {
+        self.sql.accounts().restore(name).await
+    }
+
     async fn purge(&self, name: &AccountName) -> Result<AccountId, AccountsError> {
         self.sql.accounts().purge(name).await
+    }
+
+    async fn unlock(&self, account: &AccountId) -> Result<(), AccountsError> {
+        self.sql.accounts().clear_failures(account).await
     }
 
     async fn issue_link(&self, name: &AccountName) -> Result<IssuedLink, AccountsError> {

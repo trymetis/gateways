@@ -8,7 +8,7 @@ use super::http::Api;
 use super::view;
 
 const CONSENT_FIELD: &str = "name=\"consent\" value=\"";
-const PASSWORD: &str = "tidepool-lantern-kiln-0417";
+pub const PASSWORD: &str = "tidepool-lantern-kiln-0417";
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]

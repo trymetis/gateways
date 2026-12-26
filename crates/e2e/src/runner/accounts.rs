@@ -410,6 +410,131 @@ async fn admin(context: &Context) -> Result<(), Failure> {
     )
 }
 
+async fn administered(context: &Context, account: &Account) -> Result<(), Failure> {
+    let world = &context.world;
+    let path = format!("/v2/admin/accounts/{}", account.name);
+    let renamed: Value = world
+        .admin
+        .patch(&path, &json!({ "displayName": "Eda Wren" }))
+        .await?
+        .expect(StatusCode::OK)?
+        .json()?;
+    equal(
+        "the display name the admin set",
+        &renamed["displayName"],
+        &json!("Eda Wren"),
+    )?;
+    world
+        .admin
+        .send(
+            Method::PUT,
+            &format!("{path}/avatar"),
+            Body::Bytes(AVATAR.to_vec(), "image/webp".to_owned()),
+            &[],
+        )
+        .await?
+        .expect(StatusCode::NO_CONTENT)?;
+    equal(
+        "the avatar the admin set",
+        &own(account, "/image").await?,
+        &format!("data:image/webp;base64,{}", STANDARD.encode(AVATAR)),
+    )?;
+    world
+        .admin
+        .delete(&format!("{path}/avatar"))
+        .await?
+        .expect(StatusCode::NO_CONTENT)?;
+    let usage: Value = world
+        .admin
+        .get(&format!("{path}/usage"))
+        .await?
+        .expect(StatusCode::OK)?
+        .json()?;
+    for resource in ["mail", "drive"] {
+        let expected = if world.serves(resource) {
+            json!(0)
+        } else {
+            Value::Null
+        };
+        equal(
+            &format!("the {resource} usage of a new account"),
+            &usage[resource],
+            &expected,
+        )?;
+    }
+    world
+        .admin
+        .post(&format!("{path}/unlock"), &json!({}))
+        .await?
+        .expect(StatusCode::NO_CONTENT)?;
+    world
+        .admin
+        .post(&format!("{path}/restore"), &json!({}))
+        .await?
+        .expect(StatusCode::CONFLICT)?;
+    account
+        .api
+        .get("/v2/account")
+        .await?
+        .expect(StatusCode::OK)?;
+    world
+        .admin
+        .post(&format!("{path}/sign-out"), &json!({}))
+        .await?
+        .expect(StatusCode::NO_CONTENT)?;
+    account
+        .api
+        .get("/v2/account")
+        .await?
+        .expect(StatusCode::UNAUTHORIZED)?;
+    world
+        .admin
+        .delete(&path)
+        .await?
+        .expect(StatusCode::NO_CONTENT)?;
+    let restored: Value = world
+        .admin
+        .post(&format!("{path}/restore"), &json!({}))
+        .await?
+        .expect(StatusCode::OK)?
+        .json()?;
+    equal(
+        "the restored account",
+        &json!([restored["name"], restored["deleted"]]),
+        &json!([account.name, false]),
+    )?;
+    let scope = world.resources.join(" ");
+    setup::authorize(
+        &world.api,
+        &world.client,
+        &account.name,
+        setup::PASSWORD,
+        &scope,
+    )
+    .await
+    .map(|_| ())
+}
+
+async fn administration(context: &Context) -> Result<(), Failure> {
+    let world = &context.world;
+    let status: Value = world
+        .admin
+        .get("/v2/admin/status")
+        .await?
+        .expect(StatusCode::OK)?
+        .json()?;
+    equal(
+        "the domain and resources in the status",
+        &json!([status["domain"], status["resources"]]),
+        &json!([world.domain, world.resources]),
+    )?;
+    let name = format!("eda.{}", world.run);
+    let account = setup::account(world, &name, "Eda Finch").await?;
+    let checked = administered(context, &account).await;
+    let removed = setup::remove(world, &account).await;
+    checked.and(removed)
+}
+
 pub async fn run(context: &Context, report: &mut Report) {
     report.record("accounts: the profile changes", profile(context).await);
     report.record(
@@ -419,6 +544,10 @@ pub async fn run(context: &Context, report: &mut Report) {
     report.record(
         "accounts: the admin lists accounts and clients",
         admin(context).await,
+    );
+    report.record(
+        "accounts: the admin renames, measures, signs out and restores an account",
+        administration(context).await,
     );
     report.record(
         "accounts: the discovery documents name the gateway",

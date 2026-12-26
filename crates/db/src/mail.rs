@@ -26,6 +26,7 @@ pub struct NewMail<'a> {
     pub parsed: &'a ParsedMail,
     pub placement: &'a Placement,
     pub raw_key: &'a str,
+    pub raw_size: u64,
     pub provider_id: Option<&'a str>,
     pub filed_at: Timestamp,
 }
@@ -189,6 +190,7 @@ fn message_params(
         Value::from(filenames),
         Value::from(serde_json::to_string(&mail.placement.delivered_to)?),
         Value::from(mail.filed_at),
+        Value::from(count(mail.raw_size)?),
     ])
 }
 
@@ -926,6 +928,22 @@ impl SqlMail<'_> {
         batch.extend(self.early_delivery(account, Some(provider_id)));
         self.sql.batch(batch).await?;
         self.find_by_provider_id(account, provider_id).await
+    }
+
+    pub async fn used(&self, account: &AccountId) -> Result<u64, MailError> {
+        let rows = self
+            .sql
+            .query(
+                self.sql.statements().mail.used,
+                vec![Value::from(account.as_str())],
+            )
+            .await?;
+        let used = rows
+            .first()
+            .map(|row| size(row.integer(0)?))
+            .transpose()?
+            .unwrap_or_default();
+        Ok(used)
     }
 
     pub async fn purge(&self, account: &AccountId) -> Result<Vec<String>, MailError> {

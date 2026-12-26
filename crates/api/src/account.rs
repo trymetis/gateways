@@ -105,11 +105,10 @@ pub async fn put_avatar(
     access: AccountAccess,
     RawBody(body): RawBody,
 ) -> Result<StatusCode, ApiError> {
-    let image = Avatar::try_from(body).map_err(|error| match error {
-        metis_gateway_contract::account::AvatarError::TooLarge => ApiError::too_large(error),
-        other => ApiError::bad_request(other),
-    })?;
-    gateway.accounts.set_avatar(&access.account, image).await?;
+    gateway
+        .accounts
+        .set_avatar(&access.account, Avatar::try_from(body)?)
+        .await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

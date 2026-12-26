@@ -30,6 +30,7 @@ CREATE TABLE messages (
     delivery_at BIGINT,
     header_block TEXT NOT NULL,
     raw_key TEXT NOT NULL,
+    raw_size BIGINT NOT NULL,
     provider_id TEXT,
     search_from TEXT NOT NULL,
     search_to TEXT NOT NULL,

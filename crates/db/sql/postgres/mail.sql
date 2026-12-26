@@ -80,10 +80,10 @@ INSERT INTO messages (account, id, thread, thread_key, folder, sender, recipient
     subject, snippet, date, read, starred, has_attachments, copied, blind, reply_to, html,
     text, in_reply_to, refs, received_at, message_id_header, unsubscribe, delivery,
     header_block, raw_key, provider_id, search_from, search_to, search_cc, search_body,
-    search_filenames, delivered_to, filed_at)
+    search_filenames, delivered_to, filed_at, raw_size)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18,
     $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33,
-    $34)
+    $34, $35)
 
 -- name: insert_attachment
 INSERT INTO message_attachments
@@ -99,8 +99,8 @@ UPDATE messages SET thread = $3, thread_key = $4, folder = $5, sender = $6,
     has_attachments = $13, copied = $14, blind = $15, reply_to = $16, html = $17,
     text = $18, in_reply_to = $19, refs = $20, received_at = $21,
     message_id_header = $22, unsubscribe = $23, delivery = $24, delivery_at = NULL,
-    header_block = $25, raw_key = $26, provider_id = $27, search_from = $28, search_to = $29,
-    search_cc = $30, search_body = $31, search_filenames = $32,
+    header_block = $25, raw_key = $26, raw_size = $35, provider_id = $27,
+    search_from = $28, search_to = $29, search_cc = $30, search_body = $31, search_filenames = $32,
     delivered_to = $33,
     filed_at = CASE WHEN folder = $5 THEN filed_at ELSE $34 END
 WHERE account = $1 AND id = $2
@@ -201,6 +201,9 @@ WHERE account = $1 AND provider_id = $2 AND EXISTS (
 
 -- name: purge_deliveries
 DELETE FROM pending_deliveries WHERE account = $1
+
+-- name: used
+SELECT coalesce(sum(raw_size), 0)::bigint FROM messages WHERE account = $1
 
 -- name: raw_keys
 SELECT raw_key FROM messages WHERE account = $1

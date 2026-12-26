@@ -21,15 +21,19 @@ impl PasswordHasher for Plain {
     }
 }
 
-#[tokio::test]
-async fn setting_a_password_ends_every_other_link() {
-    let test_store = TestStore::open().await;
-    let accounts = LocalAccounts::new(
+fn local(test_store: &TestStore) -> LocalAccounts {
+    LocalAccounts::new(
         test_store.sql.clone(),
         Arc::new(Plain),
         test_store.platform.clone(),
         Policy::default(),
-    );
+    )
+}
+
+#[tokio::test]
+async fn setting_a_password_ends_every_other_link() {
+    let test_store = TestStore::open().await;
+    let accounts = local(&test_store);
     let name: AccountName = id("odile.marchetti");
     accounts.create(name.clone(), None, None).await.unwrap();
     let older = accounts.issue_link(&name).await.unwrap().token;
@@ -124,4 +128,79 @@ async fn a_repeated_row_and_a_missing_parent_are_told_apart() {
     .await;
     assert!(matches!(repeated, Err(DatabaseError::Unique)));
     assert!(matches!(orphan, Err(DatabaseError::Reference)));
+}
+
+#[tokio::test]
+async fn a_restored_account_signs_in_with_the_password_it_had() {
+    let test_store = TestStore::open().await;
+    let accounts = local(&test_store);
+    let name: AccountName = id("odile.marchetti");
+    let password: Password = id("tidepool-lantern-kiln");
+    let created = accounts
+        .create(name.clone(), None, Some(password.clone()))
+        .await
+        .unwrap()
+        .identity
+        .id;
+    assert!(matches!(
+        accounts.restore(&name).await,
+        Err(AccountsError::NotDeleted)
+    ));
+    accounts.delete(&name).await.unwrap();
+    let refused = accounts.sign_in(&name, &password).await;
+    let restored = accounts.restore(&name).await.unwrap();
+    assert!(matches!(refused, Err(AccountsError::Deleted)));
+    assert_eq!(
+        (
+            restored,
+            accounts.sign_in(&name, &password).await.unwrap(),
+            accounts.profile(&created).await.unwrap().identity.name,
+        ),
+        (created.clone(), created, name)
+    );
+}
+
+#[tokio::test]
+async fn an_account_nobody_created_cannot_be_restored() {
+    let test_store = TestStore::open().await;
+    assert!(matches!(
+        local(&test_store).restore(&id("nobody")).await,
+        Err(AccountsError::NotFound)
+    ));
+}
+
+#[tokio::test]
+async fn unlocking_forgets_the_failed_attempts() {
+    let test_store = TestStore::open().await;
+    let accounts = local(&test_store);
+    let name: AccountName = id("odile.marchetti");
+    let password: Password = id("tidepool-lantern-kiln");
+    let account = accounts
+        .create(name.clone(), None, Some(password.clone()))
+        .await
+        .unwrap()
+        .identity
+        .id;
+    let guess: Password = id("saffron-harbour-loom");
+    let mut tries = 0;
+    while matches!(
+        accounts.sign_in(&name, &guess).await,
+        Err(AccountsError::WrongPassword)
+    ) {
+        tries += 1;
+    }
+    assert!(matches!(
+        accounts.sign_in(&name, &password).await,
+        Err(AccountsError::Throttled { .. })
+    ));
+    accounts.unlock(&account).await.unwrap();
+    assert_eq!(accounts.sign_in(&name, &password).await.unwrap(), account);
+    let mut again = 0;
+    while matches!(
+        accounts.sign_in(&name, &guess).await,
+        Err(AccountsError::WrongPassword)
+    ) {
+        again += 1;
+    }
+    assert_eq!(tries, again);
 }
