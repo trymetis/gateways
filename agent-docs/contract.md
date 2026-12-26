@@ -140,6 +140,7 @@ Workspace rules are in [AGENTS.md](../AGENTS.md), the crates in [architecture.md
 - **Authorizing again for a client that holds a grant for the account adds the newly requested scopes to that grant**, which keeps its id, its tokens and its subscriptions.
   - Metis asks only for the scopes of the resources being connected, so adding drive after mail is a second authorization.
   - Consent is skipped when the grant already holds every requested scope.
+  - `prompt=select_account` on `/oauth/authorize` then shows a page to continue as the signed-in account or use another, so a person can connect a second one; any other `prompt` is ignored.
 - **`/oauth/authorize` requires `state`**, the client's value tied to its user's session, so a code stolen from one sign-in cannot be planted in another.
 - **Access and refresh tokens are opaque random strings stored as sha256 hashes**, so revoking one deletes a row and no signing key exists.
 - **Every token and secret starts with a prefix naming its kind**: `mga_` access, `mgr_` refresh, `mgc_` client token, `mgo_` sign-in code, `mgs_` client secret, `mgk_` admin key, `mgl_` calendar link and `link_` password link token.

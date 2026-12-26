@@ -236,11 +236,19 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "prompt",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
           "200": {
-            "description": "The sign-in or consent page",
+            "description": "The sign-in, account or consent page; prompt=select_account shows the account page where the gateway would otherwise continue as the signed-in account",
             "content": {
               "text/html": {}
             }

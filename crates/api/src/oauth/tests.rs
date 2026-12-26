@@ -348,6 +348,85 @@ fn a_signed_in_user_asking_for_granted_scopes_skips_sign_in_and_consent() {
     );
 }
 
+fn prompted(
+    gateway: &std::sync::Arc<crate::gateway::Gateway>,
+    scope: &str,
+    prompt: &str,
+    cookie: Option<&str>,
+) -> Answer {
+    let uri = format!(
+        "{}&prompt={}",
+        authorize_uri(scope, "kiln-85"),
+        prompt.replace(' ', "+")
+    );
+    let mut request = json_request("GET", &uri, None, None);
+    if let Some(cookie) = cookie {
+        request
+            .headers_mut()
+            .insert("cookie", cookie.parse().unwrap());
+    }
+    call(gateway, request)
+}
+
+#[test]
+fn an_app_can_ask_a_signed_in_user_to_choose_the_account() {
+    let (gateway, _) = setup();
+    let (code, cookie) = code_after_sign_in(&gateway, "mail");
+    exchange(&gateway, &code);
+    for prompt in ["select_account", "consent select_account"] {
+        let page = prompted(&gateway, "mail", prompt, Some(&cookie));
+        assert_eq!(
+            (
+                page.status.as_u16(),
+                page.text()
+                    .contains("Continue as ana.rivas@quillfeather.org"),
+                page.text().contains("Use another account"),
+            ),
+            (200, true, true),
+            "{prompt}"
+        );
+
+        let continued = allow(&gateway, &consent_field(&page));
+        let pairs = query_of(&continued);
+        let tokens = exchange(&gateway, &value(&pairs, "code").unwrap()).json();
+        assert_eq!(
+            (value(&pairs, "state"), tokens["scope"].clone()),
+            (Some("kiln-85".to_owned()), json!("mail")),
+            "{prompt}"
+        );
+    }
+}
+
+#[test]
+fn a_prompt_the_gateway_does_not_know_changes_nothing() {
+    let (gateway, _) = setup();
+    let (code, cookie) = code_after_sign_in(&gateway, "mail");
+    exchange(&gateway, &code);
+    for prompt in ["", "login", "select_accounts"] {
+        let answer = prompted(&gateway, "mail", prompt, Some(&cookie));
+        assert!(value(&query_of(&answer), "code").is_some(), "{prompt}");
+    }
+}
+
+#[test]
+fn choosing_the_account_adds_no_page_to_sign_in_or_consent() {
+    let (gateway, _) = setup();
+    let signed_out = prompted(&gateway, "mail", "select_account", None).text();
+    let (code, cookie) = code_after_sign_in(&gateway, "mail");
+    exchange(&gateway, &code);
+    let consent = prompted(&gateway, "drive", "select_account", Some(&cookie)).text();
+    assert_eq!(
+        (
+            signed_out.contains(r#"name="password""#),
+            signed_out.contains("Continue as"),
+            consent.contains("Your drive"),
+            consent.contains("Use another account"),
+            consent.contains("Continue as"),
+        ),
+        (true, false, true, true, false)
+    );
+}
+
 #[test]
 fn a_second_authorization_adds_its_scope_to_the_one_grant() {
     let (gateway, fakes) = setup();

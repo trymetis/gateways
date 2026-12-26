@@ -1,0 +1,18 @@
+{% extends "layout.html" %}
+{% block title %}Choose an account{% endblock %}
+{% block heading %}Choose an account{% endblock %}
+{% block lead %}{{ client_name }} wants to connect to your account{% endblock %}
+{% block style %}{{ crate::pages::styles::ACCOUNT|safe }}{% endblock %}
+{% block mono_font %}{% endblock %}
+{% block body %}
+<div class="flex flex-col gap-3">
+<form class="flex flex-col" method="post" action="/oauth/authorize">
+<input type="hidden" name="consent" value="{{ consent }}">
+<button class="press sinks waits focus-ring action outlined border-primary bg-primary text-on-primary hover:opacity-90" name="action" value="allow">Continue as {{ email }}</button>
+</form>
+<form class="flex flex-col" method="post" action="/oauth/authorize">
+{% include "partials/authorize_fields.html" %}
+<button class="press sinks waits focus-ring action outlined border-border bg-background text-foreground hover:bg-panel" name="action" value="switch">Use another account</button>
+</form>
+</div>
+{% endblock %}

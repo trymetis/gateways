@@ -3,7 +3,8 @@ use std::path::PathBuf;
 use askama::Template;
 use jiff::Timestamp;
 use metis_gateway_api::{
-    CodesPage, ConsentPage, FONTS, Icon, MessagePage, PasswordPage, Permission, SignInPage, Wait,
+    AccountPage, CodesPage, ConsentPage, FONTS, Icon, MessagePage, PasswordPage, Permission,
+    SignInPage, Wait,
 };
 use metis_gateway_contract::account::{MIN_PASSWORD_CHARS, RecoveryCode};
 use metis_gateway_contract::oauth::Scope;
@@ -109,6 +110,19 @@ fn rendered() -> Result<Vec<(&'static str, String)>, Box<dyn std::error::Error>>
         (
             "consent_several.html",
             consent(&[Scope::Mail, Scope::Drive, Scope::Calendar, Scope::Contacts]).render()?,
+        ),
+        (
+            "account.html",
+            AccountPage {
+                client_name: "Lantern Metis",
+                email: "ana.rivas@quillfeather.org",
+                consent: "kiln-consent-81.mac",
+                client_id: "client-lantern",
+                redirect_uri: REDIRECT,
+                state: "kiln-81",
+                scope: "mail calendar",
+            }
+            .render()?,
         ),
         ("password.html", password().render()?),
         (

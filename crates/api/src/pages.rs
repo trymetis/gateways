@@ -134,6 +134,18 @@ pub struct SignInPage<'a> {
 }
 
 #[derive(Debug, Template)]
+#[template(path = "pages/account.html")]
+pub struct AccountPage<'a> {
+    pub client_name: &'a str,
+    pub email: &'a str,
+    pub consent: &'a str,
+    pub client_id: &'a str,
+    pub redirect_uri: &'a str,
+    pub state: &'a str,
+    pub scope: &'a str,
+}
+
+#[derive(Debug, Template)]
 #[template(path = "pages/consent.html")]
 pub struct ConsentPage<'a> {
     pub client_name: &'a str,

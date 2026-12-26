@@ -34,7 +34,8 @@ pub use gateway::Gateway;
 pub use mail::{Incoming, IngestError, IngestReport, Verdict, ingest, unstored};
 pub use openapi::ApiDoc;
 pub use pages::{
-    CodesPage, ConsentPage, Icon, MessagePage, PasswordPage, Permission, SignInPage, Wait,
+    AccountPage, CodesPage, ConsentPage, Icon, MessagePage, PasswordPage, Permission, SignInPage,
+    Wait,
 };
 pub use router::build_router;
 pub use settings::{PublicUrl, Settings, SettingsError, SigningKeys, TokenKey};

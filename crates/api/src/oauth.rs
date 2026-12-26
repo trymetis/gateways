@@ -28,7 +28,7 @@ use crate::extract::Params;
 use crate::gateway::Gateway;
 use crate::metrics;
 use crate::pages::{
-    self, CodesPage, ConsentPage, Icon, PasswordPage, Permission, SignInPage, Wait,
+    self, AccountPage, CodesPage, ConsentPage, Icon, PasswordPage, Permission, SignInPage, Wait,
 };
 use crate::session::{self, Consent, ConsentClaim, SIGN_IN_COOKIE, SignIn, SignInClaim};
 use crate::settings::encode_x;
@@ -38,6 +38,7 @@ use crate::token::{
 };
 
 const WRONG_SIGN_IN: &str = "The account name or password is wrong.";
+const SELECT_ACCOUNT: &str = "select_account";
 const EXPIRED_CONSENT: &str = "This sign-in has expired. Start again from the app.";
 
 #[derive(Debug, Default, Clone, Deserialize, IntoParams)]
@@ -48,6 +49,7 @@ pub struct AuthorizeParams {
     redirect_uri: Option<String>,
     state: Option<String>,
     scope: Option<String>,
+    prompt: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize, ToSchema)]
@@ -71,6 +73,7 @@ impl AuthorizeForm {
             redirect_uri: self.redirect_uri.clone(),
             state: self.state.clone(),
             scope: self.scope.clone(),
+            prompt: None,
         }
     }
 }
@@ -82,6 +85,7 @@ struct Authorize {
     state: String,
     scopes: ScopeSet,
     scope: String,
+    choose_account: bool,
 }
 
 #[derive(Debug)]
@@ -227,6 +231,10 @@ async fn validate(gateway: &Gateway, params: &AuthorizeParams) -> Result<Authori
         state,
         scopes,
         scope,
+        choose_account: params
+            .prompt
+            .as_deref()
+            .is_some_and(|prompt| prompt.split(' ').any(|value| value == SELECT_ACCOUNT)),
     })
 }
 
@@ -336,10 +344,10 @@ async fn continue_as(
         .grant(&request.client.id, &account)
         .await?
         .map(|grant| grant.authorization.scopes);
-    if granted
+    let is_granted = granted
         .as_ref()
-        .is_some_and(|granted| request.scopes.is_subset(granted))
-    {
+        .is_some_and(|granted| request.scopes.is_subset(granted));
+    if is_granted && !request.choose_account {
         return issue_code(
             gateway,
             request.client.id,
@@ -356,16 +364,6 @@ async fn continue_as(
         profile.identity.name.as_str(),
         gateway.settings.domain.as_str()
     );
-    let scopes = request
-        .scopes
-        .iter()
-        .filter(|scope| {
-            !granted
-                .as_ref()
-                .is_some_and(|granted| granted.contains(*scope))
-        })
-        .map(Permission::of)
-        .collect();
     let consent = session::consent_value(
         &gateway.settings.token_key,
         &Consent {
@@ -378,6 +376,30 @@ async fn continue_as(
         },
         &profile.credential_stamp,
     );
+    if is_granted {
+        return Ok(pages::page(
+            StatusCode::OK,
+            &AccountPage {
+                client_name: request.client.name.as_str(),
+                email: &email,
+                consent: &consent,
+                client_id: request.client.id.as_str(),
+                redirect_uri: request.redirect_uri.as_str(),
+                state: &request.state,
+                scope: &request.scope,
+            },
+        ));
+    }
+    let access = request
+        .scopes
+        .iter()
+        .filter(|scope| {
+            !granted
+                .as_ref()
+                .is_some_and(|granted| granted.contains(*scope))
+        })
+        .map(Permission::of)
+        .collect();
     let back_to = url::Url::parse(request.redirect_uri.as_str())
         .ok()
         .and_then(|url| url.host_str().map(str::to_owned))
@@ -387,7 +409,7 @@ async fn continue_as(
         &ConsentPage {
             client_name: request.client.name.as_str(),
             email: &email,
-            access: scopes,
+            access,
             back_to: &back_to,
             consent: &consent,
             client_id: request.client.id.as_str(),
@@ -403,7 +425,7 @@ async fn continue_as(
     path = "/oauth/authorize",
     params(AuthorizeParams),
     responses(
-        (status = 200, description = "The sign-in or consent page", content_type = "text/html"),
+        (status = 200, description = "The sign-in, account or consent page; prompt=select_account shows the account page where the gateway would otherwise continue as the signed-in account", content_type = "text/html"),
         (status = 303, description = "Back to the client with a code or an error"),
         (status = 400, description = "The client or its redirect address is refused", content_type = "text/html"),
     ),
