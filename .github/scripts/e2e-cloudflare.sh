@@ -7,7 +7,7 @@ source "$(dirname "$0")/e2e-lib.sh"
 root="$(git rev-parse --show-toplevel)"
 gateway_url=http://localhost:8787
 
-cargo install -q worker-build --version 0.9.0 --locked
+cargo install -q worker-build --version 0.10.0 --locked
 (
   cd "$root/crates/gateway-cloudflare"
   NODE_EXTRA_CA_CERTS="$root/crates/e2e/tls/ca.crt" \

@@ -94,7 +94,7 @@ jobs:
         run: .github/scripts/tailwind.sh
 
       - name: Install worker-build
-        run: cargo install worker-build --version 0.9.0 --locked
+        run: cargo install worker-build --version 0.10.0 --locked
 
       - name: Build
         working-directory: crates/gateway-cloudflare

@@ -11,7 +11,7 @@ targets = [
 version = 2
 yanked = "deny"
 ignore = [
-  { id = "RUSTSEC-2026-0543", reason = "chrono is unmaintained, with no known flaw. worker 0.9, the latest, and turso 0.9.0-pre.10, through turso_core and turso_ext, depend on it with no way to turn it off, and our code never calls chrono; every time we handle is a jiff type." },
+  { id = "RUSTSEC-2026-0543", reason = "chrono is unmaintained, with no known flaw. worker 0.10, the latest, and turso 0.9.0-pre.10, through turso_core and turso_ext, depend on it with no way to turn it off, and our code never calls chrono; every time we handle is a jiff type." },
 ]
 
 [licenses]
