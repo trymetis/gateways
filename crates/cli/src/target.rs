@@ -26,6 +26,10 @@ pub fn admin_api(global: &GlobalArgs) -> Result<AdminApi, CliError> {
             .url
             .ok_or(CliError::NoAddress)?,
     };
-    let key = KeySettings::from_vars(&vars)?;
-    Ok(AdminApi::new(&url, key.admin_key)?)
+    admin_api_at(&url)
+}
+
+pub fn admin_api_at(url: &GatewayUrl) -> Result<AdminApi, CliError> {
+    let key = KeySettings::from_vars(&env::variables())?;
+    Ok(AdminApi::new(url, key.admin_key)?)
 }

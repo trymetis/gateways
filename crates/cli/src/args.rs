@@ -11,7 +11,7 @@ pub struct GlobalArgs {
     #[doc = "Print the result as JSON"]
     #[arg(long, global = true, display_order = LAST + 1)]
     pub json: bool,
-    #[doc = "Delete without asking first"]
+    #[doc = "Answer yes instead of being asked"]
     #[arg(short, long, global = true, display_order = LAST + 2)]
     pub yes: bool,
 }

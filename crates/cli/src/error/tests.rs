@@ -8,11 +8,20 @@ fn an_error_reads_as_a_sentence_and_keeps_a_settings_name() {
         name: "METIS_GATEWAY_ADMIN_KEY",
     };
     assert_eq!(
-        [CliError::from(missing).text(), CliError::Unconfirmed.text(),],
+        [CliError::from(missing).text(), CliError::NoAddress.text(),],
         [
             "METIS_GATEWAY_ADMIN_KEY is not set.",
-            "Nothing was deleted; add --yes to delete without being asked.",
+            "No gateway is named; give its address with --url or METIS_GATEWAY_URL.",
         ]
+    );
+}
+
+#[test]
+fn a_question_keeps_its_mark() {
+    let unasked = CliError::Unconfirmed("Remove the gateway?".to_owned());
+    assert_eq!(
+        unasked.text(),
+        "Nothing was changed, because this needs a yes; add --yes to give it: Remove the gateway?"
     );
 }
 

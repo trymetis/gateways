@@ -251,7 +251,7 @@ Workspace rules are in [AGENTS.md](../AGENTS.md), the crates in [architecture.md
   - `relay` gives a part size and count; Metis's server sends each part to `PUT /v2/drive/uploads/{id}/parts/{n}` with the account's token.
   - Lambda takes at most 6 MB per request and a Worker request at most 100 MB, so relay parts stay under those sizes; S3 takes one PUT of up to 5 GiB.
 - **A bucket the browser reaches by link needs a CORS rule for Metis's origin**: the methods `GET` and `PUT`, the request header `content-type`, and `ETag` exposed.
-  - Without `PUT` no upload starts, without `ETag` one in parts cannot complete, and without `GET` Metis cannot preview a file. No gateway sets the rule or checks it.
+  - Without `PUT` no upload starts, without `ETag` one in parts cannot complete, and without `GET` Metis cannot preview a file. No gateway sets the rule or checks it; `metis-gateway add --app` does ([cli.md](cli.md)).
 - **A link works without a token**, because the browser never holds the gateway's token; a relay route takes the account's token, so only Metis's server uses it.
 
 ### Contacts

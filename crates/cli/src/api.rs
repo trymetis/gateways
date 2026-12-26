@@ -13,6 +13,9 @@ use serde_json::Value;
 
 const CONNECT_WITHIN: Duration = Duration::from_secs(15);
 const ANSWER_WITHIN: Duration = Duration::from_mins(5);
+const HEALTH_PATH: &str = "/v2/health";
+const START_ATTEMPTS: usize = 60;
+const START_PAUSE: Duration = Duration::from_secs(3);
 const ADMIN_PATH: [&str; 2] = ["v2", "admin"];
 
 #[derive(Debug, thiserror::Error)]
@@ -23,6 +26,8 @@ pub enum ApiError {
     WrongAdminKey,
     #[error("{message}")]
     Refused { status: StatusCode, message: String },
+    #[error("the gateway at {0} did not start answering")]
+    NotStarted(String),
     #[error("{0} did not answer as a gateway does")]
     Unrecognised(String),
 }
@@ -31,6 +36,7 @@ impl ApiError {
     pub const fn code(&self) -> &'static str {
         match self {
             Self::Unreachable(..) => "unreachable",
+            Self::NotStarted(_) => "not_started",
             Self::Unrecognised(_) => "not_a_gateway",
             Self::WrongAdminKey => "wrong_admin_key",
             Self::Refused { status, .. } => match *status {
@@ -113,6 +119,23 @@ pub struct Status {
     #[serde(rename(deserialize = "version"))]
     pub release: String,
     pub resources: Vec<String>,
+}
+
+pub async fn started(address: &str) -> Result<(), ApiError> {
+    let unreachable = |error| ApiError::Unreachable(address.to_owned(), error);
+    let client = Client::builder()
+        .redirect(Policy::none())
+        .timeout(CONNECT_WITHIN)
+        .build()
+        .map_err(unreachable)?;
+    for _ in 0..START_ATTEMPTS {
+        let answer = client.get(format!("{address}{HEALTH_PATH}")).send().await;
+        if answer.is_ok_and(|answer| answer.status() == StatusCode::OK) {
+            return Ok(());
+        }
+        tokio::time::sleep(START_PAUSE).await;
+    }
+    Err(ApiError::NotStarted(address.to_owned()))
 }
 
 #[derive(Debug)]

@@ -13,14 +13,22 @@ path = "src/main.rs"
 workspace = true
 
 [dependencies]
+base64.workspace = true
 bytes.workspace = true
 clap.workspace = true
+getrandom.workspace = true
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "webp", "gif", "bmp", "tiff", "ico"] }
 image-webp = "0.2.5"
 metis-gateway-config.workspace = true
 metis-gateway-contract.workspace = true
-reqwest = { workspace = true, features = ["json"] }
+metis-gateway-stores.workspace = true
+reqwest = { workspace = true, features = ["json", "multipart", "query"] }
+semver = { version = "1.0.28", features = ["serde"] }
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
+sha2.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, features = ["rt", "macros"] }
+tokio = { workspace = true, features = ["rt", "macros", "time"] }
+toml = { version = "1.2.3", default-features = false, features = ["parse", "serde", "std"] }
+url.workspace = true
+zip = { version = "9.10.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }

@@ -24,7 +24,7 @@ The `/v2` contract is in [contract.md](contract.md), the `Sql*` structs and migr
 | `metis-gateway-resend` | `crates/gateway-resend` | the container gateway, with one database and one blob store chosen by feature ([resend.md](resend.md)) |
 | `metis-gateway-ses` | `crates/gateway-ses` | the Lambda gateway, with one database and one blob store chosen by feature ([ses.md](ses.md)) |
 | `metis-gateway-test` | `crates/gateway-test` | the test gateway, with real storage and a pretend mail provider, for testing a client ([e2e.md](e2e.md)) |
-| `metis-gateway-cli` | `crates/cli` | the `metis-gateway` command, which manages a gateway through its admin routes ([cli.md](cli.md)) |
+| `metis-gateway-cli` | `crates/cli` | the `metis-gateway` command, which sets up a gateway and manages it through its admin routes ([cli.md](cli.md)) |
 | `metis-gateway-e2e` | `crates/e2e` | the end-to-end runner, which tests any gateway through `/v2` given its URL and admin key, and one local per gateway playing its provider ([e2e.md](e2e.md)) |
 | `metis-gateway-cloudflare` | `crates/gateway-cloudflare` | the Worker gateway, a `cdylib` ([cloudflare.md](cloudflare.md)) |
 
@@ -125,7 +125,7 @@ The `/v2` contract is in [contract.md](contract.md), the `Sql*` structs and migr
   - Library crates carry no version, because git dependents pin a commit.
 - **Pushing a tag `gateway-<name>-v<version>` releases that gateway** (`.github/workflows/release.yml`): the tag's version must equal the crate's, the gateway's e2e run must pass ([e2e.md](e2e.md)), and only once every build has passed is a draft release created with all the files, for notes to be written before it is published.
   - Native binaries are static musl builds on the x86_64 and arm64 runners, so they run on any Linux, Lambda's Amazon Linux with its older glibc included.
-  - `gateway-resend` gets `metis-gateway-resend-<arch>-<db>-<blob>.tar.gz`, `gateway-ses` gets `metis-gateway-ses-<arch>-<db>-<blob>.zip` holding the binary as `bootstrap`, and `gateway-cloudflare` gets `metis-gateway-cloudflare.zip`, worker-build's `build` folder.
+  - `gateway-resend` gets `metis-gateway-resend-<arch>-<db>-<blob>.tar.gz`, `gateway-ses` gets `metis-gateway-ses-<arch>-<db>-<blob>.zip` holding the binary as `bootstrap`, and `gateway-cloudflare` gets `metis-gateway-cloudflare.zip`, worker-build's `build` folder with `wrangler.toml`.
   - That folder is a set of modules `index.js` imports, bundled by nobody but Wrangler, so whatever else deploys it uploads them all.
   - The builds hand their files to the draft job as workflow artifacts kept for one day; the release's assets are the published files.
   - A failed run leaves the tag without a release, so the tag can be moved to a fixed commit and pushed again.

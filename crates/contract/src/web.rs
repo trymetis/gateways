@@ -22,7 +22,7 @@ pub enum WebUrlError {
     Credentials,
     #[error("a URL cannot carry a fragment")]
     Fragment,
-    #[error("a gateway's address ends at its host, with no path")]
+    #[error("the address must end at its host, with no path")]
     Path,
 }
 

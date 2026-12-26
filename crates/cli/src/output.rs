@@ -1,7 +1,9 @@
 use std::io::Write;
 
 use serde::Serialize;
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
+
+use crate::answer::{Added, DnsRecord};
 
 const VERSION: u8 = 1;
 const NOTHING: &str = "-";
@@ -10,19 +12,23 @@ pub fn print_line(line: &str) {
     let _ = writeln!(std::io::stdout(), "{line}");
 }
 
-pub fn envelope(name: &str, value: &impl Serialize) -> String {
-    let mut envelope = Map::from_iter([("version".to_owned(), json!(VERSION))]);
-    envelope.insert(name.to_owned(), json!(value));
-    Value::Object(envelope).to_string()
+fn envelope(answer: &impl Serialize) -> String {
+    let mut envelope = json!(answer);
+    envelope["version"] = json!(VERSION);
+    envelope.to_string()
 }
 
 pub fn print_json(name: &str, value: &impl Serialize) {
-    print_line(&envelope(name, value));
+    print_line(&envelope(&json!({ name: value })));
+}
+
+pub fn print_progress(text: &str) {
+    let _ = writeln!(std::io::stderr(), "{text}");
 }
 
 pub fn print_done(json: bool, text: &str) {
     if json {
-        print_line(&json!({ "version": VERSION }).to_string());
+        print_line(&envelope(&json!({})));
     } else {
         print_line(text);
     }
@@ -103,6 +109,29 @@ fn record<const FIELDS: usize>(value: &impl Serialize, fields: [&str; FIELDS]) -
 
 pub fn print_record<const FIELDS: usize>(value: &impl Serialize, fields: [&str; FIELDS]) {
     print_line(&record(value, fields));
+}
+
+pub fn print_added(json: bool, added: &Added) {
+    if json {
+        print_line(&envelope(added));
+        return;
+    }
+    print_record(&added.gateway, ["provider", "release", "domain", "url"]);
+    if let Some(key) = &added.admin_key {
+        print_line(&format!("\nAdmin key  {key}"));
+    }
+    if let Some(client) = &added.client {
+        print_line("\nThe client an app connects with:");
+        print_record(client, ["id", "secret"]);
+    }
+    if added.admin_key.is_some() || added.client.is_some() {
+        print_line("\nThe keys are shown only once.");
+    }
+    let missing: Vec<&DnsRecord> = added.dns.iter().filter(|record| !record.added).collect();
+    if !missing.is_empty() {
+        print_line("\nThese DNS records are not in place:");
+        print_table(&missing, ["type", "name", "value", "priority"]);
+    }
 }
 
 #[cfg(test)]

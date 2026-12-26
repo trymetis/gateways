@@ -36,6 +36,7 @@ fn a_record_shows_each_field_on_its_own_line() {
 
 #[test]
 fn a_result_is_named_beside_the_version() {
-    let read: Value = serde_json::from_str(&envelope("usage", &json!({ "mail": 5120 }))).unwrap();
+    let read: Value =
+        serde_json::from_str(&envelope(&json!({ "usage": { "mail": 5120 } }))).unwrap();
     assert_eq!(read, json!({ "version": 1, "usage": { "mail": 5120 } }));
 }

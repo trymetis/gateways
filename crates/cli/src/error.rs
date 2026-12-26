@@ -1,12 +1,16 @@
 use std::path::PathBuf;
 
 use metis_gateway_config::SettingError;
+use metis_gateway_contract::address::EmailAddress;
 use metis_gateway_contract::backend::Chain;
 use serde_json::{Value, json};
 
 use crate::api::ApiError;
 use crate::avatar::AvatarFileError;
+use crate::cloudflare::{BundleError, CloudflareError, SiteError};
 use crate::output::print_json;
+use crate::release::ReleaseError;
+use crate::setting::ChangeError;
 
 #[derive(Debug, thiserror::Error)]
 pub enum CliError {
@@ -22,8 +26,26 @@ pub enum CliError {
     File(PathBuf, #[source] std::io::Error),
     #[error("{} cannot be used as a picture", .0.display())]
     Avatar(PathBuf, #[source] AvatarFileError),
-    #[error("nothing was deleted; add --yes to delete without being asked")]
-    Unconfirmed,
+    #[error("nothing was changed, because this needs a yes; add --yes to give it: {0}")]
+    Unconfirmed(String),
+    #[error(transparent)]
+    Cloudflare(#[from] CloudflareError),
+    #[error(transparent)]
+    Site(#[from] SiteError),
+    #[error(transparent)]
+    Release(#[from] ReleaseError),
+    #[error(transparent)]
+    Bundle(#[from] BundleError),
+    #[error(transparent)]
+    Change(#[from] ChangeError),
+    #[error("{0} is not on the gateway's domain")]
+    ForeignAddress(EmailAddress),
+    #[error("no key can be made")]
+    Random(#[from] getrandom::Error),
+    #[error(
+        "the gateway is deployed but not set up; run `add` again to finish, then `rotate admin-key` and `client create`"
+    )]
+    Unfinished(#[source] Box<Self>),
 }
 
 impl CliError {
@@ -34,12 +56,17 @@ impl CliError {
 
     pub const fn code(&self) -> &'static str {
         match self {
-            Self::Usage(_) => "usage",
-            Self::Setting(_) | Self::NoAddress => "setting",
+            Self::Usage(_) | Self::ForeignAddress(_) => "usage",
+            Self::Setting(_) | Self::NoAddress | Self::Change(_) => "setting",
             Self::Api(error) => error.code(),
             Self::File(..) => "file",
             Self::Avatar(..) => "image",
-            Self::Unconfirmed => "unconfirmed",
+            Self::Unconfirmed(_) => "unconfirmed",
+            Self::Cloudflare(_) => "cloudflare",
+            Self::Site(error) => error.code(),
+            Self::Release(_) | Self::Bundle(_) => "release",
+            Self::Random(_) => "random",
+            Self::Unfinished(_) => "unfinished",
         }
     }
 
@@ -54,7 +81,7 @@ impl CliError {
                 first.to_string()
             }
         });
-        let end = if text.ends_with('.') { "" } else { "." };
+        let end = if text.ends_with(['.', '?']) { "" } else { "." };
         format!("{first}{}{end}", chars.as_str())
     }
 

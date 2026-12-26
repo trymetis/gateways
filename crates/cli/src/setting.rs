@@ -1,0 +1,84 @@
+use std::collections::HashMap;
+use std::str::FromStr;
+
+use metis_gateway_config::SettingError;
+use metis_gateway_stores::{DriveSettings, LogSettings, SharedSettings, SharedSettingsError};
+
+pub const DOMAIN: &str = "GATEWAY_DOMAIN";
+pub const URL: &str = "GATEWAY_URL";
+pub const ADMIN_KEY: &str = "GATEWAY_ADMIN_KEY_SHA256";
+pub const TOKEN_KEY: &str = "GATEWAY_TOKEN_KEY";
+pub const SIGNING_KEYS: &str = "GATEWAY_SIGNING_KEYS";
+
+const MANAGED: [&str; 5] = [DOMAIN, URL, ADMIN_KEY, TOKEN_KEY, SIGNING_KEYS];
+const ANY_KEY: &str = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+const ANY_HASH: &str = "0000000000000000000000000000000000000000000000000000000000000000";
+
+#[derive(Debug, thiserror::Error)]
+pub enum ChangeError {
+    #[error("a setting is given as NAME=VALUE")]
+    Shape,
+    #[error("{0} is not a setting of a gateway")]
+    Unknown(String),
+    #[error("{0} is kept by `add` and `rotate`")]
+    Managed(String),
+    #[error(transparent)]
+    Value(#[from] SettingError),
+    #[error(transparent)]
+    Together(#[from] SharedSettingsError),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Change {
+    pub name: String,
+    pub value: Option<String>,
+}
+
+impl FromStr for Change {
+    type Err = ChangeError;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        let (name, value) = text.split_once('=').ok_or(ChangeError::Shape)?;
+        if MANAGED.contains(&name) {
+            return Err(ChangeError::Managed(name.to_owned()));
+        }
+        let known = [
+            LogSettings::names(),
+            SharedSettings::names(),
+            DriveSettings::names(),
+        ]
+        .concat();
+        if !known.contains(&name) {
+            return Err(ChangeError::Unknown(name.to_owned()));
+        }
+        Ok(Self {
+            name: name.to_owned(),
+            value: Some(value.trim())
+                .filter(|value| !value.is_empty())
+                .map(str::to_owned),
+        })
+    }
+}
+
+impl Change {
+    pub fn check(&self, mut settings: HashMap<String, String>) -> Result<(), ChangeError> {
+        for (name, value) in [
+            (ADMIN_KEY, ANY_HASH),
+            (TOKEN_KEY, ANY_KEY),
+            (SIGNING_KEYS, ANY_KEY),
+        ] {
+            settings.insert(name.to_owned(), value.to_owned());
+        }
+        match &self.value {
+            Some(value) => settings.insert(self.name.clone(), value.clone()),
+            None => settings.remove(&self.name),
+        };
+        LogSettings::from_vars(&settings)?;
+        DriveSettings::from_vars(&settings)?;
+        SharedSettings::from_vars(&settings)?.policy()?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests;
