@@ -1,10 +1,11 @@
 use clap::Args;
 use metis_gateway_contract::address::Domain;
 
+use crate::answer::Changed;
 use crate::args::GlobalArgs;
 use crate::deployed::Deployed;
 use crate::error::CliError;
-use crate::output::print_done;
+use crate::output::print_changed;
 use crate::setting::Change;
 
 #[derive(Debug, Args)]
@@ -20,8 +21,12 @@ pub struct SetArgs {
 impl SetArgs {
     pub async fn run(self, global: &GlobalArgs) -> Result<(), CliError> {
         let gateway = Deployed::find(&self.domain).await?;
-        gateway.set(&self.change).await?;
-        print_done(global.json, "The setting is changed.");
+        let run = gateway.set(&self.change).await?;
+        let changed = Changed {
+            admin_key: None,
+            run,
+        };
+        print_changed(global.json, "The setting is changed.", &changed);
         Ok(())
     }
 }

@@ -1,4 +1,5 @@
 mod cloudflare;
+mod resend;
 mod ses;
 
 use clap::Subcommand;
@@ -13,6 +14,8 @@ pub enum RemoveCommand {
     Cloudflare(cloudflare::CloudflareArgs),
     #[doc = "Remove a gateway from AWS"]
     Ses(ses::SesArgs),
+    #[doc = "Disconnect a gateway you run yourself from Resend"]
+    Resend(resend::ResendArgs),
 }
 
 impl RemoveCommand {
@@ -20,6 +23,7 @@ impl RemoveCommand {
         match self {
             Self::Cloudflare(command) => command.run(global).await,
             Self::Ses(command) => command.run(global).await,
+            Self::Resend(command) => command.run(global).await,
         }
     }
 }

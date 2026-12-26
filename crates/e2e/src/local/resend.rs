@@ -1,3 +1,4 @@
+mod account;
 mod state;
 mod webhook;
 
@@ -10,7 +11,7 @@ use axum::extract::{Path, Query, Request, State as Shared};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{get, patch, post};
 use axum::{Json, Router};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -24,8 +25,7 @@ use tokio::net::TcpListener;
 use tokio::sync::Mutex;
 
 use self::state::{Cursor, PageError, ReceivedEmail, SentEmail, State};
-use self::webhook::{Outbound, Poster, WebhookError};
-pub use self::webhook::{SecretError, WebhookSecret};
+use self::webhook::{Outbound, WebhookError};
 use super::mime::{self, Attachment, MimeError, Outgoing};
 use crate::control::{self, Accepted, Event, EventKind, Features, Inbound, Verdict};
 
@@ -52,7 +52,9 @@ enum ApiError {
     Unauthorized,
     #[error("{0}")]
     Invalid(String),
-    #[error("no email has the id {0}")]
+    #[error("the domain {0} is not verified")]
+    Unverified(String),
+    #[error("nothing has the id {0}")]
     NotFound(String),
     #[error(transparent)]
     Page(#[from] PageError),
@@ -69,6 +71,7 @@ impl IntoResponse for ApiError {
             Self::Invalid(_) | Self::Page(_) => {
                 (StatusCode::UNPROCESSABLE_ENTITY, "validation_error")
             }
+            Self::Unverified(_) => (StatusCode::FORBIDDEN, "validation_error"),
             Self::NotFound(_) => (StatusCode::NOT_FOUND, "not_found"),
             Self::Mime(_) | Self::Webhook(_) => {
                 (StatusCode::INTERNAL_SERVER_ERROR, "application_error")
@@ -88,19 +91,15 @@ pub struct Settings {
     pub api_listen: SocketAddr,
     pub control_listen: SocketAddr,
     pub public_url: String,
-    pub gateway_url: String,
-    pub domain: String,
     pub api_key: String,
-    pub webhook_secret: WebhookSecret,
 }
 
 #[derive(Debug, Clone)]
 struct Fake {
     state: Arc<Mutex<State>>,
-    poster: Poster,
+    http: Client,
     api_key: Arc<str>,
     public_url: Arc<str>,
-    domain: Arc<str>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -184,10 +183,10 @@ fn attachments(given: Vec<AttachmentIn>) -> Result<Vec<Attachment>, ApiError> {
         .collect()
 }
 
-fn on_domain(address: &str, domain: &str) -> bool {
+fn host(address: &str) -> String {
     mime::address(address)
         .rsplit_once('@')
-        .is_some_and(|(_, host)| host.eq_ignore_ascii_case(domain))
+        .map_or_default(|(_, host)| host.to_owned())
 }
 
 fn authentication_results(verdict: Verdict) -> String {
@@ -293,11 +292,7 @@ fn received_json(email: &ReceivedEmail, public_url: &str) -> Value {
     })
 }
 
-fn delivered(
-    state: &mut State,
-    id: &str,
-    domain: &str,
-) -> Option<(SentEmail, Option<ReceivedEmail>)> {
+fn delivered(state: &mut State, id: &str) -> Option<(SentEmail, Option<ReceivedEmail>)> {
     let email = state.mark(id, Outbound::Delivered.last_event())?;
     let mut seen = HashSet::new();
     let recipients: Vec<String> = email
@@ -305,7 +300,7 @@ fn delivered(
         .iter()
         .chain(&email.cc)
         .chain(&email.bcc)
-        .filter(|address| on_domain(address, domain))
+        .filter(|address| state.account.receives_for(&host(address)))
         .map(|address| mime::address(address).to_ascii_lowercase())
         .filter(|address| seen.insert(address.clone()))
         .collect();
@@ -329,15 +324,24 @@ fn keep(state: &mut State, email: SentEmail, raw: Bytes, key: Option<String>) {
 }
 
 impl Fake {
+    async fn tell(&self, payload: &Value) -> Result<(), WebhookError> {
+        let event = payload["type"].as_str().unwrap_or_default();
+        let targets = self.state.lock().await.account.listening(event);
+        for target in targets {
+            target.post(&self.http, payload).await?;
+        }
+        Ok(())
+    }
+
     async fn post_logged(&self, payload: Value) {
-        if let Err(error) = self.poster.post(&payload).await {
+        if let Err(error) = self.tell(&payload).await {
             tracing::error!(error = %Chain(&error), "a webhook was not delivered");
         }
     }
 
     async fn loop_back(self, id: String) {
         tokio::time::sleep(LOOP_DELAY).await;
-        let prepared = delivered(&mut *self.state.lock().await, &id, &self.domain);
+        let prepared = delivered(&mut *self.state.lock().await, &id);
         let Some((sent, inbound)) = prepared else {
             return;
         };
@@ -380,6 +384,10 @@ async fn send(
         && let Some(id) = fake.state.lock().await.idempotent.get(key)
     {
         return Ok(Json(json!({ "id": id })));
+    }
+    let sender = host(&request.from);
+    if !fake.state.lock().await.account.sends_from(&sender) {
+        return Err(ApiError::Unverified(sender));
     }
     let to = request.to.into_vec();
     let cc = many(request.cc);
@@ -533,7 +541,7 @@ async fn inbound(
         .map_err(|_| ApiError::Invalid("raw is not base64".to_owned()))?;
     let received = received_from_raw(Bytes::from(raw), inbound.recipients, inbound.verdict);
     fake.state.lock().await.received.push(received.clone());
-    fake.poster.post(&webhook::received(&received)).await?;
+    fake.tell(&webhook::received(&received)).await?;
     Ok(Json(Accepted { id: received.id }))
 }
 
@@ -548,7 +556,7 @@ async fn redeliver(
         .received(&id)
         .cloned()
         .ok_or(ApiError::NotFound(id))?;
-    fake.poster.post(&webhook::received(&received)).await?;
+    fake.tell(&webhook::received(&received)).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -564,7 +572,7 @@ async fn event(
     };
     let marked = fake.state.lock().await.mark(&id, kind.last_event());
     let email = marked.ok_or(ApiError::NotFound(id))?;
-    fake.poster.post(&webhook::outbound(kind, &email)).await?;
+    fake.tell(&webhook::outbound(kind, &email)).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -574,6 +582,24 @@ fn api(fake: Fake) -> Router {
         .route("/emails/receiving", get(received_list))
         .route("/emails/receiving/{id}", get(received_email))
         .route("/emails/{id}", get(sent_email))
+        .route("/domains", get(account::domains).post(account::add_domain))
+        .route(
+            "/domains/{id}",
+            get(account::domain).patch(account::change_domain),
+        )
+        .route("/domains/{id}/verify", post(account::verify_domain))
+        .route(
+            "/webhooks",
+            get(account::webhooks).post(account::add_webhook),
+        )
+        .route(
+            "/webhooks/{id}",
+            patch(account::change_webhook).delete(account::delete_webhook),
+        )
+        .route(
+            "/webhooks/{id}/signing-secret/rotate",
+            post(account::rotate_secret),
+        )
         .route_layer(middleware::from_fn_with_state(fake.clone(), authorized))
         .route("/raw/{id}", get(raw))
         .with_state(fake)
@@ -598,14 +624,9 @@ async fn bind(address: SocketAddr) -> Result<TcpListener, LocalError> {
 pub async fn run(settings: Settings) -> Result<(), LocalError> {
     let fake = Fake {
         state: Arc::new(Mutex::new(State::default())),
-        poster: Poster::new(
-            Client::new(),
-            &settings.gateway_url,
-            settings.webhook_secret,
-        ),
+        http: Client::new(),
         api_key: Arc::from(settings.api_key),
         public_url: Arc::from(settings.public_url.trim_end_matches('/')),
-        domain: Arc::from(settings.domain),
     };
     let api_listener = bind(settings.api_listen).await?;
     let control_listener = bind(settings.control_listen).await?;

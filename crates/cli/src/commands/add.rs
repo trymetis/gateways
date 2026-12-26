@@ -1,4 +1,5 @@
 mod cloudflare;
+mod resend;
 mod ses;
 
 use clap::Subcommand;
@@ -17,6 +18,8 @@ pub enum AddCommand {
     Cloudflare(cloudflare::CloudflareArgs),
     #[doc = "Set up a gateway on AWS with Amazon SES, or update it"]
     Ses(ses::SesArgs),
+    #[doc = "Set up a gateway you run yourself, with Resend for its mail, or update it"]
+    Resend(resend::ResendArgs),
 }
 
 impl AddCommand {
@@ -24,6 +27,7 @@ impl AddCommand {
         match self {
             Self::Cloudflare(command) => command.run(global).await,
             Self::Ses(command) => command.run(global).await,
+            Self::Resend(command) => command.run(global).await,
         }
     }
 }

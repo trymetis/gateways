@@ -11,6 +11,8 @@ pub const TOKEN_KEY: &str = "GATEWAY_TOKEN_KEY";
 pub const SIGNING_KEYS: &str = "GATEWAY_SIGNING_KEYS";
 
 const MANAGED: [&str; 5] = [DOMAIN, URL, ADMIN_KEY, TOKEN_KEY, SIGNING_KEYS];
+const TRANSFER: &str = "DRIVE_TRANSFER";
+const LINKS: &str = "links";
 const ANY_KEY: &str = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
 const ANY_HASH: &str = "0000000000000000000000000000000000000000000000000000000000000000";
 
@@ -66,6 +68,10 @@ impl FromStr for Change {
 }
 
 impl Change {
+    pub fn asks_for_links(&self) -> bool {
+        self.name == TRANSFER && self.value.as_deref() == Some(LINKS)
+    }
+
     pub fn check(&self, mut settings: HashMap<String, String>) -> Result<(), ChangeError> {
         for (name, value) in [
             (ADMIN_KEY, ANY_HASH),

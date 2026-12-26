@@ -1,5 +1,4 @@
 mod aws;
-mod database;
 mod mail;
 mod policy;
 mod storage;
@@ -19,9 +18,9 @@ use metis_gateway_contract::address::Domain;
 
 pub use self::aws::AwsError;
 use self::aws::refused;
-pub use self::database::UnknownDatabase;
 use self::policy::Place;
 use crate::answer::DnsRecord;
+use crate::database;
 use crate::env;
 use crate::error::CliError;
 use crate::keys::NewKeys;

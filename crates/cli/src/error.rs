@@ -8,9 +8,11 @@ use serde_json::{Value, json};
 use crate::api::ApiError;
 use crate::avatar::AvatarFileError;
 use crate::cloudflare::{BundleError, CloudflareError, SiteError};
+use crate::database::UnknownDatabase;
 use crate::output::print_json;
 use crate::release::ReleaseError;
-use crate::ses::{AwsError, SesError, UnknownDatabase};
+use crate::resend::ResendError;
+use crate::ses::{AwsError, SesError};
 use crate::setting::ChangeError;
 
 #[derive(Debug, thiserror::Error)]
@@ -37,6 +39,8 @@ pub enum CliError {
     Aws(#[from] AwsError),
     #[error(transparent)]
     Ses(#[from] SesError),
+    #[error(transparent)]
+    Resend(#[from] ResendError),
     #[error(transparent)]
     Database(#[from] UnknownDatabase),
     #[error("no gateway of the domain {0} is on the accounts whose keys are set")]
@@ -75,6 +79,7 @@ impl CliError {
             Self::Site(error) => error.code(),
             Self::Aws(_) => "aws",
             Self::Ses(error) => error.code(),
+            Self::Resend(error) => error.code(),
             Self::NotDeployed(_) => "not_deployed",
             Self::Release(_) | Self::Bundle(_) => "release",
             Self::Random(_) => "random",

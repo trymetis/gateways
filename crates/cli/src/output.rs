@@ -3,7 +3,7 @@ use std::io::Write;
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use crate::answer::{Added, DnsRecord};
+use crate::answer::{Added, Changed, DnsRecord, Run};
 
 const VERSION: u8 = 1;
 const NOTHING: &str = "-";
@@ -111,6 +111,33 @@ pub fn print_record<const FIELDS: usize>(value: &impl Serialize, fields: [&str; 
     print_line(&record(value, fields));
 }
 
+fn print_run(run: &Run) {
+    print_line("\nThe gateway's settings, to keep in a file named gateway.env:");
+    for (name, value) in &run.environment {
+        print_line(&format!("{name}={value}"));
+    }
+    let volume = run
+        .volume
+        .map_or_default(|folder| format!(" -v metis-gateway:{folder}"));
+    let image = run.image.as_deref().unwrap_or("the image it runs now");
+    print_line("\nStart it, or start it again, with those settings:");
+    print_line(&format!(
+        "docker run -d --name metis-gateway --env-file gateway.env -p {0}:{0}{volume} {image}",
+        run.port
+    ));
+}
+
+pub fn print_changed(json: bool, text: &str, changed: &Changed) {
+    if json {
+        print_line(&envelope(changed));
+        return;
+    }
+    print_line(text);
+    if let Some(run) = &changed.run {
+        print_run(run);
+    }
+}
+
 pub fn print_added(json: bool, added: &Added) {
     if json {
         print_line(&envelope(added));
@@ -131,6 +158,9 @@ pub fn print_added(json: bool, added: &Added) {
     if !missing.is_empty() {
         print_line("\nThese DNS records are not in place:");
         print_table(&missing, ["type", "name", "value", "priority"]);
+    }
+    if let Some(run) = &added.run {
+        print_run(run);
     }
 }
 

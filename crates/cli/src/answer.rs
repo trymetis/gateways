@@ -1,5 +1,6 @@
+use std::collections::BTreeMap;
+
 use serde::Serialize;
-use serde_json::Value;
 
 use crate::api::ClientSecret;
 
@@ -33,6 +34,22 @@ impl DnsRecord {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Run {
+    pub image: Option<String>,
+    pub port: u16,
+    pub volume: Option<&'static str>,
+    pub environment: BTreeMap<String, String>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Changed {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub admin_key: Option<String>,
+    pub run: Option<Run>,
+}
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Added {
@@ -40,5 +57,5 @@ pub struct Added {
     pub admin_key: Option<String>,
     pub client: Option<ClientSecret>,
     pub dns: Vec<DnsRecord>,
-    pub run: Option<Value>,
+    pub run: Option<Run>,
 }

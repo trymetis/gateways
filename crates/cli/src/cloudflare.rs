@@ -27,8 +27,6 @@ const R2_ACCOUNT: &str = "R2_ACCOUNT_ID";
 const R2_BUCKET: &str = "R2_BUCKET";
 const R2_ACCESS_KEY: &str = "R2_ACCESS_KEY";
 const R2_SECRET: &str = "R2_SECRET";
-const LINKS_ONLY: &str = "links";
-const TRANSFER: &str = "DRIVE_TRANSFER";
 
 #[settings(prefix = "CLOUDFLARE_")]
 #[derive(Debug)]
@@ -265,10 +263,7 @@ impl Site {
 
     pub async fn set(&self, worker: &Worker, change: &Change) -> Result<(), CliError> {
         change.check(bindings::readable(&worker.bindings))?;
-        if change.name == TRANSFER
-            && change.value.as_deref() == Some(LINKS_ONLY)
-            && !worker.has(R2_SECRET)
-        {
+        if change.asks_for_links() && !worker.has(R2_SECRET) {
             return Err(SiteError::NoLinks.into());
         }
         let wanted = change

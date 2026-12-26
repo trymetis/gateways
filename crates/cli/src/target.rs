@@ -18,15 +18,17 @@ struct KeySettings {
     admin_key: Secret,
 }
 
-pub fn admin_api(global: &GlobalArgs) -> Result<AdminApi, CliError> {
-    let vars = env::variables();
-    let url = match &global.url {
-        Some(url) => url.clone(),
-        None => AddressSettings::from_vars(&vars)?
+pub fn address(global: &GlobalArgs) -> Result<GatewayUrl, CliError> {
+    match &global.url {
+        Some(url) => Ok(url.clone()),
+        None => AddressSettings::from_vars(&env::variables())?
             .url
-            .ok_or(CliError::NoAddress)?,
-    };
-    admin_api_at(&url)
+            .ok_or(CliError::NoAddress),
+    }
+}
+
+pub fn admin_api(global: &GlobalArgs) -> Result<AdminApi, CliError> {
+    admin_api_at(&address(global)?)
 }
 
 pub fn admin_api_at(url: &GatewayUrl) -> Result<AdminApi, CliError> {

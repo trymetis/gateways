@@ -50,6 +50,7 @@ jobs:
         run: .github/scripts/e2e-trust.sh
 
       - name: Generate the gateway's keys
+        if: inputs.gateway == 'test' || inputs.gateway == 'cloudflare'
         run: .github/scripts/e2e-keys.sh
 
       - name: Install Tailwind CSS
@@ -58,6 +59,12 @@ jobs:
       - name: Build the runner, the locals and the command line
         run: cargo build --locked -p metis-gateway-e2e -p metis-gateway-cli --bins
 
+      - name: Install musl
+        if: inputs.gateway == 'resend' || inputs.gateway == 'ses'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y musl-tools
+
       - name: Start the test gateway
         if: inputs.gateway == 'test'
         run: .github/scripts/e2e-test.sh
@@ -65,12 +72,6 @@ jobs:
       - name: Start the Resend gateway
         if: inputs.gateway == 'resend'
         run: .github/scripts/e2e-resend.sh
-
-      - name: Install musl
-        if: inputs.gateway == 'ses'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y musl-tools
 
       - name: Start Floci and deploy the SES gateway
         if: inputs.gateway == 'ses'
@@ -95,9 +96,9 @@ jobs:
           target/debug/e2e --url "$GATEWAY_URL" --admin-key "$ADMIN_KEY" --control "$CONTROL_URL" \
             --receiver-listen "$RECEIVER_LISTEN" --receiver-host "$RECEIVER_HOST"
 
-      - name: Manage and remove the SES gateway
-        if: inputs.gateway == 'ses'
-        run: .github/scripts/e2e-ses-manage.sh
+      - name: Manage and remove the gateway with the command line
+        if: inputs.gateway == 'resend' || inputs.gateway == 'ses'
+        run: .github/scripts/e2e-"$GATEWAY"-manage.sh
 
       - name: Show the logs
         if: always()

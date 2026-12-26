@@ -3895,6 +3895,7 @@ dependencies = [
  "metis-gateway-contract",
  "metis-gateway-stores",
  "reqwest",
+ "resend-rs",
  "semver",
  "serde",
  "serde_json",
@@ -5669,9 +5670,9 @@ dependencies = [
 
 [[package]]
 name = "resend-rs"
-version = "0.42.1"
+version = "0.43.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f8743ab4cc4636e863d914a9960b6e66aa1d1843dab815ce24d912de0f8d6050"
+checksum = "0ca2ad7447ef06cb66bd12be878b5c68da23cd2cecff55b54c219af245ff8cf5"
 dependencies = [
  "base64 0.23.1",
  "ecow",

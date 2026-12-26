@@ -32,6 +32,7 @@ metis-gateway-config.workspace = true
 metis-gateway-contract.workspace = true
 metis-gateway-stores.workspace = true
 reqwest = { workspace = true, features = ["json", "multipart", "query"] }
+resend-rs.workspace = true
 semver = { version = "1.0.28", features = ["serde"] }
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true

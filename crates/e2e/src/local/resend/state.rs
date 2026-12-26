@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use bytes::Bytes;
 
+use super::account::Account;
 use crate::local::mime::Attachment;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -54,6 +55,7 @@ pub enum Cursor {
 
 #[derive(Debug, Default)]
 pub struct State {
+    pub account: Account,
     pub sent: Vec<SentEmail>,
     pub raw: HashMap<String, Bytes>,
     pub received: Vec<ReceivedEmail>,

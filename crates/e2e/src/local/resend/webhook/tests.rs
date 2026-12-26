@@ -1,10 +1,8 @@
-use super::{SecretError, WebhookSecret, sign};
+use super::{WebhookSecret, sign};
 
 #[test]
 fn a_signature_is_the_svix_hmac_of_id_timestamp_and_body() {
-    let secret: WebhookSecret = "whsec_a2lsbi1zZWNyZXQtdGlkZXBvb2wtMDA0Mg=="
-        .parse()
-        .unwrap();
+    let secret = WebhookSecret(b"kiln-secret-tidepool-0042".to_vec());
     assert_eq!(
         sign(
             &secret,
@@ -14,13 +12,5 @@ fn a_signature_is_the_svix_hmac_of_id_timestamp_and_body() {
         )
         .unwrap(),
         "v1,QEPdeyd77HhFxngHwJj0Ywz0sRETQwNwQomsYN1F9q0="
-    );
-}
-
-#[test]
-fn a_secret_without_its_prefix_is_refused() {
-    assert_eq!(
-        "a2lsbi1zZWNyZXQ=".parse::<WebhookSecret>().unwrap_err(),
-        SecretError::Format
     );
 }

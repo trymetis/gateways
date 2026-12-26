@@ -2,6 +2,7 @@
 set -euo pipefail
 
 : "${DOMAIN:?}" "${ADMIN_KEY:?}" "${GATEWAY_URL:?}"
+source "$(dirname "$0")/e2e-lib.sh"
 
 export AWS_ENDPOINT_URL=http://localhost:4566 AWS_REGION=us-east-1
 export AWS_ACCESS_KEY_ID=test AWS_SECRET_ACCESS_KEY=test
@@ -9,14 +10,6 @@ export METIS_GATEWAY_ADMIN_KEY="$ADMIN_KEY"
 
 gateway() {
   target/debug/metis-gateway "$@" --domain "$DOMAIN" --json
-}
-
-expect() {
-  if [[ "$2" != "$3" ]]; then
-    echo "$1: found $2, expected $3" >&2
-    exit 1
-  fi
-  echo "ok      $1"
 }
 
 refusal() {
