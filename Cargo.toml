@@ -10,8 +10,11 @@ publish = false
 [workspace.dependencies]
 async-trait = "0.1.92"
 aws-config = "1.15.0"
+aws-sdk-lambda = "1.167.0"
 aws-sdk-s3 = "1.166.0"
+aws-sdk-ses = "1.131.0"
 aws-sdk-sesv2 = "1.154.0"
+aws-sdk-sns = "1.128.0"
 axum = { version = "0.8.9", default-features = false }
 base64 = "0.23.1"
 bytes = "1.12.2"

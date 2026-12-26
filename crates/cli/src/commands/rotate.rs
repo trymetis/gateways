@@ -2,10 +2,10 @@ use clap::{Args, ValueEnum};
 use metis_gateway_contract::address::Domain;
 
 use crate::args::GlobalArgs;
-use crate::cloudflare::Site;
+use crate::deployed::Deployed;
 use crate::error::CliError;
+use crate::keys;
 use crate::output::{print_done, print_json, print_line};
-use crate::{keys, setting};
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
 enum Key {
@@ -26,13 +26,11 @@ pub struct RotateArgs {
 
 impl RotateArgs {
     pub async fn run(self, global: &GlobalArgs) -> Result<(), CliError> {
-        let site = Site::open(&self.domain).await?;
-        let worker = site.deployed().await?;
+        let gateway = Deployed::find(&self.domain).await?;
         match self.key {
             Key::AdminKey => {
                 let key = keys::admin_key()?;
-                site.replace_secret(&worker, setting::ADMIN_KEY, &keys::hashed(&key))
-                    .await?;
+                gateway.replace_admin_key(&key).await?;
                 if global.json {
                     print_json("adminKey", &key);
                 } else {
@@ -41,8 +39,7 @@ impl RotateArgs {
                 }
             }
             Key::SigningKey => {
-                site.replace_secret(&worker, setting::SIGNING_KEYS, &keys::random()?)
-                    .await?;
+                gateway.replace_signing_key(&keys::random()?).await?;
                 print_done(global.json, "The signing key is replaced.");
             }
         }

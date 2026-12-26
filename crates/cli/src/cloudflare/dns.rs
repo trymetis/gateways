@@ -1,7 +1,9 @@
 use super::api::Record;
+use crate::answer::DnsRecord;
 
 const SENDERS: &str = "v=spf1";
 const POLICY: &str = "v=dmarc1";
+const MAIL: &str = "MX";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Standing {
@@ -10,22 +12,22 @@ pub enum Standing {
     Clashing,
 }
 
-fn text(record: &Record) -> String {
-    record
-        .content
+fn plain(content: &str) -> String {
+    content
         .trim_matches('"')
         .trim_end_matches('.')
         .to_ascii_lowercase()
 }
 
-pub fn standing(wanted: &Record, found: &[Record]) -> Standing {
-    let content = text(wanted);
-    let same_kind = |kind| {
-        content.starts_with(kind) && found.iter().any(|record| text(record).starts_with(kind))
-    };
-    if same_kind(POLICY) || found.iter().any(|record| text(record) == content) {
+pub fn standing(record: &DnsRecord, found: &[Record], wanted: &[DnsRecord]) -> Standing {
+    let content = plain(&record.value);
+    let found: Vec<String> = found.iter().map(|found| plain(&found.content)).collect();
+    let same_kind =
+        |kind| content.starts_with(kind) && found.iter().any(|found| found.starts_with(kind));
+    let foreign = |found: &String| wanted.iter().all(|wanted| plain(&wanted.value) != *found);
+    if same_kind(POLICY) || found.contains(&content) {
         Standing::Present
-    } else if same_kind(SENDERS) {
+    } else if same_kind(SENDERS) || (record.kind == MAIL && found.iter().any(foreign)) {
         Standing::Clashing
     } else {
         Standing::Absent

@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use metis_gateway_config::SettingError;
-use metis_gateway_contract::address::EmailAddress;
+use metis_gateway_contract::address::{Domain, EmailAddress};
 use metis_gateway_contract::backend::Chain;
 use serde_json::{Value, json};
 
@@ -10,6 +10,7 @@ use crate::avatar::AvatarFileError;
 use crate::cloudflare::{BundleError, CloudflareError, SiteError};
 use crate::output::print_json;
 use crate::release::ReleaseError;
+use crate::ses::{AwsError, SesError, UnknownDatabase};
 use crate::setting::ChangeError;
 
 #[derive(Debug, thiserror::Error)]
@@ -32,6 +33,14 @@ pub enum CliError {
     Cloudflare(#[from] CloudflareError),
     #[error(transparent)]
     Site(#[from] SiteError),
+    #[error(transparent)]
+    Aws(#[from] AwsError),
+    #[error(transparent)]
+    Ses(#[from] SesError),
+    #[error(transparent)]
+    Database(#[from] UnknownDatabase),
+    #[error("no gateway of the domain {0} is on the accounts whose keys are set")]
+    NotDeployed(Domain),
     #[error(transparent)]
     Release(#[from] ReleaseError),
     #[error(transparent)]
@@ -57,13 +66,16 @@ impl CliError {
     pub const fn code(&self) -> &'static str {
         match self {
             Self::Usage(_) | Self::ForeignAddress(_) => "usage",
-            Self::Setting(_) | Self::NoAddress | Self::Change(_) => "setting",
+            Self::Setting(_) | Self::NoAddress | Self::Change(_) | Self::Database(_) => "setting",
             Self::Api(error) => error.code(),
             Self::File(..) => "file",
             Self::Avatar(..) => "image",
             Self::Unconfirmed(_) => "unconfirmed",
             Self::Cloudflare(_) => "cloudflare",
             Self::Site(error) => error.code(),
+            Self::Aws(_) => "aws",
+            Self::Ses(error) => error.code(),
+            Self::NotDeployed(_) => "not_deployed",
             Self::Release(_) | Self::Bundle(_) => "release",
             Self::Random(_) => "random",
             Self::Unfinished(_) => "unfinished",

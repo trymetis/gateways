@@ -9,7 +9,7 @@ use metis_gateway_contract::address::{Domain, EmailAddress};
 use serde_json::{Value, json};
 
 pub use self::api::CloudflareError;
-use self::api::{Binding, Cloudflare, Zone};
+use self::api::{Binding, Cloudflare, Record, Zone};
 pub use self::bundle::{Bundle, BundleError};
 use self::dns::Standing;
 use crate::answer::DnsRecord;
@@ -17,6 +17,7 @@ use crate::args::GlobalArgs;
 use crate::env;
 use crate::error::CliError;
 use crate::input::confirm;
+use crate::keys::NewKeys;
 use crate::output::print_progress;
 use crate::setting::{self, Change};
 
@@ -32,7 +33,7 @@ const TRANSFER: &str = "DRIVE_TRANSFER";
 #[settings(prefix = "CLOUDFLARE_")]
 #[derive(Debug)]
 struct CloudflareSettings {
-    api_token: Secret,
+    api_token: Option<Secret>,
 }
 
 #[settings(prefix = "R2_")]
@@ -48,8 +49,8 @@ pub enum SiteError {
     NoZone(Domain),
     #[error("the Worker {worker} belongs to another domain, {domain}")]
     Taken { worker: String, domain: String },
-    #[error("the domain {0} has no gateway on Cloudflare")]
-    NotDeployed(Domain),
+    #[error("CLOUDFLARE_API_TOKEN is not set")]
+    NoToken,
     #[error("the Cloudflare account has no workers.dev name; choose one under Workers & Pages")]
     NoWorkersDev,
     #[error("drive links need both R2_ACCESS_KEY and R2_SECRET")]
@@ -63,18 +64,10 @@ impl SiteError {
         match self {
             Self::NoZone(_) => "no_domain",
             Self::Taken { .. } => "taken",
-            Self::NotDeployed(_) => "not_deployed",
             Self::NoWorkersDev => "no_workers_dev",
-            Self::HalfLinks | Self::NoLinks => "setting",
+            Self::NoToken | Self::HalfLinks | Self::NoLinks => "setting",
         }
     }
-}
-
-#[derive(Debug)]
-pub struct NewKeys {
-    pub admin_key_hash: String,
-    pub token_key: String,
-    pub signing_key: String,
 }
 
 #[derive(Debug)]
@@ -100,6 +93,11 @@ impl Worker {
     }
 }
 
+fn connected() -> Result<Option<Cloudflare>, CliError> {
+    let token = CloudflareSettings::from_vars(&env::variables())?.api_token;
+    Ok(token.map(Cloudflare::new).transpose()?)
+}
+
 fn link_bindings(account: &str, bucket: &str) -> Result<Vec<Value>, CliError> {
     let links = LinkSettings::from_vars(&env::variables())?;
     match (links.access_key, links.secret) {
@@ -116,18 +114,26 @@ fn link_bindings(account: &str, bucket: &str) -> Result<Vec<Value>, CliError> {
 
 impl Site {
     pub async fn open(domain: &Domain) -> Result<Self, CliError> {
-        let token = CloudflareSettings::from_vars(&env::variables())?.api_token;
-        let api = Cloudflare::new(token)?;
-        let zone = api
-            .zone(domain.as_str())
-            .await?
-            .ok_or_else(|| SiteError::NoZone(domain.clone()))?;
-        Ok(Self {
+        let api = connected()?.ok_or(SiteError::NoToken)?;
+        let site = Self::of(api, domain).await?;
+        Ok(site.ok_or_else(|| SiteError::NoZone(domain.clone()))?)
+    }
+
+    pub async fn find(domain: &Domain) -> Result<Option<Self>, CliError> {
+        match connected()? {
+            Some(api) => Self::of(api, domain).await,
+            None => Ok(None),
+        }
+    }
+
+    async fn of(api: Cloudflare, domain: &Domain) -> Result<Option<Self>, CliError> {
+        let zone = api.zone(domain.as_str()).await?;
+        Ok(zone.map(|zone| Self {
             api,
             zone,
             name: format!("metis-gateway-{}", domain.as_str().replace('.', "-")),
             domain: domain.clone(),
-        })
+        }))
     }
 
     pub async fn worker(&self) -> Result<Option<Worker>, CliError> {
@@ -143,11 +149,6 @@ impl Site {
             }
             .into()),
         }
-    }
-
-    pub async fn deployed(&self) -> Result<Worker, CliError> {
-        let worker = self.worker().await?;
-        Ok(worker.ok_or_else(|| SiteError::NotDeployed(self.domain.clone()))?)
     }
 
     pub async fn route_plan(&self, addresses: &[EmailAddress]) -> Result<RoutePlan, CliError> {
@@ -232,10 +233,7 @@ impl Site {
         self.apply(plan.plan).await?;
         print_progress("Received mail goes to the gateway");
         let records = self.api.routing_records(zone).await?;
-        Ok(records
-            .into_iter()
-            .map(|record| DnsRecord::new(record.kind, record.name, record.content, record.priority))
-            .collect())
+        Ok(records.into_iter().map(answered).collect())
     }
 
     async fn apply(&self, plan: routing::Plan) -> Result<(), CliError> {
@@ -259,18 +257,8 @@ impl Site {
             Some(tag) => tag,
             None => self.api.add_sending_domain(zone, domain).await?,
         };
-        let mut records = Vec::new();
-        for record in self.api.sending_records(zone, &tag).await? {
-            let found = self.api.records(zone, &record.kind, &record.name).await?;
-            let standing = dns::standing(&record, &found);
-            if standing == Standing::Absent {
-                self.api.add_record(zone, &record).await?;
-            }
-            let mut record =
-                DnsRecord::new(record.kind, record.name, record.content, record.priority);
-            record.added = standing != Standing::Clashing;
-            records.push(record);
-        }
+        let wanted = self.api.sending_records(zone, &tag).await?;
+        let records = put_records(&self.api, zone, wanted.into_iter().map(answered)).await?;
         print_progress("The domain can send mail");
         Ok(records)
     }
@@ -352,6 +340,49 @@ impl Site {
         print_progress("The file storage is deleted");
         Ok(())
     }
+}
+
+fn answered(record: Record) -> DnsRecord {
+    DnsRecord::new(record.kind, record.name, record.content, record.priority)
+}
+
+async fn put_records(
+    api: &Cloudflare,
+    zone: &str,
+    wanted: impl IntoIterator<Item = DnsRecord>,
+) -> Result<Vec<DnsRecord>, CliError> {
+    let mut wanted: Vec<DnsRecord> = wanted.into_iter().collect();
+    let mut standings = Vec::new();
+    for record in &wanted {
+        let found = api.records(zone, &record.kind, &record.name).await?;
+        standings.push(dns::standing(record, &found, &wanted));
+    }
+    for (record, standing) in wanted.iter_mut().zip(standings) {
+        if standing == Standing::Absent {
+            api.add_record(zone, record).await?;
+        }
+        record.added = standing != Standing::Clashing;
+    }
+    Ok(wanted)
+}
+
+pub async fn publish(domain: &Domain, records: Vec<DnsRecord>) -> Result<Vec<DnsRecord>, CliError> {
+    if let Some(api) = connected()? {
+        let mut rest = Some(domain.as_str());
+        while let Some(name) = rest.filter(|name| name.contains('.')) {
+            if let Some(zone) = api.zone(name).await? {
+                return put_records(&api, &zone.id, records).await;
+            }
+            rest = name.split_once('.').map(|(_, parent)| parent);
+        }
+    }
+    Ok(records
+        .into_iter()
+        .map(|record| DnsRecord {
+            added: false,
+            ..record
+        })
+        .collect())
 }
 
 #[derive(Debug)]

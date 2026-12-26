@@ -2,7 +2,7 @@ use clap::Args;
 use metis_gateway_contract::address::Domain;
 
 use crate::args::GlobalArgs;
-use crate::cloudflare::Site;
+use crate::deployed::Deployed;
 use crate::error::CliError;
 use crate::output::print_done;
 use crate::setting::Change;
@@ -19,9 +19,8 @@ pub struct SetArgs {
 
 impl SetArgs {
     pub async fn run(self, global: &GlobalArgs) -> Result<(), CliError> {
-        let site = Site::open(&self.domain).await?;
-        let worker = site.deployed().await?;
-        site.set(&worker, &self.change).await?;
+        let gateway = Deployed::find(&self.domain).await?;
+        gateway.set(&self.change).await?;
         print_done(global.json, "The setting is changed.");
         Ok(())
     }

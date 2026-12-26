@@ -28,6 +28,11 @@ pub enum ChangeError {
     Together(#[from] SharedSettingsError),
 }
 
+pub fn signing_keys(new: &str, existing: Option<&str>) -> String {
+    let previous = existing.and_then(|keys| keys.split(',').next());
+    previous.map_or_else(|| new.to_owned(), |previous| format!("{new},{previous}"))
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Change {
     pub name: String,

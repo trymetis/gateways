@@ -25,7 +25,7 @@ env:
 
 jobs:
   e2e:
-    runs-on: ubuntu-24.04
+    runs-on: ${{ inputs.gateway == 'ses' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     services:
       postgres:
         image: postgres:18.7
@@ -95,10 +95,14 @@ jobs:
           target/debug/e2e --url "$GATEWAY_URL" --admin-key "$ADMIN_KEY" --control "$CONTROL_URL" \
             --receiver-listen "$RECEIVER_LISTEN" --receiver-host "$RECEIVER_HOST"
 
+      - name: Manage and remove the SES gateway
+        if: inputs.gateway == 'ses'
+        run: .github/scripts/e2e-ses-manage.sh
+
       - name: Show the logs
         if: always()
         run: |
-          for log in gateway.log local.log floci.log; do
+          for log in gateway.log local.log floci.log github.log; do
             [ -f "$log" ] && { echo "::group::$log"; cat "$log"; echo "::endgroup::"; }
           done
           true

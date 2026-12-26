@@ -8,6 +8,8 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::answer::DnsRecord;
+
 const ROOT: &str = "https://api.cloudflare.com/client/v4";
 const ANSWER_WITHIN: Duration = Duration::from_mins(2);
 const DEFAULT_PAUSE: Duration = Duration::from_secs(10);
@@ -286,12 +288,12 @@ impl Cloudflare {
             .await
     }
 
-    pub async fn add_record(&self, zone: &str, record: &Record) -> Result<()> {
+    pub async fn add_record(&self, zone: &str, record: &DnsRecord) -> Result<()> {
         let step = "add a DNS record";
         let mut body = json!({
             "type": record.kind,
             "name": record.name,
-            "content": record.content,
+            "content": record.value,
             "ttl": 1,
         });
         if let Some(priority) = record.priority {

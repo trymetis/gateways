@@ -1,7 +1,7 @@
 # The `metis-gateway` command line
 
 The command in `crates/cli` that sets up and manages a gateway from any machine: its commands, what it reads and prints, how it deploys, and how it makes an avatar. Paths are relative to the repository root.
-The admin routes it calls are in [contract.md](contract.md), the Worker it deploys in [cloudflare.md](cloudflare.md), and the end-to-end runner that sets itself up with it in [e2e.md](e2e.md).
+The admin routes it calls are in [contract.md](contract.md), the gateways it deploys in [cloudflare.md](cloudflare.md) and [ses.md](ses.md), and the end-to-end runner that sets itself up with it in [e2e.md](e2e.md).
 
 ## Code map
 
@@ -17,6 +17,8 @@ The admin routes it calls are in [contract.md](contract.md), the Worker it deplo
 | Settings `set` accepts    | `crates/cli/src/setting.rs` → `Change`                                      |
 | Cloudflare                | `crates/cli/src/cloudflare.rs` → `Site`; its calls in `cloudflare/api.rs`   |
 | Mail routes on Cloudflare | `crates/cli/src/cloudflare/routing.rs` → `plan`, `removal`                  |
+| AWS                       | `crates/cli/src/ses.rs` → `Site`; `ses/mail.rs`, `ses/storage.rs`, `ses/policy.rs` |
+| A gateway by its domain   | `crates/cli/src/deployed.rs` → `Deployed`                                   |
 | Avatars                   | `crates/cli/src/avatar.rs` → `from_file`                                    |
 
 ## Rules
@@ -28,7 +30,8 @@ The admin routes it calls are in [contract.md](contract.md), the Worker it deplo
 - **With `--json` every outcome is JSON on standard output, a mistyped command included**: an error is `{ "version", "error": { "code", "message" } }`.
   - Without it, the result goes to standard output and an error to standard error. Progress goes to standard error either way.
   - The exit status is 0 for a result, 1 for a failure and 2 for a command that cannot be read.
-- **A secret is read from the environment only, never from an argument**, because arguments show in the process list and the shell's history: `METIS_GATEWAY_ADMIN_KEY`, `METIS_ACCOUNT_PASSWORD` for a new account's first password, and `CLOUDFLARE_API_TOKEN`.
+- **A secret is read from the environment only, never from an argument**, because arguments show in the process list and the shell's history: `METIS_GATEWAY_ADMIN_KEY`, `METIS_ACCOUNT_PASSWORD` for a new account's first password, `CLOUDFLARE_API_TOKEN`, and `DATABASE_URL` and `DATABASE_TOKEN` for a gateway on AWS.
+  - AWS's own keys come from where its tools find them.
 - **The gateway is named by `--url`, or by `METIS_GATEWAY_URL` without it**, and nothing is kept on disk.
 - **The gateway's address is a `GatewayUrl`** ([contract.md](contract.md)), so the admin key never crosses a network in the clear, and a redirect is never followed.
 - **Every admin route has a command**, and a new route brings its command in the same change.
@@ -46,7 +49,16 @@ The admin routes it calls are in [contract.md](contract.md), the Worker it deplo
   - Everything the gateway creates is named `metis-gateway-` and the domain with dashes for dots, so it is found again with nothing kept on disk; a Worker of that name holding another domain is refused.
 - **`add cloudflare` deploys what the release's `wrangler.toml` says**: its bindings, compatibility date and daily job.
 - **Received mail comes last, once the gateway answers.** Without `--addresses` the catch-all rule goes to the gateway on its first run, and a later run leaves the routes as they are; with it, those addresses are the only ones.
-- **A DNS record is added unless one like it stands.** A domain keeps its own DMARC policy, and a second SPF record is never put beside the first: it is answered with `added` false, for a person to merge.
+- **`set`, `rotate` and `status` look for the domain's gateway on every account whose keys are set**, Cloudflare first, then AWS in the region AWS is set to.
+- **A DNS record is added unless one like it stands.** A domain keeps its own DMARC policy, and a second SPF record, or an MX record beside another provider's, is not added but answered with `added` false, for a person to settle.
+  - A gateway on AWS has its records added when `CLOUDFLARE_API_TOKEN` is set and the domain is in a zone there; otherwise each is answered with `added` false.
+- **`add ses` makes everything but the database**: an S3 bucket, a role, a function with its public address, a topic for delivery events, a daily job and a receipt rule.
+  - `DATABASE_URL` picks the release's build, Postgres or libSQL; a file on EFS needs a network the command does not set up. A later run keeps the address it was given.
+  - The bucket's name ends with the account's number, because bucket names are shared by everyone on AWS.
+  - The receipt rule joins the active rule set, and a set is made only when none is active, because an account has one active set.
+  - Where AWS is pointed at another address, as `AWS_ENDPOINT_URL` does, the gateway keeps its files at that address too.
+  - The DKIM records are read through SES's older API, because the newer one leaves out the MAIL FROM domain when none is set and the Rust SDK refuses an answer without it.
+  - Removing leaves the domain's SES identity, because something else may send from it.
 - **Drive links on Cloudflare need an R2 key, which `add` reads from `R2_ACCESS_KEY` and `R2_SECRET`**; without them the drive relays.
 - **An avatar is made from any image the `image` crate reads in Rust alone**: PNG, JPEG, WebP, GIF, BMP, TIFF and ICO.
   - The photo's own rotation is applied, the centre square is kept, and an animation gives its first frame.

@@ -66,3 +66,9 @@ fn a_value_is_checked_beside_the_ones_already_set() {
         Err(ChangeError::Together(_))
     ));
 }
+
+#[test]
+fn a_new_signing_key_is_put_before_the_last_one_only() {
+    assert_eq!(signing_keys("glaze", None), "glaze");
+    assert_eq!(signing_keys("glaze", Some("slip,kiln")), "glaze,slip");
+}

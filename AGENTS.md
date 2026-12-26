@@ -75,7 +75,7 @@ cargo deny check
 | [resend.md](agent-docs/resend.md)       | the container gateway: build features, settings, sending, webhooks, the poll, the image |
 | [ses.md](agent-docs/ses.md)             | the Lambda gateway: build features, settings, event dispatch, sending, receipt and sending events |
 | [cloudflare.md](agent-docs/cloudflare.md) | the Worker gateway: bindings, settings, per-event assembly, hashing, sending, Email Routing |
-| [cli.md](agent-docs/cli.md)             | the `metis-gateway` command: its commands, secrets, JSON, deploying to Cloudflare, and avatars |
+| [cli.md](agent-docs/cli.md)             | the `metis-gateway` command: its commands, secrets, JSON, deploying to Cloudflare and AWS, and avatars |
 | [e2e.md](agent-docs/e2e.md)             | the end-to-end runner, the test gateway, the locals and their control API, the test CA, the e2e and release workflows |
 
 ### Writing AGENTS.md and agent-docs

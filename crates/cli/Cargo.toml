@@ -13,6 +13,15 @@ path = "src/main.rs"
 workspace = true
 
 [dependencies]
+aws-config.workspace = true
+aws-sdk-eventbridge = "1.135.0"
+aws-sdk-iam = "1.146.0"
+aws-sdk-lambda.workspace = true
+aws-sdk-s3.workspace = true
+aws-sdk-ses.workspace = true
+aws-sdk-sesv2.workspace = true
+aws-sdk-sns.workspace = true
+aws-sdk-sts = "1.135.0"
 base64.workspace = true
 bytes.workspace = true
 clap.workspace = true

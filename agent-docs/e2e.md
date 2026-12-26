@@ -14,9 +14,11 @@ The gateways are described in [resend.md](resend.md), [ses.md](ses.md) and [clou
 | Notification receiver        | `crates/e2e/src/runner/receiver.rs` → `start`, `verify`                                   |
 | Control API contract         | `crates/e2e/src/control.rs`; client in `crates/e2e/src/runner/context.rs` → `Control`     |
 | Resend local                 | `crates/e2e/src/local/resend.rs`, `crates/e2e/src/bin/local-resend.rs`                    |
-| SES local                    | `crates/e2e/src/local/ses.rs`, `ses/provision.rs`, `ses/mailbox.rs`, `crates/e2e/src/bin/local-ses.rs` |
+| SES local                    | `crates/e2e/src/local/ses.rs`, `ses/deployment.rs`, `ses/mailbox.rs`, `crates/e2e/src/bin/local-ses.rs` |
+| A release on this machine    | `crates/e2e/src/local/github.rs`, `crates/e2e/src/bin/local-github.rs`                    |
 | Cloudflare local             | `crates/e2e/src/local/cloudflare.rs`, `crates/e2e/src/bin/local-cloudflare.rs`            |
 | Test gateway                 | `crates/gateway-test/src/main.rs` → `assemble`; its provider in `post.rs`, control API in `control.rs`, defaults in `settings.rs` |
+| Managing the SES gateway     | `.github/scripts/e2e-ses-manage.sh`                                                       |
 | Test certificate authority   | `crates/e2e/tls/` → `ca.crt`, `receiver/`; reissue with `crates/e2e/tls/generate.sh`      |
 | Workflows                    | `.github/workflows/e2e.yml`, `.github/workflows/release.yml`                               |
 | Stack scripts                | `.github/scripts/e2e-*.sh`, shared helpers in `e2e-lib.sh`; release packaging in `package.sh` |
@@ -41,9 +43,15 @@ The gateways are described in [resend.md](resend.md), [ses.md](ses.md) and [clou
   - The gateway trusts the CA through the system store; the workflow installs `ca.crt` and maps the host to `127.0.0.1`.
   - `generate.sh` makes the CA and the certificate together and keeps no CA key, so nobody can sign another site's certificate for a machine that trusts the CA.
 - **The Resend local follows Resend's OpenAPI spec** for every route and payload it serves, and signs webhooks as Svix does, so the gateway runs unchanged with `RESEND_BASE_URL` pointing at it.
-- **The SES local deploys the gateway as a real Lambda into Floci** with the process executor, then plays the parts Floci lacks.
-  - It verifies the domain by publishing its DKIM records in a Route 53 zone inside Floci, enables message insights to read a send's tags, and gives the function a streaming URL.
-  - It never calls `GetEmailIdentity`: the reply leaves out the MAIL FROM domain when none is set, as SES does, and the Rust SDK refuses a reply without it.
+- **The SES gateway is set up by the real `metis-gateway add ses`, as a person would run it, in Floci with the process executor** (`.github/scripts/e2e-ses.sh`).
+  - `AWS_ENDPOINT_URL` points the command at Floci, and `HTTPS_PROXY` at `local-github`, which serves the build under test as the gateway's release on GitHub; the command has no option for either.
+  - The script makes the certificate for `api.github.com` for one run, and only the command trusts it. It is never committed, because a machine trusting it could be shown a false GitHub.
+  - `add` runs twice, so the suite meets a gateway that was updated. The runner takes the address and the admin key the first run answered.
+  - After the suite `e2e-ses-manage.sh` runs `status`, `set`, `rotate` and `remove`.
+  - The command deploys the arm64 release, so CI runs this on an arm64 machine; Floci ignores the architecture, so an x86_64 machine runs its own build.
+  - Floci checks no role's policy, so what the gateway's role allows is proven only on AWS.
+- **The SES local plays the parts Floci lacks**, reading from Floci what the command set up: the receipt rule says where mail is kept and which function is called, and the configuration set which topic hears of a delivery.
+  - It publishes the DKIM records `add` answered in a Route 53 zone inside Floci, and enables message insights to read a send's tags.
   - The gateway's address is the one Floci gives the function, `http://<id>.lambda-url.<region>.localhost:4566`; the system resolver answers every `.localhost` name with this machine.
   - Floci has no inbound mail, so a delivery is the raw message in S3 plus an asynchronous invocation with the SES receipt event.
   - Floci keeps a send as the gateway wrote it, so the local gives looped mail the Message-ID SES puts on the delivered message.
@@ -67,7 +75,7 @@ The gateways are described in [resend.md](resend.md), [ses.md](ses.md) and [clou
 
 - **Resend.** The workflow starts `local-resend` and the gateway on SQLite and a directory, the runner sends, and the fake renders each send to MIME, posts `email.sent` and `email.delivered`, and posts `email.received` for every recipient on the domain.
 - **Test gateway.** The workflow starts the one binary, which serves `/v2` and the control API, and the runner is given `/control` as the control address.
-- **SES.** The workflow builds the musl `bootstrap`, starts Floci's native binary, and `local-ses` provisions the bucket, the identity, the event topic and the function, writes the function URL to a file, then watches Floci's mailbox to loop mail back.
+- **SES.** The workflow builds the musl `bootstrap`, starts Floci's native binary and `local-github`, has the command deploy the gateway, and starts `local-ses`, which watches Floci's mailbox to loop mail back.
 - **Cloudflare.** The workflow starts `wrangler dev` with the gateway's settings as variables and `local-cloudflare`, which polls the captured sends and posts each one to the recipients on the domain.
 
 ## Deliberate limits

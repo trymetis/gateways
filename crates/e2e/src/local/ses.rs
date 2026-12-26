@@ -1,5 +1,5 @@
+mod deployment;
 mod mailbox;
-mod provision;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::error::Error;
@@ -23,8 +23,8 @@ use reqwest::Client;
 use tokio::net::TcpListener;
 use tokio::sync::Mutex;
 
+use self::deployment::{Added, Deployment, DeploymentError};
 use self::mailbox::{Captured, Mailbox};
-use self::provision::{Plan, ProvisionError, Provisioned};
 use super::mime;
 use crate::control::{self, Accepted, Event, EventKind, Features, Inbound, Verdict};
 
@@ -32,16 +32,13 @@ const MAILBOX: &str = "/_aws/ses";
 const POLL: Duration = Duration::from_millis(500);
 const LOOP_DELAY: Duration = Duration::from_millis(500);
 const ACCESS_KEY: &str = "test";
-const CONFIGURATION_SET: &str = "metis-gateway-ses";
 
 #[derive(Debug, thiserror::Error)]
 pub enum LocalError {
-    #[error("the function package {0} cannot be read: {1}")]
-    Zip(PathBuf, #[source] std::io::Error),
+    #[error("what `metis-gateway add` answered cannot be read from {0}: {1}")]
+    Added(PathBuf, #[source] std::io::Error),
     #[error(transparent)]
-    Provision(#[from] ProvisionError),
-    #[error("the gateway URL cannot be written to {0}: {1}")]
-    UrlFile(PathBuf, #[source] std::io::Error),
+    Deployment(#[from] DeploymentError),
     #[error("{0} cannot be bound: {1}")]
     Bind(SocketAddr, #[source] std::io::Error),
     #[error("the control API stopped: {0}")]
@@ -88,15 +85,9 @@ fn aws<E: Error + Send + Sync + 'static>(step: &'static str) -> impl FnOnce(E) -
 pub struct Settings {
     pub floci_url: String,
     pub region: String,
-    pub zip: PathBuf,
     pub domain: String,
-    pub database_url: String,
-    pub bucket: String,
-    pub inbound_prefix: String,
+    pub added: PathBuf,
     pub control_listen: SocketAddr,
-    pub url_file: PathBuf,
-    pub ca_file: Option<PathBuf>,
-    pub gateway_env: Vec<(String, String)>,
 }
 
 #[derive(Debug, Clone)]
@@ -112,28 +103,8 @@ struct Local {
     http: Client,
     floci_url: Arc<str>,
     domain: Arc<str>,
-    bucket: Arc<str>,
-    inbound_prefix: Arc<str>,
-    provisioned: Arc<Provisioned>,
+    deployment: Arc<Deployment>,
     inbound: Arc<Mutex<HashMap<String, Delivery>>>,
-}
-
-fn environment(settings: &Settings) -> HashMap<String, String> {
-    let mut variables: HashMap<String, String> = settings.gateway_env.iter().cloned().collect();
-    for (name, value) in [
-        ("DATABASE_URL", settings.database_url.clone()),
-        ("S3_BUCKET", settings.bucket.clone()),
-        ("S3_ENDPOINT", settings.floci_url.clone()),
-        ("S3_PATH_STYLE", "true".to_owned()),
-        ("SES_CONFIGURATION_SET", CONFIGURATION_SET.to_owned()),
-        ("SES_INBOUND_PREFIX", settings.inbound_prefix.clone()),
-    ] {
-        variables.insert(name.to_owned(), value);
-    }
-    if let Some(ca) = &settings.ca_file {
-        variables.insert("SSL_CERT_FILE".to_owned(), ca.display().to_string());
-    }
-    variables
 }
 
 fn on_domain(address: &str, domain: &str) -> bool {
@@ -161,11 +132,11 @@ impl Local {
             &delivery.from,
             &delivery.recipients,
             delivery.verdict,
-            &self.provisioned.function_arn,
+            &self.deployment.function_arn,
         );
         aws_sdk_lambda::Client::new(&self.config)
             .invoke()
-            .function_name(&self.provisioned.function_arn)
+            .function_name(&self.deployment.function_arn)
             .invocation_type(InvocationType::Event)
             .payload(aws_sdk_lambda::primitives::Blob::new(serde_json::to_vec(
                 &event,
@@ -184,8 +155,8 @@ impl Local {
                 .build(),
         )
         .put_object()
-        .bucket(&*self.bucket)
-        .key(format!("{}{id}", self.inbound_prefix))
+        .bucket(&self.deployment.bucket)
+        .key(format!("{}{id}", self.deployment.prefix))
         .body(ByteStream::from(raw))
         .send()
         .await
@@ -226,7 +197,7 @@ impl Local {
         let event = mailbox::sending_event(kind, &captured.sent(), &tags);
         aws_sdk_sns::Client::new(&self.config)
             .publish()
-            .topic_arn(&self.provisioned.topic_arn)
+            .topic_arn(&self.deployment.topic_arn)
             .message(serde_json::to_string(&event)?)
             .send()
             .await
@@ -345,30 +316,19 @@ async fn aws_config(settings: &Settings) -> SdkConfig {
 }
 
 pub async fn run(settings: Settings) -> Result<(), LocalError> {
-    let zip = tokio::fs::read(&settings.zip)
-        .await
-        .map_err(|error| LocalError::Zip(settings.zip.clone(), error))?;
+    let unread = |error| LocalError::Added(settings.added.clone(), error);
+    let added = tokio::fs::read(&settings.added).await.map_err(unread)?;
+    let added: Added = serde_json::from_slice(&added).map_err(|error| unread(error.into()))?;
     let config = aws_config(&settings).await;
-    let plan = Plan {
-        domain: settings.domain.clone(),
-        bucket: settings.bucket.clone(),
-        configuration_set: CONFIGURATION_SET.to_owned(),
-        zip,
-        environment: environment(&settings),
-    };
-    let provisioned = provision::provision(&config, &plan).await?;
-    tokio::fs::write(&settings.url_file, &provisioned.gateway_url)
-        .await
-        .map_err(|error| LocalError::UrlFile(settings.url_file.clone(), error))?;
-    tracing::info!(url = %provisioned.gateway_url, "the SES gateway is deployed in Floci");
+    deployment::publish(&config, &settings.domain, &added.dns).await?;
+    deployment::read_tags_of_sends(&config).await?;
+    let deployment = Deployment::read(&config, &settings.domain).await?;
     let local = Local {
         config,
         http: Client::new(),
         floci_url: Arc::from(settings.floci_url.trim_end_matches('/')),
         domain: Arc::from(settings.domain),
-        bucket: Arc::from(settings.bucket),
-        inbound_prefix: Arc::from(settings.inbound_prefix),
-        provisioned: Arc::new(provisioned),
+        deployment: Arc::new(deployment),
         inbound: Arc::new(Mutex::new(HashMap::new())),
     };
     tokio::spawn(local.clone().watch());
@@ -386,12 +346,4 @@ pub async fn run(settings: Settings) -> Result<(), LocalError> {
     axum::serve(listener, router)
         .await
         .map_err(LocalError::Serve)
-}
-
-#[must_use]
-pub fn parse_env(value: &str) -> Option<(String, String)> {
-    value
-        .split_once('=')
-        .map(|(name, value)| (name.to_owned(), value.to_owned()))
-        .filter(|(name, _)| !name.is_empty())
 }

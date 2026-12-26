@@ -2,18 +2,16 @@ use clap::Args;
 use metis_gateway_contract::address::{Domain, EmailAddress};
 use metis_gateway_contract::web::GatewayUrl;
 use semver::Version;
-use serde_json::json;
 
+use super::{first_client, origin};
 use crate::answer::{Added, DnsRecord, GatewayAnswer};
-use crate::api::{AdminApi, ClientSecret, started};
+use crate::api::{ClientSecret, started};
 use crate::args::GlobalArgs;
-use crate::cloudflare::{Bundle, NewKeys, PROVIDER, RELEASE_FILE, RoutePlan, Site};
+use crate::cloudflare::{Bundle, PROVIDER, RELEASE_FILE, RoutePlan, Site};
 use crate::error::CliError;
-use crate::keys;
+use crate::keys::{self, NewKeys};
 use crate::output::{print_added, print_progress};
 use crate::release::Release;
-
-const CLIENT_NAME: &str = "Metis";
 
 #[derive(Debug, Args)]
 pub struct CloudflareArgs {
@@ -49,14 +47,7 @@ impl CloudflareArgs {
         print_progress(&format!("Release {} is downloaded", release.version));
 
         let admin_key = current.is_none().then(keys::admin_key).transpose()?;
-        let new_keys = match &admin_key {
-            Some(admin_key) => Some(NewKeys {
-                admin_key_hash: keys::hashed(admin_key),
-                token_key: keys::random()?,
-                signing_key: keys::random()?,
-            }),
-            None => None,
-        };
+        let new_keys = admin_key.as_deref().map(NewKeys::under).transpose()?;
         let url = site
             .deploy(&bundle, current.as_ref(), new_keys.as_ref())
             .await?;
@@ -94,23 +85,16 @@ impl CloudflareArgs {
         admin_key: Option<&str>,
     ) -> Result<(Vec<DnsRecord>, Option<ClientSecret>), CliError> {
         if let Some(app) = &self.app {
-            site.allow_app(app.as_str().trim_end_matches('/')).await?;
+            site.allow_app(origin(app)).await?;
         }
         started(url).await?;
         print_progress("The gateway answers");
         let mut dns = site.receive(plan).await?;
         dns.extend(site.send().await?);
-        let Some(admin_key) = admin_key else {
-            return Ok((dns, None));
+        let client = match admin_key {
+            Some(admin_key) => Some(first_client(url, admin_key, self.app.as_ref()).await?),
+            None => None,
         };
-        let Ok(admin_key) = admin_key.parse();
-        let address = url.parse().map_err(|_| CliError::NoAddress)?;
-        let api = AdminApi::new(&address, admin_key)?;
-        let client = api.create_client(&json!({ "name": CLIENT_NAME })).await?;
-        if let Some(app) = &self.app {
-            let domain = json!({ "domain": app.host() });
-            api.update_client(&client.id, &domain).await?;
-        }
-        Ok((dns, Some(client)))
+        Ok((dns, client))
     }
 }

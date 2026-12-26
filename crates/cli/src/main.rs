@@ -4,12 +4,14 @@ mod args;
 mod avatar;
 mod cloudflare;
 mod commands;
+mod deployed;
 mod env;
 mod error;
 mod input;
 mod keys;
 mod output;
 mod release;
+mod ses;
 mod setting;
 mod target;
 
@@ -24,7 +26,7 @@ use crate::error::CliError;
 const FAILED: u8 = 1;
 const MISUSED: u8 = 2;
 
-#[doc = "Sets up and manages Metis gateways. The admin key is read from `METIS_GATEWAY_ADMIN_KEY`, and the key to a Cloudflare account from `CLOUDFLARE_API_TOKEN`."]
+#[doc = "Sets up and manages Metis gateways. The admin key is read from `METIS_GATEWAY_ADMIN_KEY`, the key to a Cloudflare account from `CLOUDFLARE_API_TOKEN`, and the keys to an AWS account where its own tools find them."]
 #[derive(Debug, Parser)]
 #[command(name = "metis-gateway", version)]
 struct Cli {
