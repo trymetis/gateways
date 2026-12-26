@@ -3,8 +3,8 @@ use std::sync::Arc;
 use jiff::Timestamp;
 use metis_gateway_contract::address::EmailAddress;
 use metis_gateway_contract::calendar::{
-    Attendee, AttendeeResponse, Calendar, Event, EventDraft, EventStatus, EventTime, Reply,
-    Scheduling, SeriesRef,
+    Attendee, AttendeeResponse, Calendar, Event, EventDetails, EventDraft, EventStatus, EventTime,
+    Reply, Scheduling, SeriesRef,
 };
 use metis_gateway_contract::id::{AccountId, EventId};
 use metis_gateway_contract::mail::ParsedMail;
@@ -18,12 +18,11 @@ use crate::mail::sender;
 
 const CALENDAR_TYPES: [&str; 2] = ["text/calendar", "application/ics"];
 
-struct Arrival<'a> {
-    gateway: &'a Arc<Gateway>,
-    store: &'a dyn Calendar,
-    account: &'a AccountId,
-    me: EmailAddress,
-    from: &'a EmailAddress,
+pub struct Arrival<'a> {
+    pub gateway: &'a Arc<Gateway>,
+    pub store: &'a dyn Calendar,
+    pub account: &'a AccountId,
+    pub me: EmailAddress,
 }
 
 fn attached(mail: &ParsedMail) -> Option<(Method, Vec<Notice>)> {
@@ -50,21 +49,21 @@ pub async fn receive(
         store: store.as_ref(),
         account,
         me: sender(gateway, account).await?.address,
-        from: &mail.head.from.address,
     };
+    let from = &mail.head.from.address;
     let (series, occurrences): (Vec<_>, Vec<_>) = notices
         .into_iter()
         .partition(|notice| notice.occurrence.is_none());
     for notice in &series {
-        arrival.take(method, notice, &occurrences).await?;
+        arrival.take(from, method, notice, &occurrences).await?;
     }
     for notice in &occurrences {
-        arrival.take(method, notice, &[]).await?;
+        arrival.take(from, method, notice, &[]).await?;
     }
     Ok(())
 }
 
-const fn is_master(event: &Event) -> bool {
+pub const fn is_master(event: &Event) -> bool {
     event.details.series.is_none() && event.scheduling.occurrence.is_none()
 }
 
@@ -86,7 +85,7 @@ fn is_at(event: &Event, occurrence: &EventTime) -> bool {
     })
 }
 
-fn named<'a>(known: &'a [Event], notice: &Notice) -> Option<&'a Event> {
+pub fn named<'a>(known: &'a [Event], notice: &Notice) -> Option<&'a Event> {
     known.iter().find(|event| {
         notice
             .occurrence
@@ -109,9 +108,19 @@ fn is_current(occurrence: &Notice, series: &Scheduling) -> bool {
     occurrence.sequence >= series.sequence || occurrence.stamped_at >= series.stamped_at
 }
 
+pub fn is_news(notice: &Notice, known: &[Event]) -> bool {
+    let series = known.iter().find(|event| is_master(event));
+    match (named(known, notice), series) {
+        (Some(current), _) => is_newer(notice, &current.scheduling),
+        (None, Some(series)) => is_current(notice, &series.scheduling),
+        (None, None) => true,
+    }
+}
+
 impl Arrival<'_> {
     async fn take(
         &self,
+        from: &EmailAddress,
         method: Method,
         notice: &Notice,
         beside: &[Notice],
@@ -124,12 +133,12 @@ impl Arrival<'_> {
                 .map_or(&self.me, |organizer| &organizer.invitee.email)
         });
         let mine = organizer.is_some_and(|organizer| is_own(&self.me, organizer));
-        let theirs = organizer.is_some_and(|organizer| organizer.is_same_mailbox(self.from));
+        let theirs = organizer.is_some_and(|organizer| organizer.is_same_mailbox(from));
         match method {
-            Method::Reply if mine => self.answered(notice, &known).await,
+            Method::Reply if mine => self.answered(from, notice, &known).await,
             Method::Cancel if theirs && !mine => self.cancelled(notice, &known).await,
             Method::Request if known.is_empty() || (theirs && !mine) => {
-                self.requested(notice, known, beside).await
+                self.requested(notice, &known, beside).await
             }
             Method::Request | Method::Reply | Method::Cancel => {
                 tracing::debug!(account = %self.account, method = method.as_str(), "a calendar file changes nothing here");
@@ -188,26 +197,29 @@ impl Arrival<'_> {
     async fn requested(
         &self,
         notice: &Notice,
-        known: Vec<Event>,
+        known: &[Event],
         beside: &[Notice],
     ) -> Result<(), ApiError> {
         let (Some(details), Some(organizer)) = (&notice.details, &notice.organizer) else {
             tracing::debug!(account = %self.account, "an invitation could not be read");
             return Ok(());
         };
-        if is_own(&self.me, &organizer.invitee.email) {
+        if is_own(&self.me, &organizer.invitee.email) || !is_news(notice, known) {
             return Ok(());
         }
+        self.place(notice, details, organizer, known, beside).await
+    }
+
+    pub async fn place(
+        &self,
+        notice: &Notice,
+        details: &EventDetails,
+        organizer: &Attendee,
+        known: &[Event],
+        beside: &[Notice],
+    ) -> Result<(), ApiError> {
         let series = known.iter().find(|event| is_master(event));
-        let current = named(&known, notice);
-        let is_news = match (current, series) {
-            (Some(current), _) => is_newer(notice, &current.scheduling),
-            (None, Some(series)) => is_current(notice, &series.scheduling),
-            (None, None) => true,
-        };
-        if !is_news {
-            return Ok(());
-        }
+        let current = named(known, notice);
         let mut draft = EventDraft {
             details: details.clone(),
             organizer: Some(organizer.clone()),
@@ -327,21 +339,26 @@ impl Arrival<'_> {
         Ok(())
     }
 
-    async fn answered(&self, notice: &Notice, known: &[Event]) -> Result<(), ApiError> {
+    async fn answered(
+        &self,
+        from: &EmailAddress,
+        notice: &Notice,
+        known: &[Event],
+    ) -> Result<(), ApiError> {
         let now = self.gateway.platform.now();
         let at = notice.stamped_at.unwrap_or(now).min(now);
         let answer = notice
             .attendees
             .iter()
-            .find(|guest| guest.invitee.email.is_same_mailbox(self.from))
+            .find(|guest| guest.invitee.email.is_same_mailbox(from))
             .and_then(|guest| reply_of(guest.response));
         let Some(reply) = answer else {
             return Ok(());
         };
         let series = known.iter().find(|event| is_master(event));
         if let Some(event) = named(known, notice) {
-            if listens(&event.attendees, self.from, at) {
-                self.settle_answer(event, reply, at).await?;
+            if listens(&event.attendees, from, at) {
+                self.settle_answer(from, event, reply, at).await?;
             }
             return Ok(());
         }
@@ -351,22 +368,23 @@ impl Arrival<'_> {
         let Some(draft) = occurrence_of(series, occurrence) else {
             return Ok(());
         };
-        if listens(&draft.attendees, self.from, at) {
+        if listens(&draft.attendees, from, at) {
             let event = self.store.create(self.account, draft).await?;
             self.record(created(&event)).await?;
-            self.settle_answer(&event, reply, at).await?;
+            self.settle_answer(from, &event, reply, at).await?;
         }
         Ok(())
     }
 
     async fn settle_answer(
         &self,
+        from: &EmailAddress,
         event: &Event,
         reply: Reply,
         at: Timestamp,
     ) -> Result<(), ApiError> {
         self.store
-            .respond(self.account, &event.id, self.from, reply, at)
+            .respond(self.account, &event.id, from, reply, at)
             .await?;
         tracing::info!(account = %self.account, event = %event.id, "a guest's answer was recorded");
         self.record(updated(event, event.details.group.clone()))

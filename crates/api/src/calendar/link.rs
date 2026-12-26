@@ -28,6 +28,7 @@ const ALWAYS_ASK: &str = "private, no-cache";
 
 #[derive(Debug, Serialize, ToSchema)]
 pub struct CalendarLinkView {
+    #[schema(required)]
     pub link: Option<String>,
 }
 

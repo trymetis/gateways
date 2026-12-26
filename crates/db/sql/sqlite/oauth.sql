@@ -51,6 +51,14 @@ SELECT ?2, id FROM oauth_grants WHERE id = ?1
 SELECT id, client, account, scopes, created_at
 FROM oauth_grants WHERE client = ?1 AND account = ?2
 
+-- name: grant_of_token
+SELECT id, client, account, scopes, created_at
+FROM oauth_grants WHERE id IN (
+    SELECT grant_id FROM oauth_access_tokens WHERE token = ?1
+    UNION ALL
+    SELECT grant_id FROM oauth_refresh_tokens WHERE token = ?1
+)
+
 -- name: access
 SELECT a.grant_id, g.client, g.account, g.scopes, a.expires_at
 FROM oauth_access_tokens a JOIN oauth_grants g ON g.id = a.grant_id
@@ -79,12 +87,6 @@ VALUES (?1, ?2, ?3)
 
 -- name: client_access
 SELECT client, expires_at FROM oauth_client_tokens WHERE token = ?1
-
--- name: revoke_access
-DELETE FROM oauth_access_tokens WHERE token = ?1
-
--- name: revoke_refresh
-DELETE FROM oauth_refresh_tokens WHERE token = ?1
 
 -- name: revoke_client_token
 DELETE FROM oauth_client_tokens WHERE token = ?1

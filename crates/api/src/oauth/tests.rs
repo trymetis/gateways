@@ -515,35 +515,163 @@ fn a_wrong_secret_is_refused_as_an_unknown_client() {
     );
 }
 
-#[test]
-fn a_revoked_access_token_no_longer_opens_the_account() {
-    let (gateway, _) = setup();
-    let (code, _) = code_after_sign_in(&gateway, "mail");
-    let access = exchange(&gateway, &code).json()["access_token"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+fn revoke(gateway: &std::sync::Arc<crate::gateway::Gateway>, token: &str) -> Answer {
     call(
-        &gateway,
+        gateway,
         form_request(
             "/oauth/revoke",
             &[
-                ("token", &access),
+                ("token", token),
                 ("client_id", "client-lantern"),
                 ("client_secret", SECRET),
             ],
             None,
         ),
+    )
+}
+
+fn inbox_subscription(client: &str) -> Subscription {
+    Subscription {
+        id: id(&format!("subscription-of-{client}")),
+        client: id(client),
+        account: id("account-ana.rivas"),
+        target: SubscriptionTarget::Mail(Folder::Inbox),
+        url: id("https://metis.lanternworks.net/api/inbound/gateway"),
+        expires_at: at("2026-03-11T12:00:00Z"),
+        failing_since: None,
+    }
+}
+
+#[test]
+fn revoking_any_token_of_a_grant_ends_the_clients_access_and_its_subscriptions() {
+    for presented in ["access_token", "refresh_token"] {
+        let (gateway, fakes) = setup();
+        let (code, _) = code_after_sign_in(&gateway, "mail");
+        let first = exchange(&gateway, &code).json();
+        let second = refresh(&gateway, first["refresh_token"].as_str().unwrap()).json();
+        fakes
+            .subscriptions
+            .put(inbox_subscription("client-lantern"));
+        fakes.subscriptions.put(inbox_subscription("client-ferry"));
+
+        let answer = revoke(&gateway, first[presented].as_str().unwrap());
+
+        let opened = |tokens: &serde_json::Value| {
+            let access = tokens["access_token"].as_str();
+            call(&gateway, json_request("GET", "/v2/account", access, None))
+                .status
+                .as_u16()
+        };
+        assert_eq!(
+            (
+                answer.status.as_u16(),
+                opened(&first),
+                opened(&second),
+                refresh(&gateway, second["refresh_token"].as_str().unwrap())
+                    .status
+                    .as_u16(),
+                fakes.oauth.grants().len(),
+                fakes.subscriptions.all(),
+            ),
+            (
+                200,
+                401,
+                401,
+                400,
+                0,
+                vec![inbox_subscription("client-ferry")]
+            ),
+            "{presented}"
+        );
+    }
+}
+
+#[test]
+fn a_client_cannot_revoke_the_token_of_another() {
+    let (gateway, fakes) = setup();
+    fakes.oauth.issue_access(
+        &id("client-ferry"),
+        &id("account-ana.rivas"),
+        "mail",
+        "mga_ferry",
     );
+    fakes.subscriptions.put(inbox_subscription("client-ferry"));
+    fakes
+        .oauth
+        .issue_client_token(&id("client-ferry"), "mgc_ferry");
+
+    for token in ["mga_ferry", "mgc_ferry"] {
+        let answer = revoke(&gateway, token);
+        assert_eq!(
+            (answer.status.as_u16(), answer.json()["error"].clone()),
+            (400, json!("invalid_grant")),
+            "{token}"
+        );
+    }
+    let kept = block_on(fakes.oauth.client_access(&crate::token::hash("mgc_ferry")));
     assert_eq!(
-        call(
-            &gateway,
-            json_request("GET", "/v2/account", Some(&access), None)
-        )
-        .status
-        .as_u16(),
-        401
+        (
+            fakes.oauth.grants().len(),
+            fakes.subscriptions.all().len(),
+            kept.unwrap().is_some()
+        ),
+        (1, 1, true)
     );
+}
+
+#[test]
+fn revoking_a_client_token_ends_that_token_alone() {
+    let (gateway, fakes) = setup();
+    let (code, _) = code_after_sign_in(&gateway, "mail");
+    exchange(&gateway, &code);
+    fakes
+        .subscriptions
+        .put(inbox_subscription("client-lantern"));
+    let token = client_token(&gateway);
+
+    let answer = revoke(&gateway, &token);
+
+    assert_eq!(
+        (
+            answer.status.as_u16(),
+            call(
+                &gateway,
+                json_request("GET", "/v2/capabilities", Some(&token), None)
+            )
+            .status
+            .as_u16(),
+            fakes.oauth.grants().len(),
+            fakes.subscriptions.all().len(),
+        ),
+        (200, 401, 1, 1)
+    );
+}
+
+#[test]
+fn revoking_a_token_nobody_was_given_succeeds() {
+    let (gateway, _) = setup();
+    for token in ["mga_unknown", "mgr_unknown", "mgc_unknown", "unknown"] {
+        assert_eq!(revoke(&gateway, token).status.as_u16(), 200, "{token}");
+    }
+}
+
+fn client_token(gateway: &std::sync::Arc<crate::gateway::Gateway>) -> String {
+    call(
+        gateway,
+        form_request(
+            "/oauth/token",
+            &[
+                ("grant_type", "client_credentials"),
+                ("client_id", "client-lantern"),
+                ("client_secret", SECRET),
+            ],
+            None,
+        ),
+    )
+    .json()["access_token"]
+        .as_str()
+        .unwrap()
+        .to_owned()
 }
 
 #[test]
@@ -717,15 +845,9 @@ fn connected() -> (std::sync::Arc<crate::gateway::Gateway>, Fakes, String) {
         .as_str()
         .unwrap()
         .to_owned();
-    fakes.subscriptions.put(Subscription {
-        id: id("subscription-inbox"),
-        client: id("client-lantern"),
-        account: id("account-ana.rivas"),
-        target: SubscriptionTarget::Mail(Folder::Inbox),
-        url: id("https://metis.lanternworks.net/api/inbound/gateway"),
-        expires_at: at("2026-03-11T12:00:00Z"),
-        failing_since: None,
-    });
+    fakes
+        .subscriptions
+        .put(inbox_subscription("client-lantern"));
     (gateway, fakes, token)
 }
 

@@ -12,6 +12,7 @@ macro_rules! list {
         #[derive(Debug, serde::Serialize, utoipa::ToSchema)]
         pub struct $name {
             pub items: Vec<$item>,
+            #[schema(required)]
             pub next: Option<metis_gateway_contract::page::Cursor>,
         }
     };
@@ -42,7 +43,9 @@ pub struct EntryChangeItem {
     pub id: EntryId,
     pub kind: ChangeKind,
     pub at: Timestamp,
+    #[schema(required)]
     pub parent: Option<EntryId>,
+    #[schema(required)]
     pub previous_parent: Option<EntryId>,
 }
 

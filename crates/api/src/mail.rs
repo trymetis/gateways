@@ -155,6 +155,7 @@ pub struct LookupMessages {
 #[utoipa::path(
     post,
     path = "/v2/mail/messages/lookup",
+    operation_id = "mail_lookup",
     request_body = LookupMessages,
     responses((status = 200, description = "The messages with those ids, newest first, leaving out the ids no message has", body = MessageList)),
     security(("account" = [])),
@@ -533,7 +534,7 @@ pub async fn headers(
         ("aid" = String, Path, description = "The attachment's id"),
     ),
     responses(
-        (status = 200, description = "The attachment's bytes"),
+        (status = 200, description = "The attachment's bytes, as its own media type", content_type = "*/*"),
         (status = 404, description = "No such message or attachment", body = ErrorBody),
     ),
     security(("account" = [])),
@@ -605,6 +606,7 @@ pub struct SearchRequest {
 #[utoipa::path(
     post,
     path = "/v2/mail/search",
+    operation_id = "mail_search",
     request_body = SearchRequest,
     responses(
         (status = 200, description = "Matching messages", body = MessageList),

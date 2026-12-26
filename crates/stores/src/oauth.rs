@@ -73,6 +73,10 @@ impl OAuthStore for StoredOAuth {
         self.sql.oauth().grant(client, account).await
     }
 
+    async fn grant_of_token(&self, token: &TokenHash) -> Result<Option<Grant>, OAuthStoreError> {
+        self.sql.oauth().grant_of_token(token).await
+    }
+
     async fn access(&self, token: &TokenHash) -> Result<Option<Access>, OAuthStoreError> {
         self.sql.oauth().access(token).await
     }
@@ -97,8 +101,8 @@ impl OAuthStore for StoredOAuth {
         self.sql.oauth().client_access(token).await
     }
 
-    async fn revoke_token(&self, token: &TokenHash) -> Result<(), OAuthStoreError> {
-        self.sql.oauth().revoke_token(token).await
+    async fn revoke_client_token(&self, token: &TokenHash) -> Result<(), OAuthStoreError> {
+        self.sql.oauth().revoke_client_token(token).await
     }
 
     async fn revoke_grant(&self, grant: &GrantId) -> Result<(), OAuthStoreError> {

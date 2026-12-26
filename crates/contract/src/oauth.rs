@@ -290,6 +290,7 @@ pub trait OAuthStore: Send + Sync {
         client: &ClientId,
         account: &AccountId,
     ) -> Result<Option<Grant>, OAuthStoreError>;
+    async fn grant_of_token(&self, token: &TokenHash) -> Result<Option<Grant>, OAuthStoreError>;
     async fn access(&self, token: &TokenHash) -> Result<Option<Access>, OAuthStoreError>;
     async fn refresh(
         &self,
@@ -302,7 +303,7 @@ pub trait OAuthStore: Send + Sync {
         &self,
         token: &TokenHash,
     ) -> Result<Option<ClientAccess>, OAuthStoreError>;
-    async fn revoke_token(&self, token: &TokenHash) -> Result<(), OAuthStoreError>;
+    async fn revoke_client_token(&self, token: &TokenHash) -> Result<(), OAuthStoreError>;
     async fn revoke_grant(&self, grant: &GrantId) -> Result<(), OAuthStoreError>;
     async fn revoke_account(&self, account: &AccountId) -> Result<(), OAuthStoreError>;
 }

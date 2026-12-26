@@ -113,6 +113,7 @@ impl HeaderText {
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 pub struct Mailbox {
     pub address: EmailAddress,
+    #[cfg_attr(feature = "utoipa", schema(required))]
     pub name: Option<HeaderText>,
 }
 

@@ -904,7 +904,8 @@ pub struct RevokeForm {
     path = "/oauth/revoke",
     request_body(content = RevokeForm, content_type = "application/x-www-form-urlencoded"),
     responses(
-        (status = 200, description = "The token is revoked, or was never valid"),
+        (status = 200, description = "The token is revoked, or was never valid; an access or refresh token ends the client's whole access to the account, its other tokens and its subscriptions included"),
+        (status = 400, description = "The token belongs to another client", body = OAuthErrorBody),
         (status = 401, description = "The client id or secret is wrong", body = OAuthErrorBody),
     ),
     security(("client" = [])),
@@ -920,15 +921,64 @@ pub async fn revoke(
         client_secret: form.client_secret.clone(),
         ..TokenForm::default()
     };
-    authenticate(&gateway, &headers, &as_token_form).await?;
+    let client = authenticate(&gateway, &headers, &as_token_form).await?;
     if let Some(presented) = form.token.as_deref() {
-        gateway
-            .oauth
-            .revoke_token(&token::hash(presented))
-            .await
-            .map_err(ApiError::from)?;
+        end_access(&gateway, &client.id, presented).await?;
     }
     Ok(StatusCode::OK)
+}
+
+async fn end_access(
+    gateway: &Gateway,
+    client: &ClientId,
+    presented: &str,
+) -> Result<(), OAuthError> {
+    let refused = || OAuthError::new("invalid_grant", "The token belongs to another client.");
+    let token = token::hash(presented);
+    if presented.starts_with(CLIENT_TOKEN_PREFIX) {
+        let access = gateway
+            .oauth
+            .client_access(&token)
+            .await
+            .map_err(ApiError::from)?;
+        return match access {
+            None => Ok(()),
+            Some(access) if &access.client == client => Ok(gateway
+                .oauth
+                .revoke_client_token(&token)
+                .await
+                .map_err(ApiError::from)?),
+            Some(_) => Err(refused()),
+        };
+    }
+    let Some(grant) = gateway
+        .oauth
+        .grant_of_token(&token)
+        .await
+        .map_err(ApiError::from)?
+    else {
+        return Ok(());
+    };
+    let Granted {
+        client: owner,
+        account,
+        ..
+    } = &grant.authorization;
+    if owner != client {
+        return Err(refused());
+    }
+    gateway
+        .subscriptions
+        .end_for_grant(client, account)
+        .await
+        .map_err(ApiError::from)?;
+    gateway
+        .oauth
+        .revoke_grant(&grant.id)
+        .await
+        .map_err(ApiError::from)?;
+    tracing::info!(client = %client, account = %account, "a client's access to an account was revoked");
+    Ok(())
 }
 
 #[derive(Debug, Serialize, ToSchema)]

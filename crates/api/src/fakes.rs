@@ -656,6 +656,18 @@ impl OAuthStore for FakeOAuth {
         }))
     }
 
+    async fn grant_of_token(&self, token: &TokenHash) -> Result<Option<Grant>, OAuthStoreError> {
+        Ok(self.with(|state| {
+            let access = state.access.iter().map(|(saved, grant, _)| (saved, grant));
+            let refresh = state
+                .refresh
+                .iter()
+                .map(|record| (&record.token, &record.grant));
+            let (_, id) = access.chain(refresh).find(|(saved, _)| *saved == token)?;
+            state.grants.iter().find(|grant| &grant.id == id).cloned()
+        }))
+    }
+
     async fn access(&self, token: &TokenHash) -> Result<Option<Access>, OAuthStoreError> {
         Ok(self.with(|state| state.access_of(token)))
     }
@@ -719,12 +731,8 @@ impl OAuthStore for FakeOAuth {
         }))
     }
 
-    async fn revoke_token(&self, token: &TokenHash) -> Result<(), OAuthStoreError> {
-        self.with(|state| {
-            state.access.retain(|(hash, ..)| hash != token);
-            state.refresh.retain(|record| &record.token != token);
-            state.client_tokens.retain(|saved| &saved.token != token);
-        });
+    async fn revoke_client_token(&self, token: &TokenHash) -> Result<(), OAuthStoreError> {
+        self.with(|state| state.client_tokens.retain(|saved| &saved.token != token));
         Ok(())
     }
 

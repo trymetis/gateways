@@ -369,7 +369,7 @@ pub async fn download(
     path = "/v2/drive/entries/{id}/content",
     params(("id" = String, Path, description = "The entry's id")),
     responses(
-        (status = 200, description = "The file's bytes, streamed through the gateway"),
+        (status = 200, description = "The file's bytes, streamed through the gateway as its own media type", content_type = "*/*"),
         (status = 404, description = "No entry has that id", body = ErrorBody),
     ),
     security(("account" = [])),
@@ -510,6 +510,7 @@ pub async fn complete_upload(
 #[utoipa::path(
     post,
     path = "/v2/drive/search",
+    operation_id = "drive_search",
     request_body = SearchRequest,
     responses(
         (status = 200, description = "Matching entries", body = EntryList),

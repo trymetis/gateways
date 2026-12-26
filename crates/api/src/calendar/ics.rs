@@ -16,7 +16,7 @@ use super::expand::{self, DATE_STAMP, ExpandError, LOCAL_STAMP, UTC_STAMP};
 use super::zone;
 use crate::lines::{Block, single_line};
 
-const MAX_BYTES: usize = 1 << 20;
+pub const MAX_BYTES: usize = 1 << 20;
 const MAX_DEPTH: usize = 8;
 const DATES_PER_LINE: usize = 50;
 const PRODUCT: &str = "-//Metis//Gateway//EN";
@@ -326,23 +326,36 @@ fn notice(event: &Component<'_>) -> Option<Notice> {
     })
 }
 
-pub fn read(file: &[u8]) -> Option<(Method, Vec<Notice>)> {
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct File {
+    pub method: Option<String>,
+    pub events: Vec<Option<Notice>>,
+}
+
+pub fn open(file: &[u8]) -> Option<File> {
     if file.len() > MAX_BYTES {
         return None;
     }
-    let text = unfold(String::from_utf8_lossy(file).trim_start_matches('\u{FEFF}'));
-    if !is_shallow(&text) {
+    let content = unfold(String::from_utf8_lossy(file).trim_start_matches('\u{FEFF}'));
+    if !is_shallow(&content) {
         return None;
     }
-    let document = read_calendar(&text).ok()?;
-    let method = Method::read(line(&document.properties, "METHOD")?.val.as_str())?;
-    let notices = document
-        .components
-        .iter()
-        .filter(|component| component.name.as_str().eq_ignore_ascii_case("VEVENT"))
-        .filter_map(notice)
-        .collect();
-    Some((method, notices))
+    let document = read_calendar(&content).ok()?;
+    Some(File {
+        method: text(&document.properties, "METHOD"),
+        events: document
+            .components
+            .iter()
+            .filter(|component| component.name.as_str().eq_ignore_ascii_case("VEVENT"))
+            .map(notice)
+            .collect(),
+    })
+}
+
+pub fn read(file: &[u8]) -> Option<(Method, Vec<Notice>)> {
+    let file = open(file)?;
+    let method = Method::read(&file.method?)?;
+    Some((method, file.events.into_iter().flatten().collect()))
 }
 
 #[derive(Debug, Clone)]

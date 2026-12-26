@@ -18,6 +18,7 @@ The crates it assembles are in [architecture.md](architecture.md), the stores it
 - **A build links exactly one database driver and one blob store, chosen by feature: `db-sqlite`, `db-libsql`, `db-turso` or `db-postgres`, and `blob-s3` or `blob-local`.** The default is `db-postgres` with `blob-s3`; `exactly_one!` stops a build with none or two of either.
   - Postgres, RDS included, is reached through a plain connection string in `DATABASE_URL`.
   - The SQLite and Turso files default to `/mnt/data/gateway.db` and the `blob-local` directory to `/mnt/data/blobs`, because Lambda mounts EFS only under `/mnt/`.
+  - `blob-s3` gives the browser links, so its bucket needs the CORS rule in [contract.md](contract.md).
 - **One function takes every event and tells them apart by shape**: a record with `eventSource` `aws:ses` is a received message, one with `EventSource` `aws:sns` is a sending event, and anything else is an HTTP request from a Function URL, API Gateway or a load balancer.
   - HTTP is read through `lambda_http`'s `LambdaRequest`, which the crate marks hidden, so a `lambda_http` upgrade can move it.
 - **HTTP responses stream**, so a raw message, an attachment or a relayed drive file passes Lambda's 6 MB buffered limit; the function URL's invoke mode is `RESPONSE_STREAM`.

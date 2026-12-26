@@ -1,0 +1,31 @@
+name: Spec release
+
+on:
+  push:
+    tags: ["spec-v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install oasdiff
+        run: .github/scripts/oasdiff.sh
+
+      - name: Check the spec
+        run: .github/scripts/spec-check.sh "$TAG"
+
+      - name: Package
+        run: .github/scripts/spec-package.sh files
+
+      - name: Create the release
+        run: gh release create "$TAG" --verify-tag --latest=false --title "$TAG" --notes "" files/*

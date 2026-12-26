@@ -413,7 +413,7 @@ impl<'a> Host<'a> {
             .find(|guest| is_own(&self.me.address, &guest.invitee.email))
     }
 
-    async fn group_exists(&self, slug: &Slug) -> Result<(), ApiError> {
+    pub async fn group_exists(&self, slug: &Slug) -> Result<(), ApiError> {
         if EventGroup::is_primary(slug) {
             return Ok(());
         }

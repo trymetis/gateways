@@ -43,9 +43,11 @@ pub struct SubscriptionView {
     pub id: SubscriptionId,
     pub account: AccountId,
     pub resource: Resource,
+    #[schema(required)]
     pub scope: Option<String>,
     pub url: SubscriptionUrl,
     pub expires_at: Timestamp,
+    #[schema(required)]
     pub failing_since: Option<Timestamp>,
 }
 

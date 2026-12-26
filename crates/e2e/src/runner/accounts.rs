@@ -287,12 +287,17 @@ async fn apps(context: &Context) -> Result<(), Failure> {
 
 async fn revocation(context: &Context, account: &Account) -> Result<(), Failure> {
     let world = &context.world;
+    let refresh = account
+        .token
+        .refresh_token
+        .as_deref()
+        .ok_or_else(|| Failure::new("the sign-in gave no refresh token"))?;
     world
         .api
         .form(
             "/oauth/revoke",
             &[
-                ("token", account.token.access_token.as_str()),
+                ("token", refresh),
                 ("client_id", world.client.id.as_str()),
                 ("client_secret", world.client.secret.as_str()),
             ],

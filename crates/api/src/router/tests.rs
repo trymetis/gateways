@@ -8,7 +8,7 @@ use crate::fakes::{
 };
 use crate::openapi::ApiDoc;
 
-const ROUTES: [(&str, &str); 102] = [
+const ROUTES: [(&str, &str); 103] = [
     ("get", "/v2/health"),
     ("get", "/v2/capabilities"),
     ("get", "/.well-known/oauth-authorization-server"),
@@ -79,6 +79,7 @@ const ROUTES: [(&str, &str); 102] = [
     ("get", "/v2/drive/changes"),
     ("get", "/v2/calendar/events"),
     ("post", "/v2/calendar/events"),
+    ("post", "/v2/calendar/events/import"),
     ("get", "/v2/calendar/events/{id}"),
     ("patch", "/v2/calendar/events/{id}"),
     ("delete", "/v2/calendar/events/{id}"),
@@ -228,7 +229,7 @@ fn every_resource_route_refuses_a_request_without_a_token() {
             answers.len(),
             answers.iter().filter(|(_, status)| *status != 401).count()
         ),
-        (73, 0),
+        (74, 0),
         "{answers:?}"
     );
 }

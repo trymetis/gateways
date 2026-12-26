@@ -13,7 +13,6 @@ use metis_gateway_contract::mail::Mail;
 use metis_gateway_contract::meta::Resource;
 use tracing::Instrument;
 
-use crate::calendar::link;
 use crate::gateway::Gateway;
 use crate::{
     account, admin, auth, calendar, changes, contacts, discovery, drive, fonts, mail, oauth,
@@ -209,6 +208,11 @@ fn calendar_routes() -> Router<CalendarState> {
                 .patch(calendar::patch_event)
                 .delete(calendar::delete_event),
         )
+        .route(
+            "/v2/calendar/events/import",
+            post(calendar::import::import_event)
+                .layer(DefaultBodyLimit::max(calendar::import::MAX_BYTES)),
+        )
         .route("/v2/calendar/events/{id}/respond", post(calendar::respond))
         .route(
             "/v2/calendar/groups",
@@ -220,17 +224,17 @@ fn calendar_routes() -> Router<CalendarState> {
         )
         .route(
             "/v2/calendar/groups/{slug}/link",
-            get(link::get_group_link)
-                .post(link::create_group_link)
-                .put(link::reset_group_link)
-                .delete(link::delete_group_link),
+            get(calendar::link::get_group_link)
+                .post(calendar::link::create_group_link)
+                .put(calendar::link::reset_group_link)
+                .delete(calendar::link::delete_group_link),
         )
         .route(
             "/v2/calendar/link",
-            get(link::get_link)
-                .post(link::create_link)
-                .put(link::reset_link)
-                .delete(link::delete_link),
+            get(calendar::link::get_link)
+                .post(calendar::link::create_link)
+                .put(calendar::link::reset_link)
+                .delete(calendar::link::delete_link),
         )
         .route("/v2/calendar/search", post(calendar::search))
         .route("/v2/calendar/changes", get(changes::calendar_changes))
@@ -284,7 +288,7 @@ pub fn build_router(gateway: Arc<Gateway>) -> Router {
             gateway: Arc::clone(&gateway),
         };
         let linked = Router::new()
-            .route("/calendar/{file}", get(link::linked_calendar))
+            .route("/calendar/{file}", get(calendar::link::linked_calendar))
             .with_state(state.clone());
         router = router.merge(linked);
         router = router.merge(scoped(

@@ -7,7 +7,7 @@
       "name": "AGPL-3.0-or-later",
       "identifier": "AGPL-3.0-or-later"
     },
-    "version": "0.0.0"
+    "version": "2.0.0"
   },
   "paths": {
     "/.well-known/jwks.json": {
@@ -320,7 +320,17 @@
         },
         "responses": {
           "200": {
-            "description": "The token is revoked, or was never valid"
+            "description": "The token is revoked, or was never valid; an access or refresh token ends the client's whole access to the account, its other tokens and its subscriptions included"
+          },
+          "400": {
+            "description": "The token belongs to another client",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthErrorBody"
+                }
+              }
+            }
           },
           "401": {
             "description": "The client id or secret is wrong",
@@ -1116,6 +1126,91 @@
         ]
       }
     },
+    "/v2/calendar/events/import": {
+      "post": {
+        "tags": [
+          "calendar"
+        ],
+        "operationId": "import_event",
+        "parameters": [
+          {
+            "name": "group",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "text/calendar": {
+              "schema": {
+                "type": "string"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The event of the calendar file, with its organizer, guests and UID, and whether it was added, updated or already there; nobody is emailed, and group places a new event only",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportedEvent"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The file cannot be read, holds no event or more than one, is a reply or a cancellation, or lists guests but no organizer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No group has that slug",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The calendar holds the event from another organizer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The file is over 1 MB",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "account": []
+          }
+        ]
+      }
+    },
     "/v2/calendar/events/{id}": {
       "get": {
         "tags": [
@@ -1357,7 +1452,7 @@
         "tags": [
           "calendar"
         ],
-        "operationId": "groups",
+        "operationId": "calendar_groups",
         "responses": {
           "200": {
             "description": "Every group of events, primary first",
@@ -1380,7 +1475,7 @@
         "tags": [
           "calendar"
         ],
-        "operationId": "create_group",
+        "operationId": "calendar_create_group",
         "requestBody": {
           "content": {
             "application/json": {
@@ -1435,7 +1530,7 @@
         "tags": [
           "calendar"
         ],
-        "operationId": "delete_group",
+        "operationId": "calendar_delete_group",
         "parameters": [
           {
             "name": "slug",
@@ -1846,7 +1941,7 @@
         "tags": [
           "calendar"
         ],
-        "operationId": "search",
+        "operationId": "calendar_search",
         "requestBody": {
           "content": {
             "application/json": {
@@ -2278,7 +2373,7 @@
         "tags": [
           "contacts"
         ],
-        "operationId": "groups",
+        "operationId": "contacts_groups",
         "responses": {
           "200": {
             "description": "Every contact group",
@@ -2301,7 +2396,7 @@
         "tags": [
           "contacts"
         ],
-        "operationId": "create_group",
+        "operationId": "contacts_create_group",
         "requestBody": {
           "content": {
             "application/json": {
@@ -2356,7 +2451,7 @@
         "tags": [
           "contacts"
         ],
-        "operationId": "delete_group",
+        "operationId": "contacts_delete_group",
         "parameters": [
           {
             "name": "id",
@@ -2469,7 +2564,7 @@
         "tags": [
           "contacts"
         ],
-        "operationId": "lookup",
+        "operationId": "contacts_lookup",
         "requestBody": {
           "content": {
             "application/json": {
@@ -2504,7 +2599,7 @@
         "tags": [
           "contacts"
         ],
-        "operationId": "search",
+        "operationId": "contacts_search",
         "requestBody": {
           "content": {
             "application/json": {
@@ -2817,7 +2912,10 @@
         ],
         "responses": {
           "200": {
-            "description": "The file's bytes, streamed through the gateway"
+            "description": "The file's bytes, streamed through the gateway as its own media type",
+            "content": {
+              "*/*": {}
+            }
           },
           "404": {
             "description": "No entry has that id",
@@ -3143,7 +3241,7 @@
         "tags": [
           "drive"
         ],
-        "operationId": "search",
+        "operationId": "drive_search",
         "requestBody": {
           "content": {
             "application/json": {
@@ -3906,7 +4004,7 @@
         "tags": [
           "mail"
         ],
-        "operationId": "lookup",
+        "operationId": "mail_lookup",
         "requestBody": {
           "content": {
             "application/json": {
@@ -4094,7 +4192,10 @@
         ],
         "responses": {
           "200": {
-            "description": "The attachment's bytes"
+            "description": "The attachment's bytes, as its own media type",
+            "content": {
+              "*/*": {}
+            }
           },
           "404": {
             "description": "No such message or attachment",
@@ -4264,7 +4365,7 @@
         "tags": [
           "mail"
         ],
-        "operationId": "search",
+        "operationId": "mail_search",
         "requestBody": {
           "content": {
             "application/json": {
@@ -4681,7 +4782,8 @@
         "type": "object",
         "required": [
           "id",
-          "name"
+          "name",
+          "displayName"
         ],
         "properties": {
           "displayName": {
@@ -4701,7 +4803,8 @@
       "AccountList": {
         "type": "object",
         "required": [
-          "items"
+          "items",
+          "next"
         ],
         "properties": {
           "items": {
@@ -4900,6 +5003,9 @@
       },
       "CalendarLinkView": {
         "type": "object",
+        "required": [
+          "link"
+        ],
         "properties": {
           "link": {
             "type": [
@@ -4999,7 +5105,8 @@
       "ChangeList": {
         "type": "object",
         "required": [
-          "items"
+          "items",
+          "next"
         ],
         "properties": {
           "items": {
@@ -5019,7 +5126,8 @@
       "ClientList": {
         "type": "object",
         "required": [
-          "items"
+          "items",
+          "next"
         ],
         "properties": {
           "items": {
@@ -5064,6 +5172,8 @@
         "required": [
           "id",
           "name",
+          "domain",
+          "redirectUri",
           "push",
           "createdAt"
         ],
@@ -5286,7 +5396,8 @@
       "ContactList": {
         "type": "object",
         "required": [
-          "items"
+          "items",
+          "next"
         ],
         "properties": {
           "items": {
@@ -5351,7 +5462,8 @@
         "type": "object",
         "required": [
           "id",
-          "name"
+          "name",
+          "recoveryCodes"
         ],
         "properties": {
           "id": {
@@ -5454,6 +5566,7 @@
         "type": "object",
         "required": [
           "status",
+          "detail",
           "at"
         ],
         "properties": {
@@ -5613,8 +5726,12 @@
           "id",
           "name",
           "kind",
+          "parent",
+          "size",
+          "mediaType",
           "createdAt",
-          "modifiedAt"
+          "modifiedAt",
+          "trashedAt"
         ],
         "properties": {
           "createdAt": {
@@ -5668,7 +5785,9 @@
         "required": [
           "id",
           "kind",
-          "at"
+          "at",
+          "parent",
+          "previousParent"
         ],
         "properties": {
           "at": {
@@ -5705,7 +5824,8 @@
       "EntryList": {
         "type": "object",
         "required": [
-          "items"
+          "items",
+          "next"
         ],
         "properties": {
           "items": {
@@ -5781,12 +5901,16 @@
       "EventDetails": {
         "type": "object",
         "required": [
+          "series",
           "group",
           "title",
+          "description",
+          "location",
           "start",
           "end",
           "status",
-          "recurrence"
+          "recurrence",
+          "conference"
         ],
         "properties": {
           "conference": {
@@ -5848,7 +5972,8 @@
         "type": "object",
         "required": [
           "slug",
-          "name"
+          "name",
+          "color"
         ],
         "properties": {
           "color": {
@@ -5868,7 +5993,8 @@
       "EventGroupList": {
         "type": "object",
         "required": [
-          "items"
+          "items",
+          "next"
         ],
         "properties": {
           "items": {
@@ -5909,6 +6035,9 @@
           },
           {
             "type": "object",
+            "required": [
+              "link"
+            ],
             "properties": {
               "link": {
                 "type": [
@@ -5923,7 +6052,8 @@
       "EventList": {
         "type": "object",
         "required": [
-          "items"
+          "items",
+          "next"
         ],
         "properties": {
           "items": {
@@ -6064,6 +6194,7 @@
             "required": [
               "id",
               "recurring",
+              "organizer",
               "attendees",
               "createdAt",
               "updatedAt"
@@ -6143,7 +6274,8 @@
       "GroupList": {
         "type": "object",
         "required": [
-          "items"
+          "items",
+          "next"
         ],
         "properties": {
           "items": {
@@ -6191,7 +6323,8 @@
       "IdList": {
         "type": "object",
         "required": [
-          "items"
+          "items",
+          "next"
         ],
         "properties": {
           "items": {
@@ -6205,6 +6338,29 @@
               "string",
               "null"
             ]
+          }
+        }
+      },
+      "ImportOutcome": {
+        "type": "string",
+        "enum": [
+          "added",
+          "updated",
+          "unchanged"
+        ]
+      },
+      "ImportedEvent": {
+        "type": "object",
+        "required": [
+          "event",
+          "outcome"
+        ],
+        "properties": {
+          "event": {
+            "$ref": "#/components/schemas/EventView"
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/ImportOutcome"
           }
         }
       },
@@ -6364,7 +6520,8 @@
       "Mailbox": {
         "type": "object",
         "required": [
-          "address"
+          "address",
+          "name"
         ],
         "properties": {
           "address": {
@@ -6407,7 +6564,11 @@
             "type": "object",
             "required": [
               "attachments",
-              "deliveredTo"
+              "receivedAt",
+              "deliveredTo",
+              "messageIdHeader",
+              "unsubscribe",
+              "delivery"
             ],
             "properties": {
               "attachments": {
@@ -6465,6 +6626,9 @@
           "cc",
           "bcc",
           "replyTo",
+          "html",
+          "text",
+          "inReplyTo",
           "references"
         ],
         "properties": {
@@ -6565,7 +6729,8 @@
       "MessageList": {
         "type": "object",
         "required": [
-          "items"
+          "items",
+          "next"
         ],
         "properties": {
           "items": {
@@ -6971,7 +7136,8 @@
           "subscription",
           "account",
           "resource",
-          "changes"
+          "changes",
+          "missedSince"
         ],
         "properties": {
           "account": {
@@ -7144,7 +7310,8 @@
       "Quota": {
         "type": "object",
         "required": [
-          "used"
+          "used",
+          "total"
         ],
         "properties": {
           "total": {
@@ -7283,7 +7450,8 @@
       "Sent": {
         "type": "object",
         "required": [
-          "messageIdHeader"
+          "messageIdHeader",
+          "id"
         ],
         "properties": {
           "id": {
@@ -7316,7 +7484,9 @@
         "type": "object",
         "required": [
           "id",
+          "filename",
           "mediaType",
+          "contentId",
           "inline",
           "size"
         ],
@@ -7352,7 +7522,8 @@
       "SubscriptionList": {
         "type": "object",
         "required": [
-          "items"
+          "items",
+          "next"
         ],
         "properties": {
           "items": {
@@ -7375,8 +7546,10 @@
           "id",
           "account",
           "resource",
+          "scope",
           "url",
-          "expiresAt"
+          "expiresAt",
+          "failingSince"
         ],
         "properties": {
           "account": {
@@ -7434,7 +7607,8 @@
       "ThreadList": {
         "type": "object",
         "required": [
-          "items"
+          "items",
+          "next"
         ],
         "properties": {
           "items": {
@@ -7613,6 +7787,8 @@
       "Unsubscribe": {
         "type": "object",
         "required": [
+          "url",
+          "mailto",
           "oneClick"
         ],
         "properties": {

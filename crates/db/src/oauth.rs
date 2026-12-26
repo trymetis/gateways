@@ -44,6 +44,18 @@ fn client_params(client: &Client) -> Vec<Value> {
     ]
 }
 
+fn grant(row: &Row) -> Result<Grant, DatabaseError> {
+    Ok(Grant {
+        id: row.parsed(0)?,
+        authorization: Authorization {
+            client: row.parsed(1)?,
+            account: row.parsed(2)?,
+            scopes: row.parsed(3)?,
+        },
+        created_at: row.timestamp(4)?,
+    })
+}
+
 impl SqlOAuth<'_> {
     pub async fn create_client(&self, client: Client) -> Result<(), OAuthStoreError> {
         match self
@@ -234,20 +246,21 @@ impl SqlOAuth<'_> {
                 vec![Value::from(client.as_str()), Value::from(account.as_str())],
             )
             .await?;
-        Ok(rows
-            .first()
-            .map(|row| {
-                Ok::<_, DatabaseError>(Grant {
-                    id: row.parsed(0)?,
-                    authorization: Authorization {
-                        client: row.parsed(1)?,
-                        account: row.parsed(2)?,
-                        scopes: row.parsed(3)?,
-                    },
-                    created_at: row.timestamp(4)?,
-                })
-            })
-            .transpose()?)
+        Ok(rows.first().map(grant).transpose()?)
+    }
+
+    pub async fn grant_of_token(
+        &self,
+        token: &TokenHash,
+    ) -> Result<Option<Grant>, OAuthStoreError> {
+        let rows = self
+            .sql
+            .query(
+                self.sql.statements().oauth.grant_of_token,
+                vec![Value::from(token)],
+            )
+            .await?;
+        Ok(rows.first().map(grant).transpose()?)
     }
 
     pub async fn access(&self, token: &TokenHash) -> Result<Option<Access>, OAuthStoreError> {
@@ -388,18 +401,11 @@ impl SqlOAuth<'_> {
             .transpose()?)
     }
 
-    pub async fn revoke_token(&self, token: &TokenHash) -> Result<(), OAuthStoreError> {
-        let statements = &self.sql.statements().oauth;
+    pub async fn revoke_client_token(&self, token: &TokenHash) -> Result<(), OAuthStoreError> {
         self.sql
-            .batch(
-                [
-                    statements.revoke_access,
-                    statements.revoke_refresh,
-                    statements.revoke_client_token,
-                ]
-                .into_iter()
-                .map(|sql| Statement::new(sql, vec![Value::from(token)]))
-                .collect(),
+            .execute(
+                self.sql.statements().oauth.revoke_client_token,
+                vec![Value::from(token)],
             )
             .await?;
         Ok(())

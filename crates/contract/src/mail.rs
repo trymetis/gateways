@@ -128,8 +128,10 @@ pub type MessageIds = Bounded<MessageId, 1, MAX_BATCH_IDS>;
 #[serde(rename_all = "camelCase")]
 pub struct StoredAttachment {
     pub id: AttachmentId,
+    #[cfg_attr(feature = "utoipa", schema(required))]
     pub filename: Option<HeaderText>,
     pub media_type: MediaType,
+    #[cfg_attr(feature = "utoipa", schema(required))]
     pub content_id: Option<HeaderText>,
     pub inline: bool,
     pub size: u64,
@@ -150,8 +152,11 @@ pub struct MessageBody {
     pub cc: Vec<Mailbox>,
     pub bcc: Vec<Mailbox>,
     pub reply_to: Vec<Mailbox>,
+    #[cfg_attr(feature = "utoipa", schema(required))]
     pub html: Option<String>,
+    #[cfg_attr(feature = "utoipa", schema(required))]
     pub text: Option<String>,
+    #[cfg_attr(feature = "utoipa", schema(required))]
     pub in_reply_to: Option<MessageIdHeader>,
     pub references: Vec<MessageIdHeader>,
 }
@@ -160,7 +165,9 @@ pub struct MessageBody {
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct Unsubscribe {
+    #[cfg_attr(feature = "utoipa", schema(required))]
     pub url: Option<String>,
+    #[cfg_attr(feature = "utoipa", schema(required))]
     pub mailto: Option<String>,
     pub one_click: bool,
 }
@@ -181,6 +188,7 @@ pub enum DeliveryStatus {
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 pub struct Delivery {
     pub status: DeliveryStatus,
+    #[cfg_attr(feature = "utoipa", schema(required))]
     pub detail: Option<String>,
     pub at: Timestamp,
 }
@@ -210,10 +218,14 @@ pub struct Message {
     #[serde(flatten)]
     pub body: MessageBody,
     pub attachments: Vec<StoredAttachment>,
+    #[cfg_attr(feature = "utoipa", schema(required))]
     pub received_at: Option<Timestamp>,
     pub delivered_to: Vec<EmailAddress>,
+    #[cfg_attr(feature = "utoipa", schema(required))]
     pub message_id_header: Option<MessageIdHeader>,
+    #[cfg_attr(feature = "utoipa", schema(required))]
     pub unsubscribe: Option<Unsubscribe>,
+    #[cfg_attr(feature = "utoipa", schema(required))]
     pub delivery: Option<Delivery>,
 }
 
@@ -261,6 +273,7 @@ pub struct ThreadSummary {
 #[serde(rename_all = "camelCase")]
 pub struct Sent {
     pub message_id_header: MessageIdHeader,
+    #[cfg_attr(feature = "utoipa", schema(required))]
     pub id: Option<MessageId>,
 }
 

@@ -1,6 +1,7 @@
 mod arrival;
 mod expand;
 mod ics;
+pub mod import;
 mod invite;
 pub mod link;
 mod zone;
@@ -47,6 +48,7 @@ pub struct EventView {
     pub recurring: bool,
     #[serde(flatten)]
     pub details: EventDetails,
+    #[schema(required)]
     pub organizer: Option<Attendee>,
     pub attendees: Vec<Attendee>,
     pub created_at: Timestamp,
@@ -287,6 +289,7 @@ pub struct CalendarSearchRequest {
 #[utoipa::path(
     post,
     path = "/v2/calendar/search",
+    operation_id = "calendar_search",
     request_body = CalendarSearchRequest,
     responses(
         (status = 200, description = "Matching events and occurrences in the range", body = EventList),
@@ -818,6 +821,7 @@ pub async fn respond(
 pub struct EventGroupView {
     #[serde(flatten)]
     pub group: EventGroup,
+    #[schema(required)]
     pub link: Option<String>,
 }
 
@@ -836,6 +840,7 @@ list!(EventGroupList, EventGroupView);
 #[utoipa::path(
     get,
     path = "/v2/calendar/groups",
+    operation_id = "calendar_groups",
     responses((status = 200, description = "Every group of events, primary first", body = EventGroupList)),
     security(("account" = [])),
     tag = "calendar"
@@ -865,6 +870,7 @@ pub struct NewEventGroup {
 #[utoipa::path(
     post,
     path = "/v2/calendar/groups",
+    operation_id = "calendar_create_group",
     request_body = NewEventGroup,
     responses(
         (status = 201, description = "The new group, with the slug made from its name", body = EventGroupView),
@@ -928,6 +934,7 @@ pub async fn update_group(
 #[utoipa::path(
     delete,
     path = "/v2/calendar/groups/{slug}",
+    operation_id = "calendar_delete_group",
     params(("slug" = String, Path, description = "The group's slug")),
     responses(
         (status = 204, description = "The group is deleted and its events are in primary"),

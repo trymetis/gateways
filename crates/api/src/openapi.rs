@@ -1,7 +1,6 @@
 use utoipa::openapi::security::{Http, HttpAuthScheme, SecurityScheme};
 use utoipa::{Modify, OpenApi};
 
-use crate::calendar::link;
 use crate::{
     account, admin, calendar, changes, contacts, discovery, drive, fonts, mail, notify, oauth,
     subscription,
@@ -34,6 +33,7 @@ impl Modify for Security {
 #[openapi(
     info(
         title = "Metis gateway",
+        version = "2.0.0",
         description = "The /v2 contract every Metis gateway serves.",
         license(name = "AGPL-3.0-or-later", identifier = "AGPL-3.0-or-later"),
     ),
@@ -112,21 +112,22 @@ impl Modify for Security {
         calendar::get_event,
         calendar::patch_event,
         calendar::delete_event,
+        calendar::import::import_event,
         calendar::respond,
         calendar::search,
         calendar::groups,
         calendar::create_group,
         calendar::update_group,
         calendar::delete_group,
-        link::get_link,
-        link::create_link,
-        link::reset_link,
-        link::delete_link,
-        link::get_group_link,
-        link::create_group_link,
-        link::reset_group_link,
-        link::delete_group_link,
-        link::linked_calendar,
+        calendar::link::get_link,
+        calendar::link::create_link,
+        calendar::link::reset_link,
+        calendar::link::delete_link,
+        calendar::link::get_group_link,
+        calendar::link::create_group_link,
+        calendar::link::reset_group_link,
+        calendar::link::delete_group_link,
+        calendar::link::linked_calendar,
         changes::calendar_changes,
         contacts::list_cards,
         contacts::export,

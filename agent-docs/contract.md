@@ -10,11 +10,12 @@ Workspace rules are in [AGENTS.md](../AGENTS.md), the crates in [architecture.md
 | ------------------------------- | ------------------------------------------------------------ |
 | The traits and their types      | `crates/contract`                                            |
 | Reading arriving mail           | `crates/contract/src/mail/parse.rs` → `parse_mail`           |
-| Invitations                     | `crates/api/src/calendar/invite.rs` → `Host` sends, `arrival.rs` → `receive` reads |
+| Invitations                     | `crates/api/src/calendar/invite.rs` → `Host` sends, `arrival.rs` → `receive` reads, `import.rs` → `import_event` takes a file |
 | Reading a search query          | `crates/contract/src/search.rs` → `parse_search`, `SearchRules` |
 | Routes, wire types, OAuth, pages, `ApiDoc` | `crates/api` → `build_router`, `ApiDoc`         |
 | The routes                      | `spec/openapi.json`                                          |
 | Writing the spec                | `crates/api/src/bin/openapi.rs` → `spec/openapi.json`        |
+| Releasing the spec              | `.github/workflows/spec.yml`, `.github/scripts/spec-check.sh`, `spec-package.sh` |
 
 ## Rules
 
@@ -130,7 +131,7 @@ Workspace rules are in [AGENTS.md](../AGENTS.md), the crates in [architecture.md
 - **The redirect URI is on the client's authorised domain**, `https`, or plain `http` only when that domain is `localhost`, `127.0.0.1` or `[::1]`, with no credentials and no fragment.
 - **Sign-in for a client is refused until its redirect URI is set.**
 - **The push flag decides whether the client may create subscriptions.**
-- **Metis keeps each gateway's client id and secret in that gateway's entry in `METIS_GATEWAY_SERVERS`, next to its endpoint**, because each gateway is its own OAuth server. The `metis` CLI writes them, or the operator does by hand.
+- **Metis keeps each gateway's client id and secret in that gateway's entry in `METIS_GATEWAY_OAUTH_SERVERS`, next to its endpoint**, because each gateway is its own OAuth server. The `metis` CLI writes them, or the operator does by hand.
 
 ### Sign-in
 
@@ -145,6 +146,9 @@ Workspace rules are in [AGENTS.md](../AGENTS.md), the crates in [architecture.md
   - A leaked one is recognisable, and a token of the wrong kind is refused before any lookup.
 - **A refresh token is replaced on every use.** For a short grace period after that, the replaced token answers with the same new pair, so two workers refreshing at once both succeed; after it, using it again revokes the whole grant.
   - The gateway derives each new pair from the old refresh token with its token key, a secret from its environment, so it can answer the same pair again while storing only hashes.
+- **`POST /oauth/revoke` with an access or refresh token ends the client's whole access to the account**: the grant, all its tokens and the client's subscriptions for that account, as Google does, so a client that disconnects makes one call.
+  - A client that connected one account for several of its users holds one grant for all of them, so it revokes only when the last one disconnects.
+  - A client token ends alone. A token of another client is refused with `invalid_grant`, and one nobody was given answers `200`, as RFC 7009 asks.
 - **The client credentials grant gives a short-lived token that stands for the client, with the `subscriptions` scope only.** It manages the client's subscriptions and reads capabilities, and every account and resource route refuses it.
 - **The gateway serves two pages, rendered on the server with no JavaScript framework**, served the same way on the Worker, Lambda and the container.
   - `GET /oauth/authorize`: the user signs in with the account name and password, then consents on a step naming the client and the requested scopes, with Allow and Deny.
@@ -238,6 +242,8 @@ Workspace rules are in [AGENTS.md](../AGENTS.md), the crates in [architecture.md
   - Trashing or deleting a folder ends the uploads into it, which then answer `404`.
   - `relay` gives a part size and count; Metis's server sends each part to `PUT /v2/drive/uploads/{id}/parts/{n}` with the account's token.
   - Lambda takes at most 6 MB per request and a Worker request at most 100 MB, so relay parts stay under those sizes; S3 takes one PUT of up to 5 GiB.
+- **A bucket the browser reaches by link needs a CORS rule for Metis's origin**: the methods `GET` and `PUT`, the request header `content-type`, and `ETag` exposed.
+  - Without `PUT` no upload starts, without `ETag` one in parts cannot complete, and without `GET` Metis cannot preview a file. No gateway sets the rule or checks it.
 - **A link works without a token**, because the browser never holds the gateway's token; a relay route takes the account's token, so only Metis's server uses it.
 
 ### Contacts
@@ -282,6 +288,11 @@ Workspace rules are in [AGENTS.md](../AGENTS.md), the crates in [architecture.md
 - **Answering or deleting an invited event emails its organizer**: the answer, or `declined` for a delete that no decline preceded. Any other change to it is the account's own copy only, and the organizer's next update replaces it.
 - **An invitation that arrives outside Spam is added to `primary` unanswered, and its email stays in the inbox.** It carries a calendar file (`text/calendar`) with the method `REQUEST`; any other file is only an attachment.
   - A later update or cancellation counts only when it comes from the organizer's address and is newer than what is stored; an answer counts only from the guest it speaks for.
+- **`POST /v2/calendar/events/import` adds the event of a calendar file with its organizer, guests and UID, and emails nobody**; it answers the event and `added`, `updated` or `unchanged`.
+  - The file has the method `REQUEST`, `PUBLISH` or none, and holds one event with its occurrences. A reply, a cancellation or a file that cannot be read whole answers `400`, because a client that sent it waits for an answer, where an email is just mail.
+  - An event with no organizer, or organized by the account, becomes the account's own. One with guests and no organizer answers `400`, as iCalendar requires an organizer there and the account's next change would email people it never invited.
+  - A known event changes only for a newer file naming the same organizer; a newer one naming another answers `409`, so a stranger's file cannot take a meeting over. The account's own event never changes.
+  - `group` places a new event; a known one stays in its group.
   - An update that moves nothing keeps the account's answer. A cancelled event stays, with the status `cancelled`.
   - No email changes an event the account organizes, other than a guest's answer.
 
@@ -293,15 +304,20 @@ Workspace rules are in [AGENTS.md](../AGENTS.md), the crates in [architecture.md
   - An id, a name or another checked string is a plain `string` in the spec, because `crates/utoipa-config/src/lib.rs` → `write` lists it as an alias. `utoipa` reads the aliases from the `OUT_DIR` of the crate it derives in, so `contract` and `api` each call `write` in their build script.
   - A checked type missing from that list does not compile in a derived schema, as it implements no `ToSchema`.
   - A path parameter in `#[utoipa::path]` is written as `String`, because `utoipa` ignores the alias there and refers to a schema that does not exist. Tests fail on a reference without a schema and on a plain string or number with a schema of its own.
+  - A field the gateway always answers is `required` even when it can be `null`, marked `schema(required)`, because a generated client otherwise cannot tell one change item from another. A type clients also send keeps such fields optional. A test finds one left out.
+  - An operation id is unique across resources, so a handler whose name another resource shares names its own with the resource in front, such as `mail_search`; generators refuse a spec that repeats one.
   - Another test lists every route and checks that each is both in the spec and served by the router, because `ApiDoc` and the router are separate lists.
-- **A breaking change inside `/v2` fails CI** (`oasdiff breaking` against the last release tag); it belongs in a new path version.
-- **The Metis repo keeps a byte-identical copy of the spec, pinned to a tag of this repository**, and its CI fails when the copy differs from the spec at that tag. Moving the pin is the only way the copy changes.
+- **The spec has its own version, in `ApiDoc`'s `info`, whose major number is the path version**; a breaking change belongs in a new path version.
+- **Pushing a tag `spec-v<version>` releases the spec** (`.github/workflows/spec.yml`) once `spec-check.sh` passes: the tag's version is the spec's, and its major is the one in every versioned path.
+  - A minor or patch version is compared with the spec release before it by `oasdiff breaking`, and a breaking change stops the release. A major one starts a new path, so it is compared with nothing.
+  - A failed run leaves the tag without a release, so the tag can be moved to a fixed commit and pushed again.
+- **Metis takes the spec from the release's `gateway-spec.tgz`, an npm package published to no registry**, by the file's address in its `package.json`. Its lockfile holds the file's hash, so a replaced file fails the install, and moving to a new version is a change of address.
 - **A path version is deprecated in one Metis release and removed in the next semver-breaking one**: the next major, or the next minor while Metis is 0.x. `/v1` follows this rule, frozen in the Metis repo.
 
 ## How it works
 
 - **Connecting a gateway to Metis.**
-  1. The operator creates Metis's client with the admin key, through the `metis` CLI or by hand, and puts the endpoint, client id and secret in the gateway's server entry.
+  1. The operator creates Metis's client with the admin key, through the `metis` CLI or by hand, and puts the endpoint, client id and secret in the gateway's entry in `METIS_GATEWAY_OAUTH_SERVERS`.
   2. Once Metis has its domain, the CLI or the operator sets the client's domain, redirect URI and push flag.
   3. Metis takes a client token and reads `/v2/capabilities` to offer the resources the gateway serves.
   4. The user signs in and consents on the gateway's page, Metis exchanges the code for tokens and reads `/v2/account` for the profile.

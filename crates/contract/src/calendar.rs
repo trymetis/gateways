@@ -252,15 +252,19 @@ pub struct SeriesRef {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 pub struct EventDetails {
+    #[cfg_attr(feature = "utoipa", schema(required))]
     pub series: Option<SeriesRef>,
     pub group: Slug,
     pub title: String,
+    #[cfg_attr(feature = "utoipa", schema(required))]
     pub description: Option<String>,
+    #[cfg_attr(feature = "utoipa", schema(required))]
     pub location: Option<String>,
     pub start: EventTime,
     pub end: EventTime,
     pub status: EventStatus,
     pub recurrence: Vec<RecurrenceLine>,
+    #[cfg_attr(feature = "utoipa", schema(required))]
     pub conference: Option<Conference>,
 }
 
@@ -422,6 +426,7 @@ checked_string!(Color, ColorError, normalize_color);
 pub struct EventGroup {
     pub slug: Slug,
     pub name: ShortName,
+    #[cfg_attr(feature = "utoipa", schema(required))]
     pub color: Option<Color>,
 }
 

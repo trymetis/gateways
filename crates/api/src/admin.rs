@@ -23,7 +23,9 @@ use crate::wire::list;
 pub struct ClientView {
     pub id: ClientId,
     pub name: ClientName,
+    #[schema(required)]
     pub domain: Option<ClientDomain>,
+    #[schema(required)]
     pub redirect_uri: Option<RedirectUri>,
     pub push: bool,
     pub created_at: Timestamp,
@@ -206,6 +208,7 @@ pub struct NewAccount {
 pub struct CreatedAccount {
     pub id: AccountId,
     pub name: AccountName,
+    #[schema(required)]
     pub recovery_codes: Option<Vec<String>>,
 }
 

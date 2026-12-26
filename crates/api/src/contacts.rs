@@ -271,6 +271,7 @@ pub struct LookupRequest {
 #[utoipa::path(
     post,
     path = "/v2/contacts/lookup",
+    operation_id = "contacts_lookup",
     request_body = LookupRequest,
     responses((status = 200, description = "Contacts holding any of the addresses", body = ContactList)),
     security(("account" = [])),
@@ -298,6 +299,7 @@ pub struct GroupBody {
 #[utoipa::path(
     get,
     path = "/v2/contacts/groups",
+    operation_id = "contacts_groups",
     responses((status = 200, description = "Every contact group", body = GroupList)),
     security(("account" = [])),
     tag = "contacts"
@@ -316,6 +318,7 @@ pub async fn groups(
 #[utoipa::path(
     post,
     path = "/v2/contacts/groups",
+    operation_id = "contacts_create_group",
     request_body = GroupBody,
     responses(
         (status = 201, description = "The new group", body = Group),
@@ -360,6 +363,7 @@ pub async fn rename_group(
 #[utoipa::path(
     delete,
     path = "/v2/contacts/groups/{id}",
+    operation_id = "contacts_delete_group",
     params(("id" = String, Path, description = "The group's id")),
     responses(
         (status = 204, description = "The group is deleted; its contacts stay"),
@@ -394,6 +398,7 @@ pub async fn delete_group(
 #[utoipa::path(
     post,
     path = "/v2/contacts/search",
+    operation_id = "contacts_search",
     request_body = SearchRequest,
     responses(
         (status = 200, description = "Matching contacts", body = ContactList),

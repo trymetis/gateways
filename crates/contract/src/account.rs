@@ -344,6 +344,7 @@ pub struct IssuedLink {
 pub struct AccountIdentity {
     pub id: AccountId,
     pub name: AccountName,
+    #[cfg_attr(feature = "utoipa", schema(required))]
     pub display_name: Option<DisplayName>,
 }
 

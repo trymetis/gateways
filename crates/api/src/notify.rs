@@ -33,6 +33,7 @@ pub struct Notification {
     pub account: AccountId,
     pub resource: Resource,
     pub changes: Vec<ChangeItem>,
+    #[schema(required)]
     pub missed_since: Option<Timestamp>,
 }
 

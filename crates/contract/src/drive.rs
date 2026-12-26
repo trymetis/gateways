@@ -82,11 +82,15 @@ pub struct Entry {
     pub id: EntryId,
     pub name: EntryName,
     pub kind: EntryKind,
+    #[cfg_attr(feature = "utoipa", schema(required))]
     pub parent: Option<EntryId>,
+    #[cfg_attr(feature = "utoipa", schema(required))]
     pub size: Option<u64>,
+    #[cfg_attr(feature = "utoipa", schema(required))]
     pub media_type: Option<MediaType>,
     pub created_at: Timestamp,
     pub modified_at: Timestamp,
+    #[cfg_attr(feature = "utoipa", schema(required))]
     pub trashed_at: Option<Timestamp>,
 }
 
@@ -184,6 +188,7 @@ pub struct CompletedPart {
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 pub struct Quota {
     pub used: u64,
+    #[cfg_attr(feature = "utoipa", schema(required))]
     pub total: Option<u64>,
 }
 
