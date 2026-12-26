@@ -28,4 +28,8 @@ jobs:
         run: .github/scripts/spec-package.sh files
 
       - name: Create the release
-        run: gh release create "$TAG" --verify-tag --latest=false --title "$TAG" --notes "" files/*
+        env:
+          PRERELEASE: ${{ contains(github.ref_name, '-rc.') }}
+        run: >
+          gh release create "$TAG" --verify-tag --latest=false --prerelease="$PRERELEASE"
+          --title "$TAG" --notes "" files/*

@@ -68,9 +68,9 @@ The crates, how a gateway picks them and the traits it implements with these vie
 - **A migration is a file in its dialect's `migrations/`, and the file name is its id**: four digits counting from `0000` without a gap, an underscore and a name.
   - Its first line is `-- component: …` with a `Component` variant, and a lone `--` line separates its statements, never a `;`, because the FTS5 triggers hold `;` inside `BEGIN … END`.
 - **A migration runs as one `batch` together with its `schema_migration` insert**, so it applies whole or not at all.
-- **Migrations only go forward, and a migration on `main` is never edited.** A fix is a new migration.
+- **Migrations only go forward.**
 - **When two instances race the same migration, the loser's batch fails and the runner re-reads `schema_migration`.** It carries on when the id is recorded and returns the error otherwise.
-- **The container runs migrations at startup, before it takes traffic; Lambda and the Worker call `Sql::ready` on first use**, which caches success for the life of the `Sql`.
+- **The container and Lambda migrate at startup, before the first event; the Worker migrates on an isolate's first event**, because its bindings exist only within one.
 - **SQLite's `ALTER TABLE` only adds, renames and drops columns.** Any other change copies the rows into a new table inside the same batch.
 
 ## How it works
@@ -92,4 +92,3 @@ The crates, how a gateway picks them and the traits it implements with these vie
 - **`db-d1` binds and reads integers as JS numbers**, so it refuses an integer more than 2^53 from zero; a microsecond time stays within that until about the year 2255.
 - **An unreadable cursor answers an empty page**, because no `contract` error names a bad cursor.
 - **An all-day event's range check is widened by 14 hours on each side**, because a date has no zone and the range is absolute.
-- **Contact groups cannot be created through `contract`**; `db` lists the stored ones and refuses a card naming an unknown group.

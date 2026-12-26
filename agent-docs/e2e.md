@@ -33,7 +33,8 @@ The gateways are described in [resend.md](resend.md), [ses.md](ses.md) and [clou
   - 1000 bytes leave room for the few small files the other drive checks store at the same time. The runner skips the check on a gateway whose limit is unset or over 1 MB.
 - **Notifications are checked against a receiver on `https://hooks.kilnworks.test`**, with a certificate from the committed test CA, because subscription URLs are `https` only.
   - The runner verifies each notification's Ed25519 signature with the keys at `/.well-known/jwks.json` and the 300-second window.
-  - The gateway trusts the CA through the system store; the workflow installs `ca.crt` and maps the host to `127.0.0.1`. The CA's key is committed on purpose: it signs nothing but test certificates no real system trusts.
+  - The gateway trusts the CA through the system store; the workflow installs `ca.crt` and maps the host to `127.0.0.1`.
+  - `generate.sh` makes the CA and the certificate together and keeps no CA key, so nobody can sign another site's certificate for a machine that trusts the CA.
 - **The Resend local follows Resend's OpenAPI spec** for every route and payload it serves, and signs webhooks as Svix does, so the gateway runs unchanged with `RESEND_BASE_URL` pointing at it.
 - **The SES local deploys the gateway as a real Lambda into Floci** with the process executor, then plays the parts Floci lacks.
   - It verifies the domain by publishing its DKIM records in a Route 53 zone inside Floci, enables message insights to read a send's tags, and gives the function a streaming URL.
@@ -61,4 +62,3 @@ The gateways are described in [resend.md](resend.md), [ses.md](ses.md) and [clou
 - **Mail with a binary attachment is not looped back to the Worker**, because wrangler's local `send_email` cannot carry binary content; the loop carries text, a calendar file among it.
 - **A Bcc recipient of an SES raw send is not looped back**, because Floci's mailbox keeps no destination for a raw message and the Bcc header is cut.
 - **Redelivery is checked with a message that has a Message-ID**, because wrangler's local email route requires one, so provider-id deduplication of a message without one is covered by `api`'s unit tests only.
-- **Unconfirmed until the first run**: whether workerd's outbound requests trust the system store for the receiver, whether Floci delivers SNS events to the function in AWS's record shape, and whether the Local Explorer API is on by default under `wrangler dev`.

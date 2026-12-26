@@ -7,7 +7,7 @@ The crates it assembles and the Worker's `Send` rule are in [architecture.md](ar
 
 | Concern              | Where                                                         |
 | -------------------- | ------------------------------------------------------------- |
-| Entry points         | `crates/gateway-cloudflare/src/lib.rs` → `fetch`, `email`, `assemble` |
+| Entry points         | `crates/gateway-cloudflare/src/lib.rs` → `fetch`, `email`, `scheduled`, `assemble` |
 | Settings             | `crates/gateway-cloudflare/src/settings.rs` → `R2Settings`            |
 | Sending              | `crates/gateway-cloudflare/src/send.rs` → `WorkerSender`              |
 | Password hashing     | `crates/hasher-webcrypto/src/lib.rs` → `Pbkdf2Hasher`                 |
@@ -20,6 +20,8 @@ The crates it assembles and the Worker's `Send` rule are in [architecture.md](ar
 - **Every request and every received message builds its own `Gateway`**, because the `Platform` defers work through that event's `Context::wait_until`.
   - The settings are read and checked once per isolate and kept in a static; the bindings are cheap handles taken per event.
   - Migrations run once per isolate, on its first event.
+- **`worker-build` is installed at the version of the `worker` crate, named in `wrangler.toml`, the e2e script and the release workflow**; it refuses an older `worker`, so an install without a version breaks the build on its next release.
+- **A panic ends the whole isolate**: every request in flight on it fails, and the next request starts a new one, because the release profile aborts on panic.
 - **Settings come from the Worker's variables and secrets by name**: `LogSettings`, `SharedSettings`, `DriveSettings` and `R2Settings` list their names, and each is read from the environment.
   - Presigned drive links need all four `R2_*` settings; with none, drive relays, and a partial set refuses to start.
   - With them the browser reaches the bucket, so it needs the CORS rule in [contract.md](contract.md).

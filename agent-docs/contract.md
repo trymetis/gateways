@@ -2,7 +2,7 @@
 
 The `/v2` HTTP contract every gateway in this repository serves: resources and accounts, discovery, clients and sign-in, password recovery, the profile and avatar, search, each resource's rules, subscriptions and notifications, errors, and how the spec is published and versioned. The routes themselves are in `spec/openapi.json`.
 Paths are relative to the repository root.
-Workspace rules are in [AGENTS.md](../AGENTS.md), the crates in [architecture.md](architecture.md); `/v1` lives in the Metis repo's `agent-docs/gateways.md`.
+Workspace rules are in [AGENTS.md](../AGENTS.md), the crates in [architecture.md](architecture.md).
 
 ## Code map
 
@@ -288,13 +288,13 @@ Workspace rules are in [AGENTS.md](../AGENTS.md), the crates in [architecture.md
 - **Answering or deleting an invited event emails its organizer**: the answer, or `declined` for a delete that no decline preceded. Any other change to it is the account's own copy only, and the organizer's next update replaces it.
 - **An invitation that arrives outside Spam is added to `primary` unanswered, and its email stays in the inbox.** It carries a calendar file (`text/calendar`) with the method `REQUEST`; any other file is only an attachment.
   - A later update or cancellation counts only when it comes from the organizer's address and is newer than what is stored; an answer counts only from the guest it speaks for.
+  - An update that moves nothing keeps the account's answer. A cancelled event stays, with the status `cancelled`.
+  - No email changes an event the account organizes, other than a guest's answer.
 - **`POST /v2/calendar/events/import` adds the event of a calendar file with its organizer, guests and UID, and emails nobody**; it answers the event and `added`, `updated` or `unchanged`.
   - The file has the method `REQUEST`, `PUBLISH` or none, and holds one event with its occurrences. A reply, a cancellation or a file that cannot be read whole answers `400`, because a client that sent it waits for an answer, where an email is just mail.
   - An event with no organizer, or organized by the account, becomes the account's own. One with guests and no organizer answers `400`, as iCalendar requires an organizer there and the account's next change would email people it never invited.
   - A known event changes only for a newer file naming the same organizer; a newer one naming another answers `409`, so a stranger's file cannot take a meeting over. The account's own event never changes.
   - `group` places a new event; a known one stays in its group.
-  - An update that moves nothing keeps the account's answer. A cancelled event stays, with the status `cancelled`.
-  - No email changes an event the account organizes, other than a guest's answer.
 
 ### Spec and versioning
 
@@ -310,9 +310,10 @@ Workspace rules are in [AGENTS.md](../AGENTS.md), the crates in [architecture.md
 - **The spec has its own version, in `ApiDoc`'s `info`, whose major number is the path version**; a breaking change belongs in a new path version.
 - **Pushing a tag `spec-v<version>` releases the spec** (`.github/workflows/spec.yml`) once `spec-check.sh` passes: the tag's version is the spec's, and its major is the one in every versioned path.
   - A minor or patch version is compared with the spec release before it by `oasdiff breaking`, and a breaking change stops the release. A major one starts a new path, so it is compared with nothing.
+  - A version ending in `-rc.N` is a pre-release: it is compared with nothing and nothing is compared with it.
   - A failed run leaves the tag without a release, so the tag can be moved to a fixed commit and pushed again.
 - **Metis takes the spec from the release's `gateway-spec.tgz`, an npm package published to no registry**, by the file's address in its `package.json`. Its lockfile holds the file's hash, so a replaced file fails the install, and moving to a new version is a change of address.
-- **A path version is deprecated in one Metis release and removed in the next semver-breaking one**: the next major, or the next minor while Metis is 0.x. `/v1` follows this rule, frozen in the Metis repo.
+- **A path version is deprecated in one Metis release and removed in the next semver-breaking one.**
 
 ## How it works
 

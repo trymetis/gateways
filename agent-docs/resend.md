@@ -50,5 +50,5 @@ The crates it assembles are in [architecture.md](architecture.md), the stores it
 
 ## Deliberate limits
 
-- **Apple Mail shows no answer buttons on an invitation sent through Resend**, because it looks for the calendar part beside the text, not among the attachments. [Resend's issue](https://github.com/resend/resend-go/issues/179) is open.
+- **Apple Mail shows no answer buttons on an invitation sent through Resend**, because it looks for the calendar part beside the text, not among the attachments ([Resend's issue](https://github.com/resend/resend-go/issues/179)).
 - **A header outside the passed set is dropped from a sent message**, because Resend's API builds the message itself.

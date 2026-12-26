@@ -108,7 +108,7 @@ The `/v2` contract is in [contract.md](contract.md), the `Sql*` structs and migr
 - **A type's `Debug` that hides a field derives `DebugCustom` instead of a hand-written impl**: `#[debug(redact)]` prints `<redacted>` in the field's place, `#[debug(skip)]` leaves the field out and ends the output with `..`, and `#[debug(name_only)]` on the type prints only its name and refuses a field attribute.
   - A secret's type carries `#[debug(redact)]`, so a log line never holds a password, key, token or hash.
 - **Times and dates are `jiff` types.**
-  - `chrono` is never added: it carries an unmaintained advisory that `cargo deny` refuses.
+  - `chrono` is never added: it is unmaintained, and `deny.toml` ignores its advisory only because `worker` and `turso` bring it in with no way to turn it off.
   - `contract` bundles jiff's time zone database (`tzdb-bundle-always`), so every runtime checks zones against the same data.
   - A zone is looked up with `TimeZoneName::zone`, never `TimeZone::get` or `in_tz`: `icalendar` turns on jiff's default features, and with them those read the host's zone files.
 - **Calendar files are read and written by `crates/api/src/calendar/ics.rs` over the `icalendar` crate**, and `zone.rs` beside it writes the zone definitions and reads Windows zone names through `icu_time`.
@@ -119,11 +119,11 @@ The `/v2` contract is in [contract.md](contract.md), the `Sql*` structs and migr
 - **Only `db-d1`, `blob-r2`, `hasher-webcrypto` and `gateway-cloudflare` touch Worker types; a binding is held in `worker::send::SendWrapper`, and every future over a Worker type runs in `worker::send::SendFuture`.** A Worker runs on one thread, so the wrapper is sound, and every other crate requires `Send`.
 - **`contract`, `api`, `config`, `stores`, `blob`, `hasher` and `db` build for `wasm32-unknown-unknown`**, because the Worker links them; none of them depends on tokio or a native-only crate.
 - **Each gateway crate is its own release track, and its `version` in `Cargo.toml` is that track's version.**
-  - The tracks continue v1's `gateway-cloudflare`, `gateway-resend` and `gateway-ses`; `/v2` is a breaking change, so each starts at `0.2.0`, the next minor after v1's `0.1.1`.
   - Library crates carry no version, because git dependents pin a commit.
 - **Pushing a tag `gateway-<name>-v<version>` releases that gateway** (`.github/workflows/release.yml`): the tag's version must equal the crate's, the gateway's e2e run must pass ([e2e.md](e2e.md)), and only once every build has passed is a draft release created with all the files, for notes to be written before it is published.
   - Native binaries are static musl builds on the x86_64 and arm64 runners, so they run on any Linux, Lambda's Amazon Linux with its older glibc included.
   - `gateway-resend` gets `metis-gateway-resend-<arch>-<db>-<blob>.tar.gz`, `gateway-ses` gets `metis-gateway-ses-<arch>-<db>-<blob>.zip` holding the binary as `bootstrap`, and `gateway-cloudflare` gets `metis-gateway-cloudflare.zip`, worker-build's `build` folder.
+  - That folder is a set of modules `index.js` imports, bundled by nobody but Wrangler, so whatever else deploys it uploads them all.
   - The builds hand their files to the draft job as workflow artifacts kept for one day; the release's assets are the published files.
   - A failed run leaves the tag without a release, so the tag can be moved to a fixed commit and pushed again.
 - **Publishing a `gateway-resend` release as a full release pushes its images** (`.github/workflows/images.yml`): each `ghcr.io/<owner>/metis-gateway-resend:v<version>-<db>-<blob>` holds amd64 and arm64, built from the release's own binaries with no compiling, so nothing reaches GHCR before the release is public and no tag exists per architecture.

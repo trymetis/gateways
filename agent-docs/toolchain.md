@@ -18,8 +18,8 @@ The everyday commands and the dependency rules are in [AGENTS.md](../AGENTS.md).
 ## Rules
 
 - **The toolchain is one exact stable release, never the floating `stable` channel**, with `rustfmt` and `clippy` on the minimal profile, so every machine and CI build with the same compiler and lints.
-  - A toolchain update changes `channel` in `rust-toolchain.toml` and every CI toolchain step in one change, and fixes what the lints report in the same change.
-- **The toolchain carries the `wasm32-unknown-unknown` target**, which the Cloudflare Worker builds for; `deny.toml`'s `[graph]` lists it with the glibc Linux targets and the musl ones the SES release builds for.
+  - CI has no toolchain step, because `rustup` reads the same file; an update changes `channel` alone and fixes what the lints report in the same change.
+- **The toolchain carries the `wasm32-unknown-unknown` target**, which the Cloudflare Worker builds for; `deny.toml`'s `[graph]` lists it with the glibc Linux targets and the musl ones the native releases build for.
 - **Building `crates/api`, and so every gateway, needs the Tailwind CSS command line at the version `crates/api/tailwind-version` names**; `.github/scripts/tailwind.sh` installs it into Cargo's `bin` folder as `tailwindcss-<version>` after checking its checksum, unless the `PATH` already has it.
   - `build.rs` downloads nothing, so a build works offline and runs no program nobody installed; without the tool it stops and names the script.
   - A version update changes `tailwind-version` and regenerates `crates/api/pages/`.
@@ -35,6 +35,7 @@ The everyday commands and the dependency rules are in [AGENTS.md](../AGENTS.md).
   - `module_name_repetitions`, since each module names its error enum after itself (`MailError` in `mail`).
 - **`rustfmt.toml` holds only options stable `rustfmt` applies**; an unstable option is ignored with a warning on stable, so it is never added.
 - **The comment gate has one spelling per place it runs**: the `rg` line in AGENTS.md and the matching CI step. A change to the allowed prefixes changes both.
+- **CI builds with `CARGO_PROFILE_DEV_DEBUG: line-tables-only`**, because full debug info in every test program fills the runner's disk; a failing test still names its file and line, and a local build keeps full debug info.
 - **`deny.toml` works the licences out for the targets the workspace ships, listed in `[graph]`**, so a licence only another platform pulls in never counts.
   - `allow` holds only licences the graph holds, each compatible with AGPL-3.0-or-later; a dependency offering several licences is taken under a compatible one.
   - Yanked crates are denied.
