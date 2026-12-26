@@ -59,10 +59,6 @@ FROM message_attachments
 WHERE account = ?1 AND message IN (SELECT value FROM json_each(?2))
 ORDER BY message, position
 
--- name: thread_of_key
-SELECT thread FROM messages WHERE account = ?1 AND thread_key = ?2
-ORDER BY seq LIMIT 1
-
 -- name: find_received
 SELECT id FROM messages
 WHERE account = ?1 AND message_id_header = ?2 AND received_at IS NOT NULL
@@ -84,6 +80,17 @@ INSERT INTO messages (account, id, thread, thread_key, folder, sender, recipient
 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18,
     ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33,
     ?34, ?35)
+
+-- name: join_thread
+UPDATE messages SET thread = (
+    SELECT other.thread FROM messages other
+    WHERE other.account = ?1 AND other.thread_key = ?3 AND other.id <> ?2
+    ORDER BY other.seq LIMIT 1
+)
+WHERE account = ?1 AND id = ?2 AND EXISTS (
+    SELECT 1 FROM messages other
+    WHERE other.account = ?1 AND other.thread_key = ?3 AND other.id <> ?2
+)
 
 -- name: insert_attachment
 INSERT INTO message_attachments

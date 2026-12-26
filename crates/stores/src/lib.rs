@@ -18,7 +18,7 @@ pub use calendar::StoredCalendar;
 pub use changes::StoredChanges;
 pub use contacts::StoredContacts;
 pub use drive::{DriveStoreError, StoredDrive};
-pub use mail::{MailStoreError, Receipt, SendError, Sender, StoredMail};
+pub use mail::{MailStoreError, Receipt, SendError, Sender, StoredMail, without_blind_copies};
 pub use oauth::StoredOAuth;
 pub use policy::{
     DEFAULT_FIRST_WAIT, DEFAULT_FREE_ATTEMPTS, DEFAULT_LINK_LIFETIME, DEFAULT_LONGEST_WAIT, Policy,

@@ -29,11 +29,13 @@ impl Modify for Security {
     }
 }
 
+pub const SPEC_VERSION: &str = "2.0.0-rc.2";
+
 #[derive(Debug, OpenApi)]
 #[openapi(
     info(
         title = "Metis gateway",
-        version = "2.0.0-rc.1",
+        version = SPEC_VERSION,
         description = "The /v2 contract every Metis gateway serves.",
         license(name = "AGPL-3.0-or-later", identifier = "AGPL-3.0-or-later"),
     ),

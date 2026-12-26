@@ -579,26 +579,11 @@ impl SqlMail<'_> {
         id: &MessageId,
         thread: &ThreadId,
         mail: NewMail<'_>,
-    ) -> Result<ThreadId, MailError> {
+    ) -> Result<(), MailError> {
         let statements = &self.sql.statements().mail;
-        let thread = match &mail.parsed.thread_key {
-            Some(key) => self
-                .sql
-                .query(
-                    statements.thread_of_key,
-                    vec![Value::from(account.as_str()), Value::from(key.as_str())],
-                )
-                .await?
-                .into_iter()
-                .next()
-                .map(|row| row.parsed(0))
-                .transpose()?
-                .unwrap_or_else(|| thread.clone()),
-            None => thread.clone(),
-        };
         let mut batch = vec![Statement::new(
             statements.insert,
-            message_params(account, id, &thread, mail)?,
+            message_params(account, id, thread, mail)?,
         )];
         batch.extend(attachment_statements(
             statements.insert_attachment,
@@ -606,9 +591,10 @@ impl SqlMail<'_> {
             id,
             mail.parsed,
         )?);
+        batch.extend(self.joined(account, id, mail.parsed));
         batch.extend(self.early_delivery(account, mail.provider_id));
         self.sql.batch(batch).await?;
-        Ok(thread)
+        Ok(())
     }
 
     pub async fn replace(
@@ -630,25 +616,10 @@ impl SqlMail<'_> {
             .ok_or(MailError::NotFound)?;
         let previous = row.text(0)?;
         let current: ThreadId = row.parsed(1)?;
-        let thread = match &mail.parsed.thread_key {
-            Some(key) => self
-                .sql
-                .query(
-                    statements.thread_of_key,
-                    vec![Value::from(account.as_str()), Value::from(key.as_str())],
-                )
-                .await?
-                .into_iter()
-                .next()
-                .map(|found| found.parsed(0))
-                .transpose()?
-                .unwrap_or_else(|| current.clone()),
-            None => current.clone(),
-        };
         let mut batch = vec![
             Statement::new(
                 statements.update,
-                message_params(account, id, &thread, mail)?,
+                message_params(account, id, &current, mail)?,
             ),
             Statement::new(
                 statements.delete_attachments,
@@ -661,10 +632,9 @@ impl SqlMail<'_> {
             id,
             mail.parsed,
         )?);
+        batch.extend(self.joined(account, id, mail.parsed));
         batch.extend(self.early_delivery(account, mail.provider_id));
-        if thread != current {
-            batch.push(self.without_markers(account, &[current.to_string()]));
-        }
+        batch.push(self.without_markers(account, &[current.to_string()]));
         self.sql.batch(batch).await?;
         Ok(previous)
     }
@@ -893,6 +863,19 @@ impl SqlMail<'_> {
             )
             .await?;
         Ok(())
+    }
+
+    fn joined(self, account: &AccountId, id: &MessageId, mail: &ParsedMail) -> Option<Statement> {
+        mail.thread_key.as_ref().map(|key| {
+            Statement::new(
+                self.sql.statements().mail.join_thread,
+                vec![
+                    Value::from(account.as_str()),
+                    Value::from(id.as_str()),
+                    Value::from(key.as_str()),
+                ],
+            )
+        })
     }
 
     fn early_delivery(self, account: &AccountId, provider_id: Option<&str>) -> Vec<Statement> {

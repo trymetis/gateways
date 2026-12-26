@@ -59,10 +59,6 @@ FROM message_attachments
 WHERE account = $1 AND message IN (SELECT value FROM jsonb_array_elements_text($2::text::jsonb))
 ORDER BY message, position
 
--- name: thread_of_key
-SELECT thread FROM messages WHERE account = $1 AND thread_key = $2
-ORDER BY seq LIMIT 1
-
 -- name: find_received
 SELECT id FROM messages
 WHERE account = $1 AND message_id_header = $2 AND received_at IS NOT NULL
@@ -81,9 +77,20 @@ INSERT INTO messages (account, id, thread, thread_key, folder, sender, recipient
     text, in_reply_to, refs, received_at, message_id_header, unsubscribe, delivery,
     header_block, raw_key, provider_id, search_from, search_to, search_cc, search_body,
     search_filenames, delivered_to, filed_at, raw_size)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18,
-    $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33,
-    $34, $35)
+VALUES ((SELECT id FROM accounts WHERE id = $1 FOR NO KEY UPDATE), $2, $3, $4, $5, $6, $7,
+    $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25,
+    $26, $27, $28, $29, $30, $31, $32, $33, $34, $35)
+
+-- name: join_thread
+UPDATE messages SET thread = (
+    SELECT other.thread FROM messages other
+    WHERE other.account = $1 AND other.thread_key = $3 AND other.id <> $2
+    ORDER BY other.seq LIMIT 1
+)
+WHERE account = $1 AND id = $2 AND EXISTS (
+    SELECT 1 FROM messages other
+    WHERE other.account = $1 AND other.thread_key = $3 AND other.id <> $2
+)
 
 -- name: insert_attachment
 INSERT INTO message_attachments
@@ -103,7 +110,7 @@ UPDATE messages SET thread = $3, thread_key = $4, folder = $5, sender = $6,
     search_from = $28, search_to = $29, search_cc = $30, search_body = $31, search_filenames = $32,
     delivered_to = $33,
     filed_at = CASE WHEN folder = $5 THEN filed_at ELSE $34 END
-WHERE account = $1 AND id = $2
+WHERE account = (SELECT id FROM accounts WHERE id = $1 FOR NO KEY UPDATE) AND id = $2
 
 -- name: delete_attachments
 DELETE FROM message_attachments WHERE account = $1 AND message = $2

@@ -91,3 +91,8 @@ jobs:
           cargo check --target wasm32-unknown-unknown
           -p metis-gateway-contract -p metis-gateway-api -p metis-gateway-config
           -p metis-gateway-stores -p metis-gateway-blob -p metis-gateway-db
+
+  e2e:
+    uses: ./.github/workflows/e2e.yml
+    with:
+      gateway: test

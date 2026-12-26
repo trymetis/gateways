@@ -32,7 +32,7 @@ pub use error::{ApiError, ErrorBody};
 pub use fonts::{FONTS, Font, Fonts};
 pub use gateway::Gateway;
 pub use mail::{Incoming, IngestError, IngestReport, Verdict, ingest, unstored};
-pub use openapi::ApiDoc;
+pub use openapi::{ApiDoc, SPEC_VERSION};
 pub use pages::{
     AccountPage, CodesPage, ConsentPage, Icon, MessagePage, PasswordPage, Permission, SignInPage,
     Wait,

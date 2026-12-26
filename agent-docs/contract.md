@@ -313,11 +313,12 @@ Workspace rules are in [AGENTS.md](../AGENTS.md), the crates in [architecture.md
   - A field the gateway always answers is `required` even when it can be `null`, marked `schema(required)`, because a generated client otherwise cannot tell one change item from another. A type clients also send keeps such fields optional. A test finds one left out.
   - An operation id is unique across resources, so a handler whose name another resource shares names its own with the resource in front, such as `mail_search`; generators refuse a spec that repeats one.
   - Another test lists every route and checks that each is both in the spec and served by the router, because `ApiDoc` and the router are separate lists.
-- **The spec has its own version, in `ApiDoc`'s `info`, whose major number is the path version**; a breaking change belongs in a new path version.
+- **The spec has its own version, `SPEC_VERSION` in `crates/api/src/openapi.rs`, whose major number is the path version**; a breaking change belongs in a new path version.
 - **Pushing a tag `spec-v<version>` releases the spec** (`.github/workflows/spec.yml`) once `spec-check.sh` passes: the tag's version is the spec's, and its major is the one in every versioned path.
   - A minor or patch version is compared with the spec release before it by `oasdiff breaking`, and a breaking change stops the release. A major one starts a new path, so it is compared with nothing.
   - A version ending in `-rc.N` is a pre-release: it is compared with nothing and nothing is compared with it.
   - A failed run leaves the tag without a release, so the tag can be moved to a fixed commit and pushed again.
+  - The release also holds the test gateway, `metis-gateway-test-<arch>.tar.gz` for x86_64 and arm64 Linux, so a client is tested against a server of the same contract ([e2e.md](e2e.md)).
 - **Metis takes the spec from the release's `gateway-spec.tgz`, an npm package published to no registry**, by the file's address in its `package.json`. Its lockfile holds the file's hash, so a replaced file fails the install, and moving to a new version is a change of address.
 - **A path version is deprecated in one Metis release and removed in the next semver-breaking one.**
 

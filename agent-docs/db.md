@@ -81,6 +81,8 @@ The crates, how a gateway picks them and the traits it implements with these vie
 - **A new password.** The batch sets the hash and a fresh credential stamp only when the link or code is valid, and every later statement in it runs only where the account now holds that stamp, so the codes and the link change together or not at all.
 - **A contact's etag** is its version number, raised by every replace; `If-Match: *` matches any version.
 - **A thread** is found by the parsed thread key; a message whose key no stored message shares starts the thread id the gateway passes.
+  - The batch that writes a message then moves it to the thread of the first other message with its key, so two that arrive together share one.
+  - On Postgres the first write also locks the account's row, so the second of two batches reads what the first committed; the other databases run one write at a time.
 
 ## Deliberate limits
 

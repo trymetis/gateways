@@ -33,6 +33,27 @@ Firing starts at noon.\r\n"
     );
 }
 
+#[test]
+fn a_delivered_message_loses_every_blind_copy_header_and_nothing_else() {
+    let raw: &[u8] = b"From: ana.rivas@quillfeather.org\r\n\
+Bcc: tomas@lanternworks.net,\r\n\
+\x20ivo@lanternworks.net\r\n\
+To: odile@lanternworks.net\r\n\
+BCC: mira@lanternworks.net\r\n\
+Subject: Kiln schedule\r\n\
+\r\n\
+Bcc: this line is text.\r\n";
+    let mail = parse_mail(&Bytes::from_static(raw)).unwrap();
+    assert_eq!(
+        without_blind_copies(raw, &mail),
+        b"From: ana.rivas@quillfeather.org\r\n\
+To: odile@lanternworks.net\r\n\
+Subject: Kiln schedule\r\n\
+\r\n\
+Bcc: this line is text.\r\n"
+    );
+}
+
 struct Post;
 
 #[async_trait]
@@ -151,6 +172,55 @@ async fn a_message_without_a_date_is_dated_by_its_arrival() {
             .to_string(),
         "2026-03-04T11:59:58Z"
     );
+}
+
+async fn joined_to_one_that_landed_first(test_store: &TestStore, as_a_draft: bool) -> bool {
+    let unhindered = mail(test_store, test_store.blobs.clone());
+    let rota =
+        Bytes::from_static(b"From: odile@lanternworks.net\r\nSubject: Rota\r\n\r\nHello.\r\n");
+    let arrived = placed(Folder::Inbox, Some("2026-03-04T11:59:58Z"));
+    let landed = unhindered
+        .store(&account(), rota.clone(), arrived, None)
+        .await
+        .unwrap();
+    let draft = if as_a_draft {
+        let placement = placed(Folder::Drafts, None);
+        let draft = unhindered.store(&account(), rota, placement, None).await;
+        Some(draft.unwrap())
+    } else {
+        None
+    };
+    let landing = format!(
+        "UPDATE messages SET thread_key = '<kiln-7@quillfeather.org>' WHERE id = '{landed}'"
+    );
+    let racing = StoredMail::new(
+        test_store.interrupted(&landing),
+        test_store.blobs.clone(),
+        test_store.platform.clone(),
+        Arc::new(Post),
+    );
+    let raw = Bytes::from_static(BUILT);
+    let sent = racing
+        .send(&account(), raw, placed(Folder::Sent, None), draft.as_ref())
+        .await
+        .unwrap()
+        .id
+        .unwrap();
+    let landed = unhindered.get(&account(), &landed).await.unwrap();
+    let sent = unhindered.get(&account(), &sent).await.unwrap();
+    landed.summary.thread == sent.summary.thread
+}
+
+#[tokio::test]
+async fn a_message_joins_the_thread_of_one_that_lands_while_it_is_stored() {
+    let test_store = TestStore::open().await;
+    assert!(joined_to_one_that_landed_first(&test_store, false).await);
+}
+
+#[tokio::test]
+async fn a_sent_draft_joins_the_thread_of_one_that_lands_while_it_is_stored() {
+    let test_store = TestStore::open().await;
+    assert!(joined_to_one_that_landed_first(&test_store, true).await);
 }
 
 #[tokio::test]

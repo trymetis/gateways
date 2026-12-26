@@ -23,6 +23,7 @@ The `/v2` contract is in [contract.md](contract.md), the `Sql*` structs and migr
 | `metis-gateway-hasher-{argon2,webcrypto}` | `crates/hasher-argon2`, `hasher-webcrypto` | `PasswordHasher` with Argon2id, and with PBKDF2 through a Worker's Web Crypto |
 | `metis-gateway-resend` | `crates/gateway-resend` | the container gateway, with one database and one blob store chosen by feature ([resend.md](resend.md)) |
 | `metis-gateway-ses` | `crates/gateway-ses` | the Lambda gateway, with one database and one blob store chosen by feature ([ses.md](ses.md)) |
+| `metis-gateway-test` | `crates/gateway-test` | the test gateway, with real storage and a pretend mail provider, for testing a client ([e2e.md](e2e.md)) |
 | `metis-gateway-e2e` | `crates/e2e` | the end-to-end runner, which tests any gateway through `/v2` given its URL and admin key, and one local per gateway playing its provider ([e2e.md](e2e.md)) |
 | `metis-gateway-cloudflare` | `crates/gateway-cloudflare` | the Worker gateway, a `cdylib` ([cloudflare.md](cloudflare.md)) |
 
@@ -76,7 +77,7 @@ The `/v2` contract is in [contract.md](contract.md), the `Sql*` structs and migr
 - **Each served resource is its own sub-router with its own state, holding its store unwrapped beside the `Gateway`** (`crates/api/src/router.rs` → `build_router`), so a resource handler never meets a missing store.
   - One `route_layer` per sub-router checks the account token and the resource's scope (`crates/api/src/auth.rs` → `scoped`) and hands the handler an `Account`; no handler checks a scope itself.
 - **What a gateway serves is fixed in its `main`, from the crates it links.** No configuration value turns a resource on or off.
-- **`stores` implements every `contract` trait once over `db`'s `Sql` and a `BlobStore`, so the three gateways share one implementation and supply only what differs**: the `Sender` behind `Mail::send`, the `PasswordHasher`, the `Platform` and the `DriveSettings`.
+- **`stores` implements every `contract` trait once over `db`'s `Sql` and a `BlobStore`, so the gateways share one implementation and supply only what differs**: the `Sender` behind `Mail::send`, the `PasswordHasher`, the `Platform` and the `DriveSettings`.
   - No `Sql*` view implements a `contract` trait; `stores` adds ids and times from the `Platform`, the blob store and sending around them.
   - A message's raw bytes go to a fresh blob key each time they are written, and the old blob is removed only after the database commits, so a failed write never leaves a row describing other bytes.
   - Removing a freed blob after a commit can still fail; the call then returns the error, and the orphaned blob stays until a later purge.
@@ -115,10 +116,11 @@ The `/v2` contract is in [contract.md](contract.md), the `Sql*` structs and migr
   - `icalendar` is pinned to 0.18.0-rc.2, because 0.17 depends on `chrono`.
   - `crates/api/src/lines.rs` → `Block` writes calendar and contact files alike; `icalendar` escapes only the values it knows from calendars, so `contacts/vcard.rs` escapes its own.
   - Lines are written through `icalendar::Property`, which escapes them; the crate's `parser` types write a value as it is, so a title could add a guest.
-- **Each gateway's `Mail::send` hands the message to its provider and stores the Sent copy**: the `send_email` binding in `gateway-cloudflare`, the Resend API in `gateway-resend`, SES in `gateway-ses`.
+- **Each gateway's `Mail::send` hands the message to its provider and stores the Sent copy**: the `send_email` binding in `gateway-cloudflare`, the Resend API in `gateway-resend`, SES in `gateway-ses`, a list in memory in `gateway-test`.
 - **Only `db-d1`, `blob-r2`, `hasher-webcrypto` and `gateway-cloudflare` touch Worker types; a binding is held in `worker::send::SendWrapper`, and every future over a Worker type runs in `worker::send::SendFuture`.** A Worker runs on one thread, so the wrapper is sound, and every other crate requires `Send`.
 - **`contract`, `api`, `config`, `stores`, `blob`, `hasher` and `db` build for `wasm32-unknown-unknown`**, because the Worker links them; none of them depends on tokio or a native-only crate.
 - **Each gateway crate is its own release track, and its `version` in `Cargo.toml` is that track's version.**
+  - `gateway-test` carries no version: it is released with the spec and reports the spec's version, `SPEC_VERSION`.
   - Library crates carry no version, because git dependents pin a commit.
 - **Pushing a tag `gateway-<name>-v<version>` releases that gateway** (`.github/workflows/release.yml`): the tag's version must equal the crate's, the gateway's e2e run must pass ([e2e.md](e2e.md)), and only once every build has passed is a draft release created with all the files, for notes to be written before it is published.
   - Native binaries are static musl builds on the x86_64 and arm64 runners, so they run on any Linux, Lambda's Amazon Linux with its older glibc included.
@@ -127,7 +129,7 @@ The `/v2` contract is in [contract.md](contract.md), the `Sql*` structs and migr
   - The builds hand their files to the draft job as workflow artifacts kept for one day; the release's assets are the published files.
   - A failed run leaves the tag without a release, so the tag can be moved to a fixed commit and pushed again.
 - **Publishing a `gateway-resend` release as a full release pushes its images** (`.github/workflows/images.yml`): each `ghcr.io/<owner>/metis-gateway-resend:v<version>-<db>-<blob>` holds amd64 and arm64, built from the release's own binaries with no compiling, so nothing reaches GHCR before the release is public and no tag exists per architecture.
-- **CI runs the five checks, clippy for every resend and SES feature combination, and the wasm build on every push to `main` and every pull request** (`.github/workflows/ci.yml`).
+- **CI runs the five checks, clippy for every resend and SES feature combination, the wasm build and the e2e suite against `gateway-test` on every push to `main` and every pull request** (`.github/workflows/ci.yml`).
 - **The spec comes from `ApiDoc` through the `openapi` binary, and is a release track of its own**; its rules are in [contract.md](contract.md).
 - **Each page carries only its own CSS, which `crates/api/build.rs` has Tailwind CSS write into `OUT_DIR`** from the classes of the page's template and of every template it extends or includes.
   - Every file in `crates/api/templates/pages/` is a page; `build.rs` writes a constant of that name into `pages::styles`, which the page's `style` block embeds.
@@ -149,6 +151,7 @@ The `/v2` contract is in [contract.md](contract.md), the `Sql*` structs and migr
 | `gateway-cloudflare` | `db-d1`     | `blob-r2`    | `send_email` binding | `email` event               | `wait_until`            |
 | `gateway-resend`     | by feature  | by feature   | Resend API           | webhook, plus a catch-up poll | a spawned task        |
 | `gateway-ses`        | by feature  | by feature   | SES API              | SES receipt event           | awaited before returning |
+| `gateway-test`       | `db-sqlite` | `blob-local` | kept in memory       | its own sends and the control API | a spawned task    |
 
 ## Deliberate limits
 

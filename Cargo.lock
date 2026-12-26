@@ -4025,6 +4025,34 @@ dependencies = [
 ]
 
 [[package]]
+name = "metis-gateway-test"
+version = "0.0.0"
+dependencies = [
+ "async-trait",
+ "axum",
+ "base64 0.23.1",
+ "bytes",
+ "getrandom 0.4.4",
+ "jiff",
+ "metis-gateway-api",
+ "metis-gateway-blob-local",
+ "metis-gateway-config",
+ "metis-gateway-contract",
+ "metis-gateway-db",
+ "metis-gateway-db-sqlite",
+ "metis-gateway-hasher-argon2",
+ "metis-gateway-stores",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "uuid",
+]
+
+[[package]]
 name = "metis-gateway-utoipa-config"
 version = "0.0.0"
 dependencies = [

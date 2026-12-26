@@ -6,11 +6,10 @@ use aws_sdk_sesv2::types::{Destination, EmailContent, MessageTag, RawMessage};
 use bytes::Bytes;
 use metis_gateway_contract::backend::BackendError;
 use metis_gateway_contract::id::AccountId;
-use metis_gateway_contract::mail::{MessageIdHeader, ParseError, ParsedMail, offset, parse_mail};
-use metis_gateway_stores::{Receipt, SendError, Sender};
+use metis_gateway_contract::mail::{MessageIdHeader, ParseError, ParsedMail, parse_mail};
+use metis_gateway_stores::{Receipt, SendError, Sender, without_blind_copies};
 
 const ACCOUNT_TAG: &str = "account";
-const BLIND_COPY: &str = "bcc";
 const FIRST_REGION: &str = "us-east-1";
 
 #[derive(Debug, thiserror::Error)]
@@ -53,25 +52,6 @@ impl SesSender {
         };
         MessageIdHeader::try_from(format!("<{id}@{host}>")).ok()
     }
-}
-
-fn without_blind_copies(raw: &[u8], mail: &ParsedMail) -> Vec<u8> {
-    let mut removed: Vec<(usize, usize)> = mail
-        .header_block
-        .headers
-        .iter()
-        .filter(|header| header.name.as_str().eq_ignore_ascii_case(BLIND_COPY))
-        .map(|header| (offset(header.name_range.start), offset(header.raw.end)))
-        .collect();
-    removed.sort_unstable();
-    let mut kept = Vec::with_capacity(raw.len());
-    let mut from = 0;
-    for (start, end) in removed {
-        kept.extend_from_slice(raw.get(from..start).unwrap_or_default());
-        from = end.max(from);
-    }
-    kept.extend_from_slice(raw.get(from..).unwrap_or_default());
-    kept
 }
 
 fn recipients(mail: &ParsedMail) -> Vec<String> {

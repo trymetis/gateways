@@ -24,6 +24,7 @@ use crate::ids;
 
 const RAW_MEDIA_TYPE: &str = "message/rfc822";
 const MESSAGE_ID: &str = "message-id";
+const BLIND_COPY: &str = "bcc";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Receipt {
@@ -42,6 +43,26 @@ pub enum SendError {
 #[async_trait]
 pub trait Sender: Send + Sync {
     async fn send(&self, account: &AccountId, raw: &Bytes) -> Result<Receipt, SendError>;
+}
+
+#[must_use]
+pub fn without_blind_copies(raw: &[u8], mail: &ParsedMail) -> Vec<u8> {
+    let mut removed: Vec<(usize, usize)> = mail
+        .header_block
+        .headers
+        .iter()
+        .filter(|header| header.name.as_str().eq_ignore_ascii_case(BLIND_COPY))
+        .map(|header| (offset(header.name_range.start), offset(header.raw.end)))
+        .collect();
+    removed.sort_unstable();
+    let mut kept = Vec::with_capacity(raw.len());
+    let mut from = 0;
+    for (start, end) in removed {
+        kept.extend_from_slice(raw.get(from..start).unwrap_or_default());
+        from = end.max(from);
+    }
+    kept.extend_from_slice(raw.get(from..).unwrap_or_default());
+    kept
 }
 
 #[derive(Debug, thiserror::Error)]

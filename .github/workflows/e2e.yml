@@ -11,7 +11,7 @@ on:
       gateway:
         type: choice
         required: true
-        options: [resend, ses, cloudflare]
+        options: [test, resend, ses, cloudflare]
 
 permissions:
   contents: read
@@ -57,6 +57,10 @@ jobs:
 
       - name: Build the runner and the locals
         run: cargo build --locked -p metis-gateway-e2e --bins
+
+      - name: Start the test gateway
+        if: inputs.gateway == 'test'
+        run: .github/scripts/e2e-test.sh
 
       - name: Start the Resend gateway
         if: inputs.gateway == 'resend'

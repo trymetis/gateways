@@ -1,6 +1,6 @@
 # End-to-end tests
 
-The end-to-end runner in `crates/e2e`, the local stand-in for each gateway's provider and the control API they share, the test certificate authority, and the workflows that run them. Paths are relative to the repository root.
+The end-to-end runner in `crates/e2e`, the test gateway in `crates/gateway-test`, the local stand-in for each gateway's provider and the control API they share, the test certificate authority, and the workflows that run them. Paths are relative to the repository root.
 The gateways are described in [resend.md](resend.md), [ses.md](ses.md) and [cloudflare.md](cloudflare.md), the contract the runner drives in [contract.md](contract.md), and the release flow in [architecture.md](architecture.md).
 
 ## Code map
@@ -15,6 +15,7 @@ The gateways are described in [resend.md](resend.md), [ses.md](ses.md) and [clou
 | Resend local                 | `crates/e2e/src/local/resend.rs`, `crates/e2e/src/bin/local-resend.rs`                    |
 | SES local                    | `crates/e2e/src/local/ses.rs`, `ses/provision.rs`, `ses/mailbox.rs`, `crates/e2e/src/bin/local-ses.rs` |
 | Cloudflare local             | `crates/e2e/src/local/cloudflare.rs`, `crates/e2e/src/bin/local-cloudflare.rs`            |
+| Test gateway                 | `crates/gateway-test/src/main.rs` → `assemble`; its provider in `post.rs`, control API in `control.rs`, defaults in `settings.rs` |
 | Test certificate authority   | `crates/e2e/tls/` → `ca.crt`, `receiver/`; reissue with `crates/e2e/tls/generate.sh`      |
 | Workflows                    | `.github/workflows/e2e.yml`, `.github/workflows/release.yml`                               |
 | Stack scripts                | `.github/scripts/e2e-*.sh`, shared helpers in `e2e-lib.sh`; release packaging in `package.sh` |
@@ -45,15 +46,22 @@ The gateways are described in [resend.md](resend.md), [ses.md](ses.md) and [clou
 - **The Cloudflare local reads the Worker's sends from wrangler's Local Explorer API** and delivers mail through `/cdn-cgi/local/email`, prepending Email Routing's `Authentication-Results` header.
   - The API lists an attachment's name, type and size only; its bytes come from the file wrangler saves, found by message id and number under `--saved`, because the folder is wrangler's own choice.
   - Mail looped back between two accounts carries its attachments, which is how an invitation's calendar file reaches its guest.
+- **The test gateway is a real gateway with a pretend mail provider**, so a client's tests, and ours, meet the storage, search, drive and sign-in code the other gateways run.
+  - It keeps every send in memory, delivers it to the recipients on the domain without its Bcc header, and reports it delivered. Mail to any other domain goes nowhere.
+  - The control API is on the gateway's own port under `/control` and asks for no key, so the gateway listens on `127.0.0.1` unless `TEST_LISTEN` says otherwise.
+  - Its database and files live in a new temporary folder, which it removes when it is stopped by Ctrl+C or `SIGTERM`; each start is empty.
+  - It starts with no settings: the domain is `gateway.test`, the address `http://localhost:8080`, the admin key `mgk_test`, and the token and signing keys are random. Every `GATEWAY_*` and `DRIVE_*` variable still applies.
+  - It never depends on `crates/e2e`, whose locals bring in the AWS SDKs, so `control.rs` in each crate writes the same JSON.
 - **Every step longer than one command lives in `.github/scripts`, so a developer starts the same stack on their own machine as CI does.**
   - A script writes the variables the next step needs to `$GITHUB_ENV` in CI and to its output elsewhere, so `set -a; source <(.github/scripts/e2e-keys.sh)` loads them in a shell.
   - Logs go to the workspace root and state to `$RUNNER_TEMP/metis-e2e`, or the system temporary directory outside CI.
 - **The gateway under test is a release build**, as the release ships it, so its size and its `panic = "abort"` are what the suite meets; the runner and the locals are debug builds.
-- **E2E runs only for releases and by hand**: a tag push runs the tagged gateway's e2e, and `workflow_dispatch` runs any one gateway on the latest commit of a branch.
+- **CI runs the suite against the test gateway on every push to `main` and every pull request.** The other gateways run it for releases and by hand: a tag push runs the tagged gateway's e2e, and `workflow_dispatch` runs any one gateway on the latest commit of a branch.
 
 ## How it works
 
 - **Resend.** The workflow starts `local-resend` and the gateway on SQLite and a directory, the runner sends, and the fake renders each send to MIME, posts `email.sent` and `email.delivered`, and posts `email.received` for every recipient on the domain.
+- **Test gateway.** The workflow starts the one binary, which serves `/v2` and the control API, and the runner is given `/control` as the control address.
 - **SES.** The workflow builds the musl `bootstrap`, starts Floci's native binary, and `local-ses` provisions the bucket, the identity, the event topic and the function, writes the function URL to a file, then watches Floci's mailbox to loop mail back.
 - **Cloudflare.** The workflow starts `wrangler dev` with the gateway's settings as variables and `local-cloudflare`, which polls the captured sends and posts each one to the recipients on the domain.
 
