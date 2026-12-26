@@ -1,0 +1,109 @@
+use std::io::Write;
+
+use serde::Serialize;
+use serde_json::{Map, Value, json};
+
+const VERSION: u8 = 1;
+const NOTHING: &str = "-";
+
+pub fn print_line(line: &str) {
+    let _ = writeln!(std::io::stdout(), "{line}");
+}
+
+pub fn envelope(name: &str, value: &impl Serialize) -> String {
+    let mut envelope = Map::from_iter([("version".to_owned(), json!(VERSION))]);
+    envelope.insert(name.to_owned(), json!(value));
+    Value::Object(envelope).to_string()
+}
+
+pub fn print_json(name: &str, value: &impl Serialize) {
+    print_line(&envelope(name, value));
+}
+
+pub fn print_done(json: bool, text: &str) {
+    if json {
+        print_line(&json!({ "version": VERSION }).to_string());
+    } else {
+        print_line(text);
+    }
+}
+
+fn words(key: &str) -> String {
+    key.chars().fold(String::new(), |mut words, letter| {
+        if letter.is_uppercase() {
+            words.push(' ');
+        }
+        words.extend(letter.to_lowercase());
+        words
+    })
+}
+
+fn label(key: &str) -> String {
+    let words = words(key);
+    let mut letters = words.chars();
+    letters.next().map_or_default(|first| {
+        let mut label: String = first.to_uppercase().collect();
+        label.push_str(letters.as_str());
+        label
+    })
+}
+
+fn cell(value: &Value) -> String {
+    match value {
+        Value::Null => NOTHING.to_owned(),
+        Value::Bool(true) => "yes".to_owned(),
+        Value::Bool(false) => "no".to_owned(),
+        Value::String(text) => text.clone(),
+        Value::Array(items) => items.iter().map(cell).collect::<Vec<_>>().join(", "),
+        other => other.to_string(),
+    }
+}
+
+fn aligned<const COLUMNS: usize>(rows: &[[String; COLUMNS]]) -> String {
+    let widths: [usize; COLUMNS] = std::array::from_fn(|column| {
+        rows.iter()
+            .map(|row| row[column].chars().count())
+            .max()
+            .unwrap_or(0)
+    });
+    let lines: Vec<String> = rows
+        .iter()
+        .map(|row| {
+            let cells: Vec<String> = row
+                .iter()
+                .zip(widths)
+                .map(|(cell, width)| format!("{cell:width$}"))
+                .collect();
+            cells.join("  ").trim_end().to_owned()
+        })
+        .collect();
+    lines.join("\n")
+}
+
+fn table<const COLUMNS: usize>(rows: &[impl Serialize], columns: [&str; COLUMNS]) -> String {
+    if rows.is_empty() {
+        return "There are none.".to_owned();
+    }
+    let mut all = vec![columns.map(|column| words(column).to_uppercase())];
+    all.extend(rows.iter().map(|row| {
+        let row = json!(row);
+        columns.map(|column| cell(&row[column]))
+    }));
+    aligned(&all)
+}
+
+pub fn print_table<const COLUMNS: usize>(rows: &[impl Serialize], columns: [&str; COLUMNS]) {
+    print_line(&table(rows, columns));
+}
+
+fn record<const FIELDS: usize>(value: &impl Serialize, fields: [&str; FIELDS]) -> String {
+    let value = json!(value);
+    aligned(&fields.map(|field| [label(field), cell(&value[field])]))
+}
+
+pub fn print_record<const FIELDS: usize>(value: &impl Serialize, fields: [&str; FIELDS]) {
+    print_line(&record(value, fields));
+}
+
+#[cfg(test)]
+mod tests;

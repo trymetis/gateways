@@ -55,8 +55,8 @@ jobs:
       - name: Install Tailwind CSS
         run: .github/scripts/tailwind.sh
 
-      - name: Build the runner and the locals
-        run: cargo build --locked -p metis-gateway-e2e --bins
+      - name: Build the runner, the locals and the command line
+        run: cargo build --locked -p metis-gateway-e2e -p metis-gateway-cli --bins
 
       - name: Start the test gateway
         if: inputs.gateway == 'test'

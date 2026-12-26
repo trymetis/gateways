@@ -7,13 +7,11 @@ use ed25519_dalek::SigningKey;
 use jiff::SignedDuration;
 use metis_gateway_contract::address::Domain;
 use metis_gateway_contract::oauth::TokenHash;
-use metis_gateway_contract::web::{HttpsOrLoopbackHttp, WebUrl};
+use metis_gateway_contract::web::GatewayUrl;
 use sha2::{Digest, Sha256};
 
 pub const TOKEN_KEY_BYTES: usize = 32;
 pub const SIGNING_SEED_BYTES: usize = 32;
-
-pub type PublicUrl = WebUrl<HttpsOrLoopbackHttp>;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum SettingsError {
@@ -105,7 +103,7 @@ pub struct Settings {
     pub gateway: &'static str,
     pub version: &'static str,
     pub domain: Domain,
-    pub public_url: PublicUrl,
+    pub public_url: GatewayUrl,
     pub admin_key: TokenHash,
     pub token_key: TokenKey,
     pub signing_keys: SigningKeys,

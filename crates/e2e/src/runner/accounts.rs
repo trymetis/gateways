@@ -13,6 +13,10 @@ const NEW_PASSWORD: &str = "harbour-saffron-loom-2291";
 const LATE_PASSWORD: &str = "orchard-pewter-sail-3308";
 const AVATAR: &[u8] =
     b"RIFF\x16\x00\x00\x00WEBPVP8 \x0a\x00\x00\x00\x10\x02\x00\x9d\x01\x2a\x80\x00\x80\x00";
+const PICTURE: &[u8] =
+    b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x04\0\0\0\x02\x08\x02\0\0\0\xf0\xca\xea\x34\
+\0\0\0\x12IDAT\x78\xda\x63\x3c\x11\x25\xc7\0\x03\x4c\x0c\x48\0\0\x1e\xf8\x01\x44\xa9\x4d\xfc\x2f\
+\0\0\0\0IEND\xaeB\x60\x82";
 
 async fn profile(context: &Context) -> Result<(), Failure> {
     let ana = &context.world.accounts[0];
@@ -103,14 +107,8 @@ fn between<'a>(page: &'a str, start: &str, end: char) -> Option<&'a str> {
 }
 
 async fn password_token(context: &Context, name: &str) -> Result<String, Failure> {
-    let link: Value = context
-        .world
-        .admin
-        .post(&format!("/v2/admin/accounts/{name}/link"), &json!({}))
-        .await?
-        .expect(StatusCode::OK)?
-        .json()?;
-    view::string(&link, "/url")?
+    let link = context.world.cli.run(&["account", "link", name]).await?;
+    view::string(&link, "/link/url")?
         .split_once("token=")
         .map(|(_, token)| token.to_owned())
         .ok_or_else(|| Failure::new("the password link carries no token"))
@@ -515,6 +513,162 @@ async fn administered(context: &Context, account: &Account) -> Result<(), Failur
     .map(|_| ())
 }
 
+async fn created_directly(context: &Context) -> Result<(), Failure> {
+    let world = &context.world;
+    let client = json!({ "name": format!("Kiln e2e {}", world.run) });
+    let created: Value = world
+        .admin
+        .post("/v2/admin/clients", &client)
+        .await?
+        .expect(StatusCode::CREATED)?
+        .json()?;
+    let path = format!("/v2/admin/clients/{}", view::string(&created, "/clientId")?);
+    let changed: Value = world
+        .admin
+        .patch(&path, &json!({ "domain": "kiln.test" }))
+        .await?
+        .expect(StatusCode::OK)?
+        .json()?;
+    equal(
+        "the client's new domain",
+        &changed["domain"],
+        &json!("kiln.test"),
+    )?;
+    world
+        .admin
+        .delete(&path)
+        .await?
+        .expect(StatusCode::NO_CONTENT)?;
+    let name = format!("fen.{}", world.run);
+    let account: Value = world
+        .admin
+        .post("/v2/admin/accounts", &json!({ "name": name }))
+        .await?
+        .expect(StatusCode::CREATED)?
+        .json()?;
+    equal(
+        "the recovery codes of an account without a password",
+        &account["recoveryCodes"],
+        &Value::Null,
+    )?;
+    let path = format!("/v2/admin/accounts/{name}");
+    world
+        .admin
+        .delete(&path)
+        .await?
+        .expect(StatusCode::NO_CONTENT)?;
+    world
+        .admin
+        .post(&format!("{path}/purge"), &json!({}))
+        .await?
+        .expect(StatusCode::NO_CONTENT)
+        .map(|_| ())
+}
+
+async fn other_keys(context: &Context) -> Result<(), Failure> {
+    let world = &context.world;
+    let wrong = world.api.with_token("mgk_a-key-nobody-has");
+    for (api, status) in [
+        (&wrong, StatusCode::UNAUTHORIZED),
+        (&world.accounts[0].api, StatusCode::FORBIDDEN),
+        (&world.client_api, StatusCode::FORBIDDEN),
+    ] {
+        api.get("/v2/admin/accounts").await?.expect(status)?;
+        api.post("/v2/admin/clients", &json!({ "name": "Kiln" }))
+            .await?
+            .expect(status)?;
+    }
+    let refused = world.cli.with_key("mgk_a-key-nobody-has");
+    equal(
+        "the command's answer to a wrong key",
+        &refused.refused(&["status"]).await?,
+        &"wrong_admin_key".to_owned(),
+    )
+}
+
+async fn picture(context: &Context, account: &Account) -> Result<(), Failure> {
+    let cli = &context.world.cli;
+    let name = account.name.as_str();
+    let file = std::env::temp_dir().join(format!("{name}.png"));
+    let failed = |error| Failure::new(format!("the picture cannot be written: {error}"));
+    tokio::fs::write(&file, PICTURE).await.map_err(failed)?;
+    let set = cli
+        .run(&["account", "avatar", name, &file.to_string_lossy()])
+        .await;
+    tokio::fs::remove_file(&file).await.map_err(failed)?;
+    set?;
+    holds(
+        "the picture is a WebP",
+        own(account, "/image")
+            .await?
+            .starts_with("data:image/webp;base64,"),
+    )?;
+    cli.run(&["account", "avatar", name, "--remove"]).await?;
+    holds(
+        "the generated picture is back",
+        !own(account, "/image").await?.starts_with("data:image/webp"),
+    )
+}
+
+async fn commanded(context: &Context, account: &Account) -> Result<(), Failure> {
+    let world = &context.world;
+    let cli = &world.cli;
+    let name = account.name.as_str();
+    let status = cli.run(&["status"]).await?;
+    equal(
+        "the domain and resources the command shows",
+        &json!([status["gateway"]["domain"], status["gateway"]["resources"]]),
+        &json!([world.domain, world.resources]),
+    )?;
+    for (line, expected) in [
+        (
+            ["account", "rename", name, "Gil Sorrel"],
+            json!("Gil Sorrel"),
+        ),
+        (["account", "rename", name, "--remove"], Value::Null),
+    ] {
+        equal(
+            "the display name the command set",
+            &cli.run(&line).await?["account"]["displayName"],
+            &expected,
+        )?;
+    }
+    picture(context, account).await?;
+    let usage = cli.run(&["account", "usage", name]).await?;
+    equal(
+        "the mail usage the command shows",
+        &usage["usage"]["mail"].is_null(),
+        &!world.serves("mail"),
+    )?;
+    cli.run(&["account", "unlock", name]).await?;
+    cli.run(&["account", "sign-out", name]).await?;
+    account
+        .api
+        .get("/v2/account")
+        .await?
+        .expect(StatusCode::UNAUTHORIZED)?;
+    equal(
+        "the answer to restoring an account that is there",
+        &cli.refused(&["account", "restore", name]).await?,
+        &"conflict".to_owned(),
+    )?;
+    cli.run(&["account", "delete", name]).await?;
+    equal(
+        "the account the command restored",
+        &cli.run(&["account", "restore", name]).await?["account"]["deleted"],
+        &json!(false),
+    )
+}
+
+async fn command(context: &Context) -> Result<(), Failure> {
+    let world = &context.world;
+    let name = format!("gil.{}", world.run);
+    let account = setup::account(world, &name, "Gil Marsh").await?;
+    let checked = commanded(context, &account).await;
+    let removed = setup::remove(world, &account).await;
+    checked.and(removed)
+}
+
 async fn administration(context: &Context) -> Result<(), Failure> {
     let world = &context.world;
     let status: Value = world
@@ -550,6 +704,18 @@ pub async fn run(context: &Context, report: &mut Report) {
         administration(context).await,
     );
     report.record(
+        "accounts: the admin routes create and remove a client and an account",
+        created_directly(context).await,
+    );
+    report.record(
+        "accounts: the admin routes refuse any other key",
+        other_keys(context).await,
+    );
+    report.record(
+        "accounts: the command line does what the admin routes do",
+        command(context).await,
+    );
+    report.record(
         "accounts: the discovery documents name the gateway",
         discovery(context).await,
     );
@@ -566,19 +732,13 @@ pub async fn run(context: &Context, report: &mut Report) {
 async fn client_removed(context: &Context) -> Result<(), Failure> {
     let world = &context.world;
     world
-        .admin
-        .delete(&format!("/v2/admin/clients/{}", world.client.id))
-        .await?
-        .expect(StatusCode::NO_CONTENT)?;
-    let clients: Value = world
-        .admin
-        .get("/v2/admin/clients")
-        .await?
-        .expect(StatusCode::OK)?
-        .json()?;
+        .cli
+        .run(&["client", "delete", &world.client.id])
+        .await?;
+    let clients = world.cli.run(&["client", "list"]).await?;
     holds(
         "the deleted client is off the list",
-        view::find(&view::items(&clients)?, "id", &world.client.id).is_none(),
+        view::find(&view::list(&clients, "/clients")?, "id", &world.client.id).is_none(),
     )?;
     world
         .client_api

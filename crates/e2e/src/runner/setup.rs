@@ -4,18 +4,12 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::check::{Failure, equal, holds};
+use super::cli::Cli;
 use super::http::Api;
 use super::view;
 
 const CONSENT_FIELD: &str = "name=\"consent\" value=\"";
 pub const PASSWORD: &str = "tidepool-lantern-kiln-0417";
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct CreatedClient {
-    client_id: String,
-    client_secret: String,
-}
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct Token {
@@ -56,6 +50,7 @@ pub struct Account {
 pub struct World {
     pub api: Api,
     pub admin: Api,
+    pub cli: Cli,
     pub client: OAuthClient,
     pub client_api: Api,
     pub domain: String,
@@ -181,14 +176,8 @@ pub async fn authorize(
 }
 
 pub async fn account(world: &World, name: &str, display: &str) -> Result<Account, Failure> {
-    world
-        .admin
-        .post(
-            "/v2/admin/accounts",
-            &json!({ "name": name, "displayName": display, "password": PASSWORD }),
-        )
-        .await?
-        .expect(StatusCode::CREATED)?;
+    let create = ["account", "create", name, "--display-name", display];
+    world.cli.run_with_password(&create, PASSWORD).await?;
     let scope = world.resources.join(" ");
     let token = authorize(&world.api, &world.client, name, PASSWORD, &scope).await?;
     let api = world.api.with_token(&token.access_token);
@@ -212,22 +201,14 @@ pub async fn account(world: &World, name: &str, display: &str) -> Result<Account
 }
 
 async fn listed(world: &World, name: &str) -> Result<Option<Value>, Failure> {
-    let accounts: Value = world
-        .admin
-        .get("/v2/admin/accounts")
-        .await?
-        .expect(StatusCode::OK)?
-        .json()?;
-    Ok(view::find(&view::items(&accounts)?, "name", name).cloned())
+    let answer = world.cli.run(&["account", "list"]).await?;
+    let accounts = view::list(&answer, "/accounts")?;
+    Ok(view::find(&accounts, "name", name).cloned())
 }
 
 pub async fn remove(world: &World, account: &Account) -> Result<(), Failure> {
     let name = &account.name;
-    world
-        .admin
-        .delete(&format!("/v2/admin/accounts/{name}"))
-        .await?
-        .expect(StatusCode::NO_CONTENT)?;
+    world.cli.run(&["account", "delete", name]).await?;
     equal(
         "the deleted account in the list",
         &listed(world, name)
@@ -240,11 +221,7 @@ pub async fn remove(world: &World, account: &Account) -> Result<(), Failure> {
         .get("/v2/account")
         .await?
         .expect(StatusCode::UNAUTHORIZED)?;
-    world
-        .admin
-        .post(&format!("/v2/admin/accounts/{name}/purge"), &json!({}))
-        .await?
-        .expect(StatusCode::NO_CONTENT)?;
+    world.cli.run(&["account", "purge", name]).await?;
     equal(
         "the purged account in the list",
         &listed(world, name).await?,
@@ -252,7 +229,12 @@ pub async fn remove(world: &World, account: &Account) -> Result<(), Failure> {
     )
 }
 
-pub async fn world(api: Api, admin_key: &str, receiver_host: &str) -> Result<World, Failure> {
+pub async fn world(
+    api: Api,
+    cli: Cli,
+    admin_key: &str,
+    receiver_host: &str,
+) -> Result<World, Failure> {
     let health: Value = api
         .get("/v2/health")
         .await?
@@ -262,25 +244,25 @@ pub async fn world(api: Api, admin_key: &str, receiver_host: &str) -> Result<Wor
     let admin = api.with_token(admin_key);
     let run = uuid::Uuid::new_v4().simple().to_string();
     let run = run.get(..8).unwrap_or(&run).to_owned();
-    let created: CreatedClient = admin
-        .post(
-            "/v2/admin/clients",
-            &json!({ "name": format!("Metis e2e {run}") }),
-        )
-        .await?
-        .expect(StatusCode::CREATED)?
-        .json()?;
+    let name = format!("Metis e2e {run}");
+    let created = cli.run(&["client", "create", &name]).await?;
+    let id = view::string(&created, "/client/id")?;
     let redirect_uri = format!("https://{receiver_host}/oauth/callback");
-    admin
-        .patch(
-            &format!("/v2/admin/clients/{}", created.client_id),
-            &json!({ "domain": receiver_host, "redirectUri": redirect_uri, "push": true }),
-        )
-        .await?
-        .expect(StatusCode::OK)?;
+    cli.run(&[
+        "client",
+        "update",
+        &id,
+        "--domain",
+        receiver_host,
+        "--redirect-uri",
+        &redirect_uri,
+        "--push",
+        "true",
+    ])
+    .await?;
     let client = OAuthClient {
-        id: created.client_id,
-        secret: created.client_secret,
+        id,
+        secret: view::string(&created, "/client/secret")?,
         redirect_uri,
     };
     let client_token = token(
@@ -306,6 +288,7 @@ pub async fn world(api: Api, admin_key: &str, receiver_host: &str) -> Result<Wor
     let mut world = World {
         api,
         admin,
+        cli,
         client,
         client_api,
         domain: capabilities.domain,

@@ -19,6 +19,9 @@ struct Arguments {
     #[doc = "The gateway's admin key."]
     #[arg(long, env = "E2E_ADMIN_KEY")]
     admin_key: String,
+    #[doc = "The metis-gateway command the runner sets the gateway up with."]
+    #[arg(long, env = "E2E_CLI", default_value = "target/debug/metis-gateway")]
+    cli: PathBuf,
     #[doc = "Base URL of the provider's control API, for checks only the provider can start."]
     #[arg(long, env = "E2E_CONTROL")]
     control: Option<String>,
@@ -72,6 +75,7 @@ async fn main() -> ExitCode {
     let options = Options {
         url: arguments.url,
         admin_key: arguments.admin_key,
+        cli: arguments.cli,
         control: arguments.control,
         receiver,
         wait: Duration::from_secs(arguments.wait_seconds),

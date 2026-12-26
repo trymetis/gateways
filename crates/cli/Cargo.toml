@@ -1,0 +1,26 @@
+[package]
+name = "metis-gateway-cli"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "metis-gateway"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+bytes.workspace = true
+clap.workspace = true
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "webp", "gif", "bmp", "tiff", "ico"] }
+image-webp = "0.2.5"
+metis-gateway-config.workspace = true
+metis-gateway-contract.workspace = true
+reqwest = { workspace = true, features = ["json"] }
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["rt", "macros"] }

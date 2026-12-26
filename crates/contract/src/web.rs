@@ -22,27 +22,50 @@ pub enum WebUrlError {
     Credentials,
     #[error("a URL cannot carry a fragment")]
     Fragment,
+    #[error("a gateway's address ends at its host, with no path")]
+    Path,
 }
 
+const LOCALHOST_SUFFIX: &str = ".localhost";
 pub(crate) const LOOPBACK_HOSTS: [&str; 3] = ["localhost", "127.0.0.1", "[::1]"];
 
 pub trait UrlRule {
-    const LOOPBACK_HTTP: bool;
+    const HOST_ALONE: bool = false;
+
+    fn plain_http(host: &Host<&str>) -> bool;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct HttpsOnly;
 
 impl UrlRule for HttpsOnly {
-    const LOOPBACK_HTTP: bool = false;
+    fn plain_http(_: &Host<&str>) -> bool {
+        false
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct HttpsOrLoopbackHttp;
 
 impl UrlRule for HttpsOrLoopbackHttp {
-    const LOOPBACK_HTTP: bool = true;
+    fn plain_http(host: &Host<&str>) -> bool {
+        is_loopback(host)
+    }
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct GatewayHost;
+
+impl UrlRule for GatewayHost {
+    const HOST_ALONE: bool = true;
+
+    fn plain_http(host: &Host<&str>) -> bool {
+        is_loopback(host)
+            || matches!(host, Host::Domain(domain) if domain.ends_with(LOCALHOST_SUFFIX))
+    }
+}
+
+pub type GatewayUrl = WebUrl<GatewayHost>;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
@@ -65,7 +88,7 @@ impl<R: UrlRule> TryFrom<String> for WebUrl<R> {
     type Error = WebUrlError;
 
     fn try_from(value: String) -> Result<Self, Self::Error> {
-        check(&value, R::LOOPBACK_HTTP).map(|url| Self(url, PhantomData))
+        check::<R>(&value).map(|url| Self(url, PhantomData))
     }
 }
 
@@ -73,7 +96,7 @@ impl<R: UrlRule> FromStr for WebUrl<R> {
     type Err = WebUrlError;
 
     fn from_str(value: &str) -> Result<Self, Self::Err> {
-        check(value, R::LOOPBACK_HTTP).map(|url| Self(url, PhantomData))
+        check::<R>(value).map(|url| Self(url, PhantomData))
     }
 }
 
@@ -97,7 +120,7 @@ fn is_loopback(host: &Host<&str>) -> bool {
     }
 }
 
-fn check(value: &str, loopback_http: bool) -> Result<Url, WebUrlError> {
+fn check<R: UrlRule>(value: &str) -> Result<Url, WebUrlError> {
     if value.len() > MAX_URL_BYTES {
         return Err(WebUrlError::TooLong);
     }
@@ -113,10 +136,14 @@ fn check(value: &str, loopback_http: bool) -> Result<Url, WebUrlError> {
     }
     let host = url.host().ok_or(WebUrlError::NoHost)?;
     match url.scheme() {
-        "https" => Ok(url),
-        "http" if loopback_http && is_loopback(&host) => Ok(url),
-        _ => Err(WebUrlError::Scheme),
+        "https" => {}
+        "http" if R::plain_http(&host) => {}
+        _ => return Err(WebUrlError::Scheme),
     }
+    if R::HOST_ALONE && (url.path() != "/" || url.query().is_some()) {
+        return Err(WebUrlError::Path);
+    }
+    Ok(url)
 }
 
 #[cfg(test)]

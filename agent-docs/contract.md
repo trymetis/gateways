@@ -137,6 +137,8 @@ Workspace rules are in [AGENTS.md](../AGENTS.md), the crates in [architecture.md
 ### Sign-in
 
 - **The gateway is an OAuth authorization server.** It serves the authorization code grant, the client credentials grant, refresh, revocation and the metadata document.
+- **A gateway is served at the root of its address**, because its pages post to `/oauth/authorize` and `/account/password`, so `GatewayUrl` (`crates/contract/src/web.rs`) refuses an address with a path.
+  - It is `https`, or plain `http` on `localhost`, `127.0.0.1`, `[::1]` and any name ending in `.localhost`.
 - **One authorization code grant is one account for one client.** Its access tokens are short-lived and come with a refresh token that never expires.
 - **Authorizing again for a client that holds a grant for the account adds the newly requested scopes to that grant**, which keeps its id, its tokens and its subscriptions.
   - Metis asks only for the scopes of the resources being connected, so adding drive after mail is a second authorization.
@@ -193,7 +195,7 @@ Workspace rules are in [AGENTS.md](../AGENTS.md), the crates in [architecture.md
 - **An uploaded avatar is a small square WebP, stored in the gateway's database**, so every gateway accepts uploads and the route is required.
   - The user sets and removes it at `/v2/account/avatar`, and the admin at `/v2/admin/accounts/{name}/avatar`, under the same limits.
   - The gateway reads only the WebP header to check the format and size, and never encodes an image; Rust's `image` crate encodes WebP lossless only.
-  - Metis shrinks the picked image before sending it, as it does workspace logos.
+  - Metis shrinks the picked image before sending it, as it does workspace logos, and the `metis-gateway` command makes one from any image ([cli.md](cli.md)).
 - **`image` is a data URL**: the uploaded WebP, otherwise the generated SVG. Metis shows the stored string in the browser, where no token is sent.
 
 ### Subscriptions and notifications

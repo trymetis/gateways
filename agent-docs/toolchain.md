@@ -24,7 +24,7 @@ The everyday commands and the dependency rules are in [AGENTS.md](../AGENTS.md).
   - `build.rs` downloads nothing, so a build works offline and runs no program nobody installed; without the tool it stops and names the script.
   - A version update changes `tailwind-version` and regenerates `crates/api/pages/`.
 - **Every crate takes the workspace's package fields and lints** (`edition.workspace = true` and the rest, `[lints] workspace = true`), so no crate sets its own edition, licence or lint level.
-  - A library crate sets no `version`, so Cargo reads it as `0.0.0`; each gateway crate with its own releases sets one ([architecture.md](architecture.md)).
+  - A library crate sets no `version`, so Cargo reads it as `0.0.0`; each gateway crate with its own releases sets one, and so does `crates/cli` ([architecture.md](architecture.md)).
 - **`unsafe_code` is forbidden and `clippy::pedantic` and `clippy::nursery` are denied in the workspace, with these also set**:
   - Rust's `missing_debug_implementations`, so every public type implements `Debug`;
   - Clippy's `as_conversions`, so no number is converted with `as`;

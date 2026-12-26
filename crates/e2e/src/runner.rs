@@ -1,6 +1,7 @@
 pub mod accounts;
 pub mod calendar;
 pub mod check;
+pub mod cli;
 pub mod contacts;
 pub mod context;
 pub mod drive;
@@ -11,12 +12,14 @@ pub mod setup;
 pub mod subscriptions;
 pub mod view;
 
+use std::path::PathBuf;
 use std::time::Duration;
 
 use jiff::Timestamp;
 use reqwest::Client;
 
 use self::check::{Failure, Report};
+use self::cli::Cli;
 use self::context::{Context, Control};
 use self::http::Api;
 
@@ -24,6 +27,7 @@ use self::http::Api;
 pub struct Options {
     pub url: String,
     pub admin_key: String,
+    pub cli: PathBuf,
     pub control: Option<String>,
     pub receiver: Option<receiver::Settings>,
     pub wait: Duration,
@@ -39,7 +43,8 @@ async fn prepare(options: &Options) -> Result<Context, Failure> {
         |settings| settings.host.clone(),
     );
     let started = Timestamp::now();
-    let world = setup::world(api.clone(), &options.admin_key, &receiver_host).await?;
+    let cli = Cli::new(options.cli.clone(), &options.url, &options.admin_key);
+    let world = setup::world(api.clone(), cli, &options.admin_key, &receiver_host).await?;
     let control = match &options.control {
         Some(base) => Some(Control::connect(client, base).await?),
         None => None,

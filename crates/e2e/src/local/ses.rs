@@ -350,7 +350,6 @@ pub async fn run(settings: Settings) -> Result<(), LocalError> {
         .map_err(|error| LocalError::Zip(settings.zip.clone(), error))?;
     let config = aws_config(&settings).await;
     let plan = Plan {
-        floci_url: settings.floci_url.clone(),
         domain: settings.domain.clone(),
         bucket: settings.bucket.clone(),
         configuration_set: CONFIGURATION_SET.to_owned(),

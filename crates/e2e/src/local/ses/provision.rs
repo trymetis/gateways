@@ -21,8 +21,6 @@ const TOPIC: &str = "metis-gateway-ses-events";
 const DESTINATION: &str = "metis-gateway-ses-sns";
 const DKIM_HOST: &str = "dkim.amazonses.com";
 const CNAME_TTL: i64 = 300;
-const URL_PATH: &str = "/lambda-url/";
-const LAMBDA_URL_LABEL: &str = ".lambda-url.";
 
 #[derive(Debug, thiserror::Error)]
 pub enum ProvisionError {
@@ -34,8 +32,6 @@ pub enum ProvisionError {
     },
     #[error("Floci answered {0} without the value it should carry")]
     Missing(&'static str),
-    #[error("the function URL {0} names no URL id")]
-    Url(String),
 }
 
 fn aws<E: Error + Send + Sync + 'static>(step: &'static str) -> impl FnOnce(E) -> ProvisionError {
@@ -47,7 +43,6 @@ fn aws<E: Error + Send + Sync + 'static>(step: &'static str) -> impl FnOnce(E) -
 
 #[derive(Debug, Clone)]
 pub struct Plan {
-    pub floci_url: String,
     pub domain: String,
     pub bucket: String,
     pub configuration_set: String,
@@ -177,16 +172,6 @@ async fn events(config: &SdkConfig, configuration_set: &str) -> Result<String, P
     Ok(topic_arn)
 }
 
-fn url_id(function_url: &str) -> Result<String, ProvisionError> {
-    let host = function_url
-        .split_once("://")
-        .map_or(function_url, |(_, rest)| rest);
-    host.split_once(LAMBDA_URL_LABEL)
-        .map(|(id, _)| id.to_owned())
-        .filter(|id| !id.is_empty())
-        .ok_or_else(|| ProvisionError::Url(function_url.to_owned()))
-}
-
 async fn function(
     config: &SdkConfig,
     plan: &Plan,
@@ -261,11 +246,7 @@ async fn function(
         .send()
         .await
         .map_err(aws("let SNS invoke the function"))?;
-    let gateway_url = format!(
-        "{}{URL_PATH}{}",
-        plan.floci_url.trim_end_matches('/'),
-        url_id(url.function_url())?
-    );
+    let gateway_url = url.function_url().trim_end_matches('/').to_owned();
     lambda
         .update_function_configuration()
         .function_name(FUNCTION)
@@ -304,6 +285,3 @@ pub async fn provision(config: &SdkConfig, plan: &Plan) -> Result<Provisioned, P
         gateway_url,
     })
 }
-
-#[cfg(test)]
-mod tests;

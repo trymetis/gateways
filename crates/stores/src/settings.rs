@@ -4,7 +4,7 @@ use jiff::SignedDuration;
 use metis_gateway_config::{Base64Key, HexKey, Seconds, Seeds, settings};
 use metis_gateway_contract::address::Domain;
 use metis_gateway_contract::drive::Transfer;
-use metis_gateway_contract::web::{HttpsOrLoopbackHttp, WebUrl};
+use metis_gateway_contract::web::GatewayUrl;
 use tracing::level_filters::LevelFilter;
 
 use crate::policy::{
@@ -25,7 +25,7 @@ pub enum SharedSettingsError {
 #[derive(Debug, Clone)]
 pub struct SharedSettings {
     pub domain: Domain,
-    pub url: WebUrl<HttpsOrLoopbackHttp>,
+    pub url: GatewayUrl,
     #[setting(name = "ADMIN_KEY_SHA256")]
     pub admin_key_hash: HexKey,
     pub token_key: Base64Key,

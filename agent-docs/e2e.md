@@ -8,6 +8,7 @@ The gateways are described in [resend.md](resend.md), [ses.md](ses.md) and [clou
 | Concern                      | Where                                                                                     |
 | ---------------------------- | ----------------------------------------------------------------------------------------- |
 | Runner entry                 | `crates/e2e/src/bin/e2e.rs`; `crates/e2e/src/runner.rs` → `run`                           |
+| Running the command line     | `crates/e2e/src/runner/cli.rs` → `Cli`                                                    |
 | Client, accounts and sign-in | `crates/e2e/src/runner/setup.rs` → `world`, `account`                                     |
 | Suites                       | `crates/e2e/src/runner/{accounts,mail,drive,calendar,contacts,subscriptions}.rs` → `run`  |
 | Notification receiver        | `crates/e2e/src/runner/receiver.rs` → `start`, `verify`                                   |
@@ -25,6 +26,9 @@ The gateways are described in [resend.md](resend.md), [ses.md](ses.md) and [clou
 - **The runner is a black box: it takes a gateway URL and its admin key, and touches the gateway only through `/v2`, OAuth and the well-known documents.** It never depends on a gateway crate.
   - It creates its own OAuth client, sets its domain, redirect URI and push flag, takes a client token, reads `/v2/capabilities`, and runs only the suites for the resources the gateway serves.
   - It creates two accounts with a run id in their names, signs each in through the sign-in and consent pages over HTTP, and removes the accounts and the client at the end.
+- **The runner sets the gateway up with the `metis-gateway` command, given with `--cli`**, so every run tests the command against a real gateway ([cli.md](cli.md)).
+  - Each admin route is also called once directly, so a fault in the command and one in the gateway fail different checks.
+  - The refusal of a wrong admin key and of another kind of token is checked directly, because the command only sends the admin key.
 - **Mail is tested by sending between the run's own accounts**, so the provider's delivery brings it back; against a real deployment the real provider does it, and against a local the local loops it back.
 - **An attachment is checked at each side of the provider, not through the loop**: the bytes the provider was given for a send to an outside address, the bytes in the sender's Sent copy, and the bytes received in a mail from outside.
 - **Checks only a provider can start run through the control API**, given with `--control`: `GET /features`, `GET /sent`, `POST /inbound`, `POST /inbound/{id}/redeliver` and `POST /sent/{id}/events`.
@@ -40,6 +44,7 @@ The gateways are described in [resend.md](resend.md), [ses.md](ses.md) and [clou
 - **The SES local deploys the gateway as a real Lambda into Floci** with the process executor, then plays the parts Floci lacks.
   - It verifies the domain by publishing its DKIM records in a Route 53 zone inside Floci, enables message insights to read a send's tags, and gives the function a streaming URL.
   - It never calls `GetEmailIdentity`: the reply leaves out the MAIL FROM domain when none is set, as SES does, and the Rust SDK refuses a reply without it.
+  - The gateway's address is the one Floci gives the function, `http://<id>.lambda-url.<region>.localhost:4566`; the system resolver answers every `.localhost` name with this machine.
   - Floci has no inbound mail, so a delivery is the raw message in S3 plus an asynchronous invocation with the SES receipt event.
   - Floci keeps a send as the gateway wrote it, so the local gives looped mail the Message-ID SES puts on the delivered message.
   - Floci emits only `Send` for ordinary recipients, so the local publishes the `Delivery` event for looped mail itself, with the tags message insights return.

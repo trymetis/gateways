@@ -531,6 +531,12 @@ async fn invitations(context: &Context) -> Result<(), Failure> {
         .map(|_| ())
 }
 
+fn path_of(link: &str) -> Result<String, Failure> {
+    url::Url::parse(link)
+        .map(|link| link.path().to_owned())
+        .map_err(|error| Failure::new(format!("{link} is no address: {error}")))
+}
+
 async fn links(context: &Context) -> Result<(), Failure> {
     let ana = &context.world.accounts[0];
     let title = format!("Kiln inspection {}", context.world.run);
@@ -553,7 +559,7 @@ async fn links(context: &Context) -> Result<(), Failure> {
             .await?
             .expect(StatusCode::CREATED)?
             .json()?;
-        let first = view::path_within(&ana.api.url(""), &view::string(&made, "/link")?)?;
+        let first = path_of(&view::string(&made, "/link")?)?;
         let file = anyone.get(&first).await?.expect(StatusCode::OK)?.body;
         holds(
             "the linked calendar carries the event",
@@ -567,7 +573,7 @@ async fn links(context: &Context) -> Result<(), Failure> {
             .await?
             .expect(StatusCode::OK)?
             .json()?;
-        let second = view::path_within(&ana.api.url(""), &view::string(&reset, "/link")?)?;
+        let second = path_of(&view::string(&reset, "/link")?)?;
         anyone.get(&first).await?.expect(StatusCode::NOT_FOUND)?;
         anyone.get(&second).await?.expect(StatusCode::OK)?;
         ana.api

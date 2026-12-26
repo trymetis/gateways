@@ -75,3 +75,38 @@ fn a_url_longer_than_the_limit_is_refused() {
     let url = format!("https://hooks.example.net/{}", "p".repeat(MAX_URL_BYTES));
     assert_eq!(url.parse::<Https>(), Err(WebUrlError::TooLong));
 }
+
+#[test]
+fn a_gateway_is_reached_over_plain_http_only_on_this_machine() {
+    for local in [
+        "http://localhost:8080",
+        "http://k7q2glaze.lambda-url.us-east-1.localhost:4566/",
+    ] {
+        assert!(local.parse::<GatewayUrl>().is_ok(), "{local}");
+    }
+    for elsewhere in [
+        "http://gateway.kilnworks.test",
+        "http://notlocalhost",
+        "http://localhost.kilnworks.test",
+    ] {
+        assert_eq!(elsewhere.parse::<GatewayUrl>(), Err(WebUrlError::Scheme));
+    }
+}
+
+#[test]
+fn a_gateways_address_carries_no_path() {
+    for below in [
+        "https://kilnworks.test/gateway",
+        "https://kilnworks.test/?gateway=1",
+    ] {
+        assert_eq!(below.parse::<GatewayUrl>(), Err(WebUrlError::Path));
+    }
+}
+
+#[test]
+fn a_redirect_address_uses_plain_http_only_to_the_loopback_hosts_themselves() {
+    assert_eq!(
+        "http://app.localhost/cb".parse::<LoopbackAllowed>(),
+        Err(WebUrlError::Scheme)
+    );
+}

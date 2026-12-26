@@ -24,6 +24,7 @@ The `/v2` contract is in [contract.md](contract.md), the `Sql*` structs and migr
 | `metis-gateway-resend` | `crates/gateway-resend` | the container gateway, with one database and one blob store chosen by feature ([resend.md](resend.md)) |
 | `metis-gateway-ses` | `crates/gateway-ses` | the Lambda gateway, with one database and one blob store chosen by feature ([ses.md](ses.md)) |
 | `metis-gateway-test` | `crates/gateway-test` | the test gateway, with real storage and a pretend mail provider, for testing a client ([e2e.md](e2e.md)) |
+| `metis-gateway-cli` | `crates/cli` | the `metis-gateway` command, which manages a gateway through its admin routes ([cli.md](cli.md)) |
 | `metis-gateway-e2e` | `crates/e2e` | the end-to-end runner, which tests any gateway through `/v2` given its URL and admin key, and one local per gateway playing its provider ([e2e.md](e2e.md)) |
 | `metis-gateway-cloudflare` | `crates/gateway-cloudflare` | the Worker gateway, a `cdylib` ([cloudflare.md](cloudflare.md)) |
 
