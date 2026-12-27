@@ -12,14 +12,15 @@ use zip::ZipWriter;
 use zip::write::SimpleFileOptions;
 
 use super::process::{Server, finish};
-use super::{DOMAIN, FOLDER, STORAGE_LIMIT, STORAGE_LIMIT_BYTES, failed, fresh_folder};
-use crate::local::github::{self, Asset, Release, sha256};
+use super::{
+    DOMAIN, FOLDER, STORAGE_LIMIT, STORAGE_LIMIT_BYTES, command, failed, fresh_folder, newer,
+};
+use crate::local::github::{Asset, sha256};
 use crate::local::ses::{self, Settings};
 use crate::runner::check::{Failure, Report, equal, eventually};
 use crate::runner::cli::{self, Cli};
 use crate::runner::{self, Options, Target, view};
 
-const RELEASE: &str = "gateway-ses-v9.9.9";
 const RELEASE_FILE: &str = "metis-gateway-ses-arm64-postgres-s3.zip";
 const REGION: &str = "us-east-1";
 const FLOCI: &str = "https://github.com/floci-io/floci/releases/download/2.7.0";
@@ -160,18 +161,18 @@ async fn removed(cli: &Cli) -> Result<(), Failure> {
     )
 }
 
-pub async fn run(binary: &Path, options: &Options, report: &mut Report) -> Result<(), Failure> {
+pub async fn run(
+    binary: &Path,
+    cli: &Path,
+    options: &Options,
+    report: &mut Report,
+) -> Result<(), Failure> {
     let folder = fresh_folder("ses")?;
-    let release = Release {
-        tag: RELEASE.to_owned(),
-        asset: Some(Asset {
-            name: RELEASE_FILE.to_owned(),
-            bytes: zipped(binary)?,
-        }),
+    let asset = Asset {
+        name: RELEASE_FILE.to_owned(),
+        bytes: zipped(binary)?,
     };
-    let github = github::start(release, &folder)
-        .await
-        .map_err(failed("the release cannot be served"))?;
+    let cli = command(cli, "ses", Some(asset), &folder).await?;
     let _postgres = postgres(&folder).await?;
     let aws = Server::start(
         "floci",
@@ -184,9 +185,7 @@ pub async fn run(binary: &Path, options: &Options, report: &mut Report) -> Resul
     )
     .await?;
 
-    let cli = Cli::new(options.cli.clone()).with([
-        ("HTTPS_PROXY", github.proxy.as_str()),
-        ("SSL_CERT_FILE", &github.certificate.display().to_string()),
+    let cli = cli.with([
         ("AWS_ENDPOINT_URL", FLOCI_URL),
         ("AWS_REGION", REGION),
         ("AWS_ACCESS_KEY_ID", "test"),
@@ -209,11 +208,16 @@ pub async fn run(binary: &Path, options: &Options, report: &mut Report) -> Resul
     .await
     .map_err(failed("Amazon SES's part cannot be played"))?;
     let target = Target {
+        cli: cli.clone(),
         url: view::string(&added, "/gateway/url")?,
         admin_key: view::string(&added, "/adminKey")?,
         control: Some(control),
     };
     runner::run(options, &target, report).await;
+    report.record(
+        "command: a newer release than the one running is named",
+        newer(&target).await,
+    );
 
     let mut cli = cli.with([(cli::ADMIN_KEY, &target.admin_key)]);
     let url = target.url.as_str();

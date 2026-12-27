@@ -52,7 +52,7 @@ The gateways are described in [resend.md](resend.md), [ses.md](ses.md) and [clou
 
 ### The stand-ins
 
-- **The command finds the build under test as a release on GitHub**, served by `local/github.rs` through `HTTPS_PROXY`, because the command has no option for another address. Its certificate is made for one run, and only the command trusts it.
+- **For every gateway it starts, the runner plays GitHub too** (`local/github.rs`, through `HTTPS_PROXY`), because the command has no option for another address. `add` finds the build under test there, and `status` a newer release. Its certificate is made for one run, and only the command trusts it.
 - **The release is version 9.9.9**, so the image it names never stands in for a published one.
 - **Resend's stand-in follows Resend's OpenAPI spec.** It starts with no domain and no webhook, so mail moves only once the command has set both up.
 - **SES's stand-in reads from Floci what the command set up**, the receipt rule and the topic, and does what Floci does not: publish the DKIM records and wait until they verify the domain, deliver mail, give looped mail SES's Message-ID and report deliveries.

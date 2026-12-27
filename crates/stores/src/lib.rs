@@ -24,6 +24,6 @@ pub use policy::{
     DEFAULT_FIRST_WAIT, DEFAULT_FREE_ATTEMPTS, DEFAULT_LINK_LIFETIME, DEFAULT_LONGEST_WAIT, Policy,
     Throttle,
 };
-pub use settings::{DriveSettings, LogSettings, SharedSettings, SharedSettingsError};
+pub use settings::{DriveSettings, LogSettings, MailSettings, SharedSettings, SharedSettingsError};
 pub use slugger::AsciiSlugger;
 pub use subscriptions::StoredSubscriptions;

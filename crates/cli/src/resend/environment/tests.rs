@@ -17,6 +17,7 @@ fn a_running_gateways_settings_are_taken_whole_and_nothing_else_is() {
         ("GATEWAY_TOKEN_KEY", "glaze"),
         ("DRIVE_MAX_BYTES", "5120"),
         ("DATABASE_READERS", "2"),
+        ("MAIL_EMPTY_TRASH_DAYS", "45"),
         ("RESEND_POLL_SECONDS", ""),
         ("METIS_GATEWAY_ADMIN_KEY", "mgk_lantern"),
         ("PATH", "/usr/bin"),
@@ -29,6 +30,7 @@ fn a_running_gateways_settings_are_taken_whole_and_nothing_else_is() {
             "DRIVE_MAX_BYTES",
             "GATEWAY_DOMAIN",
             "GATEWAY_TOKEN_KEY",
+            "MAIL_EMPTY_TRASH_DAYS",
         ]
     );
 }

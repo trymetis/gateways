@@ -17,7 +17,7 @@ use metis_gateway_contract::id::{AccountId, EntryId, UploadId};
 use metis_gateway_contract::page::{Cursor, Limit, Page};
 use metis_gateway_contract::platform::Platform;
 use metis_gateway_contract::search::SearchQuery;
-use metis_gateway_db::{Freed, NewFile, Sql, StoredUpload};
+use metis_gateway_db::{Freed, NewFile, Sql, StoredUpload, UnfinishedUpload};
 
 use crate::ids;
 use crate::settings::DriveSettings;
@@ -147,12 +147,10 @@ impl StoredDrive {
             .collect::<Result<Vec<_>, _>>()?;
         for upload in freed.uploads {
             let key = key(upload.blob_key)?;
-            if let Some(parts) = upload.parts_id {
-                self.blobs
-                    .abort_parts(&key, &PartsId::new(parts))
-                    .await
-                    .map_err(blob)?;
-            }
+            self.blobs
+                .abort_parts(&key, &PartsId::new(upload.parts_id))
+                .await
+                .map_err(blob)?;
             keys.push(key);
         }
         self.blobs.delete(&keys).await.map_err(blob)?;
@@ -163,25 +161,13 @@ impl StoredDrive {
     fn target(
         &self,
         key: &BlobKey,
-        parts: Option<&PartsId>,
-        size: u64,
+        parts: &PartsId,
         count: u32,
         now: Timestamp,
     ) -> Result<UploadTarget, DriveError> {
         let expires_at = self.expiry(now);
-        match (self.transfer, parts) {
-            (Transfer::Links, None) => {
-                let link = self
-                    .blobs
-                    .presign_put(key, size, expires_at, now)
-                    .map_err(blob)?;
-                Ok(UploadTarget::Single {
-                    url: link.url,
-                    headers: link.headers,
-                    expires_at,
-                })
-            }
-            (Transfer::Links, Some(parts)) => Ok(UploadTarget::Parts {
+        match self.transfer {
+            Transfer::Links => Ok(UploadTarget::Parts {
                 parts: (1..=count)
                     .map(|number| {
                         self.blobs
@@ -192,7 +178,7 @@ impl StoredDrive {
                     .collect::<Result<_, _>>()?,
                 expires_at,
             }),
-            (Transfer::Relay, _) => Ok(UploadTarget::Relay { part_count: count }),
+            Transfer::Relay => Ok(UploadTarget::Relay { part_count: count }),
         }
     }
 }
@@ -385,19 +371,10 @@ impl Drive for StoredDrive {
         let id =
             UploadId::try_from(ids::uuid(self.platform.as_ref())?).map_err(BackendError::new)?;
         let key = BlobKey::file(account, &ids::uuid(self.platform.as_ref())?);
-        let limits = self.blobs.limits();
-        let single = self.transfer == Transfer::Links && upload.size <= limits.max_single;
-        let (part_size, part_count) = if single {
-            (upload.size, 1)
-        } else {
-            parts(upload.size, self.settings.part_size, limits)?
-        };
-        let parts_id = if single {
-            None
-        } else {
-            Some(self.blobs.start_parts(&key).await.map_err(blob)?)
-        };
-        let target = self.target(&key, parts_id.as_ref(), upload.size, part_count, now);
+        let (part_size, part_count) =
+            parts(upload.size, self.settings.part_size, self.blobs.limits())?;
+        let parts_id = self.blobs.start_parts(&key).await.map_err(blob)?;
+        let target = self.target(&key, &parts_id, part_count, now);
         let stored = StoredUpload {
             id: id.clone(),
             parent: upload.parent,
@@ -407,7 +384,7 @@ impl Drive for StoredDrive {
             blob_key: key.as_str().to_owned(),
             part_size,
             part_count,
-            parts_id: parts_id.as_ref().map(|parts| parts.as_str().to_owned()),
+            parts_id: parts_id.as_str().to_owned(),
             created_at: now,
         };
         let started = match target {
@@ -419,8 +396,8 @@ impl Drive for StoredDrive {
                 .map(|()| target),
             Err(error) => Err(error),
         };
-        match (started, parts_id) {
-            (Ok(target), _) => {
+        match started {
+            Ok(target) => {
                 tracing::debug!(account = %account, upload = %id, bytes = stored.size, parts = part_count, "an upload was started");
                 Ok(Upload {
                     id,
@@ -428,12 +405,14 @@ impl Drive for StoredDrive {
                     target,
                 })
             }
-            (Err(error), Some(parts)) => {
+            Err(error) => {
                 tracing::debug!(key = key.as_str(), error = %Chain(&error), "an upload's parts were aborted, its record refused");
-                self.blobs.abort_parts(&key, &parts).await.map_err(blob)?;
+                self.blobs
+                    .abort_parts(&key, &parts_id)
+                    .await
+                    .map_err(blob)?;
                 Err(error)
             }
-            (Err(error), None) => Err(error),
         }
     }
 
@@ -445,10 +424,7 @@ impl Drive for StoredDrive {
         body: Body,
     ) -> Result<CompletedPart, DriveError> {
         let stored = self.sql.drive().upload(account, upload).await?;
-        let parts = stored
-            .parts_id
-            .map(PartsId::new)
-            .ok_or(DriveError::UploadIncomplete)?;
+        let parts = PartsId::new(stored.parts_id);
         if number == 0 || number > stored.part_count {
             return Err(DriveError::UploadIncomplete);
         }
@@ -483,9 +459,9 @@ impl Drive for StoredDrive {
         let stored = self.sql.drive().upload(account, upload).await?;
         let blob_key = key(stored.blob_key)?;
         match arrived(self.blobs.as_ref(), &blob_key, stored.size).await {
-            Err(DriveError::UploadIncomplete) if let Some(parts_id) = stored.parts_id => {
+            Err(DriveError::UploadIncomplete) => {
                 self.blobs
-                    .complete_parts(&blob_key, &PartsId::new(parts_id), &parts)
+                    .complete_parts(&blob_key, &PartsId::new(stored.parts_id.clone()), &parts)
                     .await
                     .map_err(blob)?;
                 arrived(self.blobs.as_ref(), &blob_key, stored.size).await?;
@@ -503,9 +479,50 @@ impl Drive for StoredDrive {
             .sql
             .drive()
             .complete_upload(account, upload, &parts, &file)
+            .await;
+        if matches!(completed, Err(DriveError::UploadNotFound)) {
+            let ended = UnfinishedUpload {
+                blob_key: blob_key.as_str().to_owned(),
+                parts_id: stored.parts_id,
+            };
+            self.forget(Freed {
+                files: Vec::new(),
+                uploads: self.sql.drive().without_file(account, vec![ended]).await?,
+            })
             .await?;
+        }
+        let completed = completed?;
         tracing::info!(account = %account, upload = %upload, entry = %completed.id, "an upload was completed");
         Ok(completed)
+    }
+
+    async fn cancel_upload(
+        &self,
+        account: &AccountId,
+        upload: &UploadId,
+    ) -> Result<(), DriveError> {
+        let cancelled = self.sql.drive().cancel_upload(account, upload).await?;
+        self.forget(Freed {
+            files: Vec::new(),
+            uploads: vec![cancelled],
+        })
+        .await?;
+        tracing::info!(account = %account, upload = %upload, "an upload was cancelled");
+        Ok(())
+    }
+
+    async fn cancel_uploads_before(
+        &self,
+        account: &AccountId,
+        before: Timestamp,
+    ) -> Result<(), DriveError> {
+        for upload in self.sql.drive().uploads_before(account, before).await? {
+            match self.cancel_upload(account, &upload).await {
+                Ok(()) | Err(DriveError::UploadNotFound) => {}
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(())
     }
 
     async fn purge(&self, account: &AccountId) -> Result<(), DriveError> {

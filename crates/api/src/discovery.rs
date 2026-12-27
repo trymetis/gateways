@@ -1,3 +1,4 @@
+use std::num::NonZeroU16;
 use std::sync::Arc;
 
 use axum::Json;
@@ -27,16 +28,48 @@ pub async fn health() -> Json<Health> {
 }
 
 #[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MailCapabilities {
+    #[schema(value_type = Option<u16>, minimum = 1, required)]
+    pub empty_trash_days: Option<NonZeroU16>,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct DriveCapabilities {
+    #[schema(value_type = Option<u16>, minimum = 1, required)]
+    pub empty_trash_days: Option<NonZeroU16>,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct CalendarCapabilities {}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ContactsCapabilities {}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ResourceCapabilities {
+    #[schema(required)]
+    pub mail: Option<MailCapabilities>,
+    #[schema(required)]
+    pub drive: Option<DriveCapabilities>,
+    #[schema(required)]
+    pub calendar: Option<CalendarCapabilities>,
+    #[schema(required)]
+    pub contacts: Option<ContactsCapabilities>,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
 pub struct Capabilities {
     pub domain: Domain,
-    pub resources: Vec<Resource>,
+    pub resources: ResourceCapabilities,
 }
 
 #[utoipa::path(
     get,
     path = "/v2/capabilities",
     responses(
-        (status = 200, description = "The domain and the resources served", body = Capabilities),
+        (status = 200, description = "The domain and what each resource offers, null for one that is not served; emptyTrashDays is null when nothing is deleted by itself", body = Capabilities),
         (status = 403, description = "Not a client token", body = ErrorBody),
     ),
     security(("client" = [])),
@@ -46,8 +79,24 @@ pub async fn capabilities(
     State(gateway): State<Arc<Gateway>>,
     _caller: ClientCaller,
 ) -> Result<Json<Capabilities>, ApiError> {
+    let days = gateway.settings.empty_trash_days;
     Ok(Json(Capabilities {
         domain: gateway.settings.domain.clone(),
-        resources: gateway.resources(),
+        resources: ResourceCapabilities {
+            mail: gateway.serves(Resource::Mail).then_some(MailCapabilities {
+                empty_trash_days: days.mail,
+            }),
+            drive: gateway
+                .serves(Resource::Drive)
+                .then_some(DriveCapabilities {
+                    empty_trash_days: days.drive,
+                }),
+            calendar: gateway
+                .serves(Resource::Calendar)
+                .then_some(CalendarCapabilities {}),
+            contacts: gateway
+                .serves(Resource::Contacts)
+                .then_some(ContactsCapabilities {}),
+        },
     }))
 }

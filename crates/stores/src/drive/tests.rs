@@ -1,8 +1,8 @@
 use async_trait::async_trait;
 use bytes::Bytes;
 use futures_executor::block_on;
-use jiff::Timestamp;
-use metis_gateway_blob::{BlobError, BlobKey, BlobStore, Limits, PartsId, Presigned, Stored};
+use jiff::{SignedDuration, Timestamp};
+use metis_gateway_blob::{BlobError, BlobKey, BlobStore, Limits, PartsId, Stored};
 use metis_gateway_contract::backend::BackendError;
 use metis_gateway_contract::body::Body;
 use metis_gateway_contract::drive::{
@@ -11,6 +11,7 @@ use metis_gateway_contract::drive::{
 use metis_gateway_contract::edit::Edit;
 use metis_gateway_contract::id::{AccountId, EntryId};
 use metis_gateway_contract::page::Limit;
+use metis_gateway_contract::platform::Platform;
 use metis_gateway_contract::search::parse_search;
 use metis_gateway_db::Sql;
 
@@ -88,16 +89,6 @@ impl BlobStore for Held {
         unimplemented!()
     }
 
-    fn presign_put(
-        &self,
-        _: &BlobKey,
-        _: u64,
-        _: Timestamp,
-        _: Timestamp,
-    ) -> Result<Presigned, BlobError> {
-        unimplemented!()
-    }
-
     fn presign_part(
         &self,
         _: &BlobKey,
@@ -116,12 +107,12 @@ fn arrival(held: Held) -> Result<(), DriveError> {
 }
 
 #[test]
-fn a_single_upload_whose_file_arrived_whole_is_accepted() {
+fn an_upload_whose_file_arrived_whole_is_accepted() {
     assert!(arrival(Held::Bytes(5)).is_ok());
 }
 
 #[test]
-fn a_single_upload_whose_file_never_arrived_is_incomplete() {
+fn an_upload_whose_file_never_arrived_is_incomplete() {
     assert!(matches!(
         arrival(Held::Nothing),
         Err(DriveError::UploadIncomplete)
@@ -129,7 +120,7 @@ fn a_single_upload_whose_file_never_arrived_is_incomplete() {
 }
 
 #[test]
-fn a_single_upload_of_another_size_than_declared_is_incomplete() {
+fn an_upload_of_another_size_than_declared_is_incomplete() {
     assert!(matches!(
         arrival(Held::Bytes(9)),
         Err(DriveError::UploadIncomplete)
@@ -777,4 +768,106 @@ async fn an_entry_deleted_as_it_is_restored_is_not_found() {
     );
     let restored = meddled.restore(&account(), &kiln, back()).await;
     assert!(matches!(restored, Err(DriveError::NotFound)));
+}
+
+#[tokio::test]
+async fn a_cancelled_upload_leaves_nothing_behind() {
+    let test_store = TestStore::open().await;
+    let drive = drive(&test_store);
+    let (upload, part) = started(&drive, None).await;
+    drive.cancel_upload(&account(), &upload.id).await.unwrap();
+    let mut left = Vec::new();
+    for table in ["drive_entries", "drive_uploads", "drive_upload_parts"] {
+        left.push(test_store.rows(table).await);
+    }
+    assert_eq!((left, test_store.files()), (vec![0, 0, 0], 0));
+    let completed = drive
+        .complete_upload(&account(), &upload.id, vec![part])
+        .await;
+    assert!(matches!(completed, Err(DriveError::UploadNotFound)));
+}
+
+#[tokio::test]
+async fn cancelling_a_completed_upload_keeps_its_file() {
+    let test_store = TestStore::open().await;
+    let drive = drive(&test_store);
+    let (upload, part) = started(&drive, None).await;
+    drive
+        .complete_upload(&account(), &upload.id, vec![part])
+        .await
+        .unwrap();
+    let cancelled = drive.cancel_upload(&account(), &upload.id).await;
+    assert!(matches!(cancelled, Err(DriveError::UploadNotFound)));
+    assert_eq!(
+        (test_store.rows("drive_entries").await, test_store.files()),
+        (1, 1)
+    );
+}
+
+#[tokio::test]
+async fn an_upload_cancelled_while_it_completes_never_leaves_a_file_without_bytes() {
+    let test_store = TestStore::open().await;
+    let drive = drive(&test_store);
+    let (upload, part) = started(&drive, None).await;
+    let account = account();
+    let (completed, cancelled) = tokio::join!(
+        drive.complete_upload(&account, &upload.id, vec![part]),
+        drive.cancel_upload(&account, &upload.id),
+    );
+    let files = usize::from(completed.is_ok());
+    assert_ne!(completed.is_ok(), cancelled.is_ok());
+    assert_eq!(
+        (listed(&drive, None).await.len(), test_store.files()),
+        (files, files)
+    );
+}
+
+#[tokio::test]
+async fn only_uploads_started_before_the_time_given_are_cancelled() {
+    let test_store = TestStore::open().await;
+    let drive = drive(&test_store);
+    started(&drive, None).await;
+    let started_at = test_store.platform.now();
+    let mut left = Vec::new();
+    for later in [0, 1] {
+        let before = started_at + SignedDuration::from_micros(later);
+        drive
+            .cancel_uploads_before(&account(), before)
+            .await
+            .unwrap();
+        left.push((test_store.rows("drive_uploads").await, test_store.files()));
+    }
+    assert_eq!(left, [(1, 1), (0, 0)]);
+}
+
+#[tokio::test]
+async fn an_upload_that_completes_as_its_folder_is_trashed_keeps_its_bytes() {
+    let test_store = TestStore::open().await;
+    let drive = drive(&test_store);
+    let kiln = folder(&drive, None, "Kiln").await;
+    let (upload, part) = started(&drive, Some(kiln.as_str())).await;
+    started(&drive, Some(kiln.as_str())).await;
+    let uploader = drive.clone();
+    let meddled = over(
+        test_store.interrupted_by(async move {
+            uploader
+                .complete_upload(&account(), &upload.id, vec![part])
+                .await
+                .unwrap();
+        }),
+        &test_store,
+        None,
+    );
+    meddled.trash(&account(), &kiln).await.unwrap();
+    assert_eq!(
+        (test_store.rows("drive_uploads").await, test_store.files()),
+        (0, 1)
+    );
+    drive.restore(&account(), &kiln, back()).await.unwrap();
+    let held = drive
+        .list(&account(), Some(&kiln), None, Limit::default())
+        .await
+        .unwrap();
+    let [log] = held.items.try_into().unwrap();
+    assert!(drive.read(&account(), &log.id).await.is_ok());
 }

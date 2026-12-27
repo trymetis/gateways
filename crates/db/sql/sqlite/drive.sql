@@ -121,6 +121,10 @@ SELECT blob_key FROM drive_files WHERE account = ?1 AND id = ?2
 SELECT id, blob_key FROM drive_files
 WHERE account = ?1 AND id IN (SELECT value FROM json_each(?2))
 
+-- name: stored_keys
+SELECT blob_key FROM drive_files
+WHERE account = ?1 AND blob_key IN (SELECT value FROM json_each(?2))
+
 -- name: delete_entries
 DELETE FROM drive_entries
 WHERE account = ?1 AND id IN (SELECT value FROM json_each(?2))
@@ -156,14 +160,21 @@ ON CONFLICT (account, upload, number) DO UPDATE SET etag = excluded.etag
 SELECT number, etag FROM drive_upload_parts
 WHERE account = ?1 AND upload = ?2 ORDER BY number
 
+-- name: hold_upload
+UPDATE drive_uploads SET created_at = created_at WHERE account = ?1 AND id = ?2
+
+-- name: uploads_before
+SELECT id FROM drive_uploads WHERE account = ?1 AND created_at < ?2 ORDER BY created_at
+
 -- name: hold_account
 UPDATE accounts SET created_at = created_at WHERE id = ?1
 
 -- name: insert_file
 INSERT INTO drive_files (account, id, blob_key, size, refs)
 SELECT ?1, ?2, ?3, ?4, 1
-WHERE ?5 IS NULL
-    OR ?4 + (SELECT coalesce(sum(size), 0) FROM drive_files WHERE account = ?1) <= ?5
+WHERE EXISTS (SELECT 1 FROM drive_uploads WHERE account = ?1 AND id = ?6)
+    AND (?5 IS NULL
+        OR ?4 + (SELECT coalesce(sum(size), 0) FROM drive_files WHERE account = ?1) <= ?5)
 
 -- name: delete_upload
 DELETE FROM drive_uploads WHERE account = ?1 AND id = ?2

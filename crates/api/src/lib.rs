@@ -38,6 +38,6 @@ pub use pages::{
     Wait,
 };
 pub use router::build_router;
-pub use settings::{Settings, SettingsError, SigningKeys, TokenKey};
+pub use settings::{EmptyTrashDays, Settings, SettingsError, SigningKeys, TokenKey};
 pub use sweep::{SweepError, sweep};
 pub use token::{admin_key_sha256, hash as hash_token};

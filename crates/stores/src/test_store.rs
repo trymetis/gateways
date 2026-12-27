@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use bytes::Bytes;
+use futures_util::future::BoxFuture;
 use jiff::Timestamp;
 use metis_gateway_blob::BlobStore;
 use metis_gateway_blob_local::LocalBlobs;
@@ -151,12 +152,20 @@ impl TestStore {
     }
 
     pub fn interrupted(&self, sql: &str) -> Sql {
+        let database = self.database.clone();
+        let statement = Statement {
+            sql: sql.to_owned().into(),
+            params: Vec::new(),
+        };
+        self.interrupted_by(async move {
+            database.execute(statement).await.unwrap();
+        })
+    }
+
+    pub fn interrupted_by(&self, first: impl Future<Output = ()> + Send + 'static) -> Sql {
         Sql::new(Arc::new(Interrupted {
             database: self.database.clone(),
-            first: Mutex::new(Some(Statement {
-                sql: sql.to_owned().into(),
-                params: Vec::new(),
-            })),
+            first: Mutex::new(Some(Box::pin(first))),
         }))
     }
 
@@ -169,7 +178,7 @@ impl TestStore {
 
 struct Interrupted {
     database: Arc<dyn Database>,
-    first: Mutex<Option<Statement>>,
+    first: Mutex<Option<BoxFuture<'static, ()>>>,
 }
 
 #[async_trait]
@@ -189,7 +198,7 @@ impl Database for Interrupted {
     async fn batch(&self, statements: Vec<Statement>) -> Result<Vec<u64>, DatabaseError> {
         let first = self.first.lock().unwrap().take();
         if let Some(first) = first {
-            self.database.execute(first).await?;
+            first.await;
         }
         self.database.batch(statements).await
     }

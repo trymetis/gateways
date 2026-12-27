@@ -56,44 +56,6 @@ async fn fill(
         .cloned()
         .ok_or_else(|| Failure::new("the upload has no target"))?;
     Ok(match view::string(&target, "/kind")?.as_str() {
-        "single" => {
-            account
-                .api
-                .send(
-                    Method::PUT,
-                    &format!("/v2/drive/uploads/{id}/parts/1"),
-                    Body::Bytes(bytes.to_vec(), "application/octet-stream".to_owned()),
-                    &[],
-                )
-                .await?
-                .expect(StatusCode::CONFLICT)?;
-            let mut request = context
-                .world
-                .api
-                .client()
-                .put(view::string(&target, "/url")?)
-                .body(bytes.to_vec());
-            for header in target
-                .get("headers")
-                .and_then(Value::as_array)
-                .cloned()
-                .unwrap_or_default()
-            {
-                request = request.header(
-                    view::string(&header, "/name")?,
-                    view::string(&header, "/value")?,
-                );
-            }
-            let response = request
-                .send()
-                .await
-                .map_err(|error| Failure::new(format!("the upload link failed: {error}")))?;
-            holds(
-                "the upload link takes the file",
-                response.status().is_success(),
-            )?;
-            json!([])
-        }
         "parts" => {
             let link = target
                 .pointer("/parts/0/url")
@@ -260,6 +222,67 @@ async fn interrupted(context: &Context) -> Result<(), Failure> {
         "an upload into a deleted folder stores nothing",
         used(ana).await? <= before,
     )
+}
+
+async fn is_ended(context: &Context, started: &Value) -> Result<(), Failure> {
+    let Some(link) = started
+        .pointer("/target/parts/0/url")
+        .and_then(Value::as_str)
+    else {
+        return Ok(());
+    };
+    let answer = context
+        .world
+        .api
+        .client()
+        .put(link)
+        .body(CONTENT)
+        .send()
+        .await
+        .map_err(|error| Failure::new(format!("the part link failed: {error}")))?;
+    holds(
+        "the link of an upload that ended is refused",
+        !answer.status().is_success(),
+    )
+}
+
+async fn cancelled(context: &Context) -> Result<(), Failure> {
+    let ana = &context.world.accounts[0];
+    let run = &context.world.run;
+    let shelf = folder(ana, &format!("Tile tests {run}")).await?;
+    let before = used(ana).await?;
+    let upload = started(ana, "tile.txt", &shelf, CONTENT).await?;
+    let parts = fill(context, ana, &upload, CONTENT).await?;
+    let path = format!("/v2/drive/uploads/{}", view::string(&upload, "/id")?);
+    ana.api
+        .delete(&path)
+        .await?
+        .expect(StatusCode::NO_CONTENT)?;
+    finish(ana, &upload, &parts)
+        .await?
+        .expect(StatusCode::NOT_FOUND)?;
+    ana.api.delete(&path).await?.expect(StatusCode::NOT_FOUND)?;
+    is_ended(context, &upload).await?;
+    equal("the bytes used after a cancel", &used(ana).await?, &before)?;
+
+    let kept = started(ana, "tile.txt", &shelf, CONTENT).await?;
+    let parts = fill(context, ana, &kept, CONTENT).await?;
+    let file: Value = finish(ana, &kept, &parts)
+        .await?
+        .expect(StatusCode::CREATED)?
+        .json()?;
+    is_ended(context, &kept).await?;
+    let id = view::string(&file, "/id")?;
+    equal(
+        "the bytes of the completed file",
+        &download(context, ana, &id).await?,
+        &CONTENT.to_vec(),
+    )?;
+    ana.api
+        .delete(&format!("/v2/drive/entries/{shelf}"))
+        .await?
+        .expect(StatusCode::NO_CONTENT)
+        .map(|_| ())
 }
 
 async fn files(context: &Context) -> Result<(), Failure> {
@@ -486,6 +509,10 @@ pub async fn run(context: &Context, report: &mut Report) {
     report.record(
         "drive: an upload is numbered when its name is taken and ends with its folder",
         interrupted(context).await,
+    );
+    report.record(
+        "drive: an upload that ends, cancelled or completed, ends its links",
+        cancelled(context).await,
     );
     let ana = &context.world.accounts[0];
     let what = "drive: a file fills the storage limit and nothing goes past it";

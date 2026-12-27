@@ -39,7 +39,6 @@ pub struct SharedSettings {
     pub sign_in_longest_wait: Seconds,
     #[setting(name = "LINK_LIFETIME_SECONDS", default = Seconds(DEFAULT_LINK_LIFETIME))]
     pub link_lifetime: Seconds,
-    pub empty_trash_days: Option<NonZeroU16>,
 }
 
 #[settings(prefix = "GATEWAY_")]
@@ -47,6 +46,12 @@ pub struct SharedSettings {
 pub struct LogSettings {
     #[setting(default = LevelFilter::INFO)]
     pub log_level: LevelFilter,
+}
+
+#[settings(prefix = "MAIL_")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MailSettings {
+    pub empty_trash_days: Option<NonZeroU16>,
 }
 
 #[settings(prefix = "DRIVE_")]
@@ -58,15 +63,10 @@ pub struct DriveSettings {
     pub part_size: u64,
     #[setting(name = "LINK_SECONDS", default = Seconds(DEFAULT_DRIVE_LINK_LIFETIME))]
     pub link_lifetime: Seconds,
+    pub empty_trash_days: Option<NonZeroU16>,
 }
 
 impl SharedSettings {
-    #[must_use]
-    pub fn trash_lifetime(&self) -> Option<SignedDuration> {
-        self.empty_trash_days
-            .map(|days| SignedDuration::from_hours(24 * i64::from(days.get())))
-    }
-
     pub fn policy(&self) -> Result<Policy, SharedSettingsError> {
         let (first_wait, longest_wait) = (self.sign_in_first_wait.0, self.sign_in_longest_wait.0);
         if longest_wait < first_wait {

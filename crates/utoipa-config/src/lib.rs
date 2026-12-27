@@ -4,6 +4,7 @@ const ALIASES: &[[&str; 2]] = &[
     ["AccountId", "String"],
     ["AccountName", "String"],
     ["AttachmentId", "String"],
+    ["Birthday", "String"],
     ["ClientDomain", "String"],
     ["ClientId", "String"],
     ["ClientName", "String"],

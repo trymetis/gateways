@@ -7,6 +7,7 @@ use metis_gateway_contract::web::GatewayUrl;
 use reqwest::header::CONTENT_TYPE;
 use reqwest::redirect::Policy;
 use reqwest::{Client, Method, RequestBuilder, StatusCode, Url};
+use semver::Version;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -118,6 +119,8 @@ pub struct Status {
     pub url: String,
     #[serde(rename(deserialize = "version"))]
     pub release: String,
+    #[serde(rename = "newerRelease", skip_deserializing)]
+    pub newer_release: Option<Version>,
     pub resources: Vec<String>,
 }
 

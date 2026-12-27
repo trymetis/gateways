@@ -7,15 +7,15 @@ use reqwest::Client;
 use serde_json::{Value, json};
 
 use super::process::{Server, finish};
-use super::{DOMAIN, HEALTH, STORAGE_LIMIT, STORAGE_LIMIT_BYTES, failed, fresh_folder};
-use crate::local::github::{self, Release};
+use super::{
+    DOMAIN, HEALTH, STORAGE_LIMIT, STORAGE_LIMIT_BYTES, command, failed, fresh_folder, newer,
+};
 use crate::local::resend::{self, Local};
 use crate::runner::check::{Failure, Report, equal};
 use crate::runner::cli::{self, Cli};
 use crate::runner::{self, Options, Target, view};
 
 const URL: &str = "http://localhost:8080";
-const RELEASE: &str = "gateway-resend-v9.9.9";
 const API_KEY: &str = "re_kiln_e2e_key";
 const CONTAINER: &str = "metis-gateways-e2e-resend";
 const DOCKERFILE: &str = "crates/gateway-resend/Dockerfile";
@@ -167,23 +167,19 @@ async fn unconfirmed(prepared: &Cli) -> Result<(), Failure> {
     )
 }
 
-pub async fn run(binary: &Path, options: &Options, report: &mut Report) -> Result<(), Failure> {
+pub async fn run(
+    binary: &Path,
+    cli: &Path,
+    options: &Options,
+    report: &mut Report,
+) -> Result<(), Failure> {
     let folder = fresh_folder("resend")?;
     let resend = resend::start(API_KEY)
         .await
         .map_err(failed("Resend's part cannot be played"))?;
-    let release = Release {
-        tag: RELEASE.to_owned(),
-        asset: None,
-    };
-    let github = github::start(release, &folder)
-        .await
-        .map_err(failed("the release cannot be served"))?;
-    let prepared = Cli::new(options.cli.clone()).with([
-        ("HTTPS_PROXY", github.proxy),
-        ("SSL_CERT_FILE", github.certificate.display().to_string()),
-        ("RESEND_API_KEY", API_KEY.to_owned()),
-        ("RESEND_BASE_URL", resend.api.clone()),
+    let prepared = command(cli, "resend", None, &folder).await?.with([
+        ("RESEND_API_KEY", API_KEY),
+        ("RESEND_BASE_URL", &resend.api),
     ]);
     let added = prepared
         .run(&["add", "resend", "--domain", DOMAIN, "--url", URL])
@@ -206,11 +202,16 @@ pub async fn run(binary: &Path, options: &Options, report: &mut Report) -> Resul
     gateway.start(&answer).await?;
 
     let target = Target {
+        cli: prepared.clone(),
         url: URL.to_owned(),
         admin_key,
         control: Some(resend.control.clone()),
     };
     runner::run(options, &target, report).await;
+    report.record(
+        "command: a newer release than the one running is named",
+        newer(&target).await,
+    );
 
     report.record(
         "command: an update keeps the keys and the settings",

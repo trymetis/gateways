@@ -29,7 +29,7 @@ impl Modify for Security {
     }
 }
 
-pub const SPEC_VERSION: &str = "2.0.0-rc.2";
+pub const SPEC_VERSION: &str = "2.0.0-rc.3";
 
 #[derive(Debug, OpenApi)]
 #[openapi(
@@ -114,6 +114,7 @@ pub const SPEC_VERSION: &str = "2.0.0-rc.2";
         drive::start_upload,
         drive::put_part,
         drive::complete_upload,
+        drive::cancel_upload,
         drive::search,
         drive::quota,
         changes::drive_changes,

@@ -2,7 +2,9 @@ use std::collections::HashMap;
 use std::str::FromStr;
 
 use metis_gateway_config::SettingError;
-use metis_gateway_stores::{DriveSettings, LogSettings, SharedSettings, SharedSettingsError};
+use metis_gateway_stores::{
+    DriveSettings, LogSettings, MailSettings, SharedSettings, SharedSettingsError,
+};
 
 pub const DOMAIN: &str = "GATEWAY_DOMAIN";
 pub const URL: &str = "GATEWAY_URL";
@@ -52,6 +54,7 @@ impl FromStr for Change {
         let known = [
             LogSettings::names(),
             SharedSettings::names(),
+            MailSettings::names(),
             DriveSettings::names(),
         ]
         .concat();
@@ -85,6 +88,7 @@ impl Change {
             None => settings.remove(&self.name),
         };
         LogSettings::from_vars(&settings)?;
+        MailSettings::from_vars(&settings)?;
         DriveSettings::from_vars(&settings)?;
         SharedSettings::from_vars(&settings)?.policy()?;
         Ok(())

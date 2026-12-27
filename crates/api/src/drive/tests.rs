@@ -3,7 +3,7 @@ use std::sync::Arc;
 use axum::http::StatusCode;
 use serde_json::{Value, json};
 
-use crate::fakes::{ACCOUNT_TOKEN, Answer, call, gateway, json_request, signed_in_account};
+use crate::fakes::{ACCOUNT_TOKEN, Answer, at, call, gateway, json_request, signed_in_account};
 use crate::gateway::Gateway;
 
 #[test]
@@ -220,4 +220,20 @@ fn the_trash_is_listed_and_emptied() {
     let emptied = answer(&gateway, "DELETE", "/trash", None);
     assert_eq!(emptied.status, StatusCode::NO_CONTENT);
     assert_eq!((before, count("/trash"), count("/entries")), ((1, 1), 0, 1));
+}
+
+#[test]
+fn a_cancelled_upload_is_gone_and_another_accounts_stays() {
+    let (gateway, fakes) = gateway();
+    let (ana, _) = signed_in_account(&fakes);
+    let bo = fakes.accounts.add("bo.tanaka", None, None);
+    let started = at("2026-03-04T11:00:00Z");
+    fakes.drive.begin(&ana, "upload-1", started);
+    fakes.drive.begin(&bo, "upload-2", started);
+    let statuses = ["upload-1", "upload-1", "upload-2"].map(|upload| {
+        let cancelled = answer(&gateway, "DELETE", &format!("/uploads/{upload}"), None);
+        cancelled.status.as_u16()
+    });
+    assert_eq!(statuses, [204, 404, 404]);
+    assert_eq!(fakes.drive.unfinished(), ["upload-2"]);
 }

@@ -1,3 +1,4 @@
+use std::path::Path;
 use std::process::Command;
 use std::time::Duration;
 
@@ -5,7 +6,9 @@ use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 
 use super::process::Server;
-use super::{DOMAIN, HEALTH, STORAGE_LIMIT, STORAGE_LIMIT_BYTES, failed, fresh_folder};
+use super::{
+    DOMAIN, HEALTH, STORAGE_LIMIT, STORAGE_LIMIT_BYTES, command, failed, fresh_folder, newer,
+};
 use crate::local::cloudflare::{self, Settings};
 use crate::local::github::sha256;
 use crate::runner::check::{Failure, Report};
@@ -19,7 +22,7 @@ const ADMIN_KEY: &str = "mgk_kiln-e2e";
 const TOKEN_KEY: [u8; 32] = [7; 32];
 const SIGNING_KEY: [u8; 32] = [11; 32];
 
-pub async fn run(options: &Options, report: &mut Report) -> Result<(), Failure> {
+pub async fn run(cli: &Path, options: &Options, report: &mut Report) -> Result<(), Failure> {
     let folder = fresh_folder("cloudflare")?;
     let url = format!("http://localhost:{PORT}");
     let trusted = std::path::absolute(TRUSTED).map_err(failed("the test CA is not there"))?;
@@ -51,10 +54,15 @@ pub async fn run(options: &Options, report: &mut Report) -> Result<(), Failure> 
     .await
     .map_err(failed("Cloudflare's part cannot be played"))?;
     let target = Target {
+        cli: command(cli, "cloudflare", None, &folder).await?,
         url,
         admin_key: ADMIN_KEY.to_owned(),
         control: Some(control),
     };
     runner::run(options, &target, report).await;
+    report.record(
+        "command: a newer release than the one running is named",
+        newer(&target).await,
+    );
     Ok(())
 }

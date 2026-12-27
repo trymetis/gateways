@@ -9,6 +9,8 @@ use crate::lines::{Block, single_line};
 
 const PRODUCT: &str = "-//Metis//Gateway//EN";
 const UNNAMED: &str = "Unnamed";
+const NO_YEAR: &str = "1604";
+const NO_YEAR_BIRTHDAY: &str = "BDAY;X-APPLE-OMIT-YEAR=1604";
 const REVISION: &str = "%Y%m%dT%H%M%SZ";
 
 fn escaped(value: &str) -> String {
@@ -156,8 +158,11 @@ fn card(contact: &Contact, groups: &HashMap<&GroupId, &str>) -> Block {
         card.labeled("ADR", address.label.as_ref(), false, postal(address));
     }
     labeled(&mut card, "URL", &details.urls, single_line);
-    if let Some(birthday) = details.birthday {
-        card.add("BDAY", birthday.to_string());
+    if let Some(birthday) = &details.birthday {
+        match birthday.day_without_year() {
+            Some(day) => card.add(NO_YEAR_BIRTHDAY, format!("{NO_YEAR}-{day}")),
+            None => card.add("BDAY", birthday.to_string()),
+        }
     }
     card.text("NOTE", details.notes.as_ref());
     let names: Vec<String> = details

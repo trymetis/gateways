@@ -56,7 +56,7 @@ use metis_gateway_contract::subscription::{
 };
 
 use crate::gateway::Gateway;
-use crate::settings::{Settings, SigningKeys, TokenKey};
+use crate::settings::{EmptyTrashDays, Settings, SigningKeys, TokenKey};
 use crate::token;
 
 pub const DOMAIN: &str = "quillfeather.org";
@@ -2185,9 +2185,22 @@ impl Contacts for FakeContacts {
 #[derive(Debug, Default)]
 pub struct FakeDrive {
     entries: Mutex<Vec<(AccountId, Entry)>>,
+    uploads: Mutex<Vec<(AccountId, UploadId, Timestamp)>>,
 }
 
 impl FakeDrive {
+    fn uploads<R>(&self, work: impl FnOnce(&mut Vec<(AccountId, UploadId, Timestamp)>) -> R) -> R {
+        work(&mut self.uploads.lock().unwrap())
+    }
+
+    pub fn begin(&self, account: &AccountId, upload: &str, at: Timestamp) {
+        self.uploads(|uploads| uploads.push((account.clone(), id(upload), at)));
+    }
+
+    pub fn unfinished(&self) -> Vec<String> {
+        self.uploads(|uploads| uploads.iter().map(|(_, id, _)| id.to_string()).collect())
+    }
+
     fn with<R>(&self, work: impl FnOnce(&mut Vec<(AccountId, Entry)>) -> R) -> R {
         work(&mut self.entries.lock().unwrap())
     }
@@ -2419,6 +2432,32 @@ impl Drive for FakeDrive {
         Err(DriveError::UploadNotFound)
     }
 
+    async fn cancel_upload(
+        &self,
+        account: &AccountId,
+        upload: &UploadId,
+    ) -> Result<(), DriveError> {
+        self.uploads(|uploads| {
+            let index = uploads
+                .iter()
+                .position(|(owner, found, _)| owner == account && found == upload)
+                .ok_or(DriveError::UploadNotFound)?;
+            uploads.remove(index);
+            Ok(())
+        })
+    }
+
+    async fn cancel_uploads_before(
+        &self,
+        account: &AccountId,
+        before: Timestamp,
+    ) -> Result<(), DriveError> {
+        self.uploads(|uploads| {
+            uploads.retain(|(owner, _, at)| owner != account || *at >= before);
+        });
+        Ok(())
+    }
+
     async fn purge(&self, account: &AccountId) -> Result<(), DriveError> {
         self.with(|entries| entries.retain(|(owner, _)| owner != account));
         Ok(())
@@ -2446,7 +2485,7 @@ pub fn settings() -> Settings {
         token_key: TokenKey::new([7; 32]),
         signing_keys: SigningKeys::new(vec![SEED]).unwrap(),
         max_body_bytes: 65_536,
-        trash_lifetime: None,
+        empty_trash_days: EmptyTrashDays::default(),
         gateway: "resend",
         version: "0.2.7",
     }

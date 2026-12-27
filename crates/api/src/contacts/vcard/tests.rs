@@ -168,3 +168,14 @@ fn no_value_can_start_a_line_of_its_own() {
     assert_eq!((starts("BEGIN:"), starts("END:"), starts("FN:")), (1, 1, 1));
     assert!(!file.replace("\r\n", "").contains(['\r', '\n']));
 }
+
+#[test]
+fn a_birthday_without_a_year_is_written_as_apples_contacts_write_it() {
+    let card = ContactCard {
+        birthday: Some(id("--05-14")),
+        ..bare()
+    };
+    let file = write(&[contact(card)], &[]).unwrap();
+    let line = file.lines().find(|line| line.starts_with("BDAY"));
+    assert_eq!(line, Some("BDAY;X-APPLE-OMIT-YEAR=1604:1604-05-14"));
+}

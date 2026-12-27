@@ -31,6 +31,34 @@ fn check_etag(value: String) -> Result<String, ETagError> {
 
 checked_string!(ETag, ETagError, check_etag);
 
+const NO_YEAR: &str = "--";
+const LEAP_YEAR: &str = "2000-";
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("a birthday is YYYY-MM-DD, or --MM-DD without its year")]
+pub struct BirthdayError;
+
+fn check_birthday(value: String) -> Result<String, BirthdayError> {
+    let dated = value
+        .strip_prefix(NO_YEAR)
+        .map(|day| format!("{LEAP_YEAR}{day}"));
+    let dated = dated.as_ref().unwrap_or(&value);
+    let date: Date = dated.parse().map_err(|_| BirthdayError)?;
+    if date.to_string() != *dated {
+        return Err(BirthdayError);
+    }
+    Ok(value)
+}
+
+checked_string!(Birthday, BirthdayError, check_birthday);
+
+impl Birthday {
+    #[must_use]
+    pub fn day_without_year(&self) -> Option<&str> {
+        self.as_str().strip_prefix(NO_YEAR)
+    }
+}
+
 pub type LookupEmails = Bounded<EmailAddress, 1, MAX_LOOKUP_EMAILS>;
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -88,7 +116,8 @@ pub struct ContactCard {
     pub phones: Vec<LabeledValue>,
     pub addresses: Vec<PostalAddress>,
     pub urls: Vec<LabeledValue>,
-    pub birthday: Option<Date>,
+    #[cfg_attr(feature = "utoipa", schema(pattern = r"^(\d{4}|-)-\d{2}-\d{2}$"))]
+    pub birthday: Option<Birthday>,
     pub notes: Option<String>,
     pub groups: Vec<GroupId>,
 }

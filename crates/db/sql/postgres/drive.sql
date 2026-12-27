@@ -121,6 +121,10 @@ SELECT blob_key FROM drive_files WHERE account = $1 AND id = $2
 SELECT id, blob_key FROM drive_files
 WHERE account = $1 AND id IN (SELECT value FROM jsonb_array_elements_text($2::text::jsonb))
 
+-- name: stored_keys
+SELECT blob_key FROM drive_files
+WHERE account = $1 AND blob_key IN (SELECT value FROM jsonb_array_elements_text($2::text::jsonb))
+
 -- name: delete_entries
 DELETE FROM drive_entries
 WHERE account = $1 AND id IN (SELECT value FROM jsonb_array_elements_text($2::text::jsonb))
@@ -156,14 +160,21 @@ ON CONFLICT (account, upload, number) DO UPDATE SET etag = excluded.etag
 SELECT number, etag FROM drive_upload_parts
 WHERE account = $1 AND upload = $2 ORDER BY number
 
+-- name: hold_upload
+UPDATE drive_uploads SET created_at = created_at WHERE account = $1 AND id = $2
+
+-- name: uploads_before
+SELECT id FROM drive_uploads WHERE account = $1 AND created_at < $2 ORDER BY created_at
+
 -- name: hold_account
 UPDATE accounts SET created_at = created_at WHERE id = $1
 
 -- name: insert_file
 INSERT INTO drive_files (account, id, blob_key, size, refs)
 SELECT $1::text, $2::text, $3::text, $4::bigint, 1
-WHERE $5::bigint IS NULL OR $4::bigint
-    + (SELECT coalesce(sum(size), 0) FROM drive_files WHERE account = $1::text) <= $5::bigint
+WHERE EXISTS (SELECT 1 FROM drive_uploads WHERE account = $1::text AND id = $6::text)
+    AND ($5::bigint IS NULL OR $4::bigint
+        + (SELECT coalesce(sum(size), 0) FROM drive_files WHERE account = $1::text) <= $5::bigint)
 
 -- name: delete_upload
 DELETE FROM drive_uploads WHERE account = $1 AND id = $2

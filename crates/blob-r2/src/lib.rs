@@ -7,8 +7,7 @@ use bytes::Bytes;
 use futures_util::{Stream, StreamExt};
 use jiff::Timestamp;
 use metis_gateway_blob::{
-    BlobError, BlobKey, BlobStore, Limits, PartsId, Presigned, Stored, lifetime, logged, ordered,
-    part_number,
+    BlobError, BlobKey, BlobStore, Limits, PartsId, Stored, lifetime, logged, ordered, part_number,
 };
 use metis_gateway_contract::backend::{BackendError, Chain};
 use metis_gateway_contract::body::{Body, BodyError};
@@ -19,7 +18,7 @@ use worker::send::{SendFuture, SendWrapper};
 use worker::{Bucket, ByteStream, Data, FixedLengthStream, UploadedPart};
 
 const DELETE_BATCH: usize = 1000;
-const GIB: u64 = 1024 * 1024 * 1024;
+const NO_SUCH_UPLOAD: &str = "(10024)";
 const MIB: u64 = 1024 * 1024;
 
 #[derive(Debug, thiserror::Error)]
@@ -126,7 +125,6 @@ impl BlobStore for R2Blobs {
 
     fn limits(&self) -> Limits {
         Limits {
-            max_single: 5 * GIB,
             min_part: 5 * MIB,
             max_parts: 10_000,
         }
@@ -259,8 +257,12 @@ impl BlobStore for R2Blobs {
                 .0
                 .resume_multipart_upload(key.as_str(), parts.as_str())
                 .map_err(R2Error::from)?;
-            upload.abort().await.map_err(R2Error::from)?;
-            Ok(())
+            match upload.abort().await {
+                Err(error) if !error.to_string().contains(NO_SUCH_UPLOAD) => {
+                    Err(R2Error::from(error).into())
+                }
+                _ => Ok(()),
+            }
         })
         .await;
         logged("abort parts", key, answer)
@@ -278,24 +280,6 @@ impl BlobStore for R2Blobs {
             .get_object(Some(&signer.credentials), key.as_str())
             .sign_with_time(lifetime(expires_at, now)?, &now)
             .into())
-    }
-
-    fn presign_put(
-        &self,
-        key: &BlobKey,
-        _size: u64,
-        expires_at: Timestamp,
-        now: Timestamp,
-    ) -> Result<Presigned, BlobError> {
-        let signer = self.signer()?;
-        let url = signer
-            .bucket
-            .put_object(Some(&signer.credentials), key.as_str())
-            .sign_with_time(lifetime(expires_at, now)?, &now);
-        Ok(Presigned {
-            url: url.into(),
-            headers: Vec::new(),
-        })
     }
 
     fn presign_part(

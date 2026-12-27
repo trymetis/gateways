@@ -28,3 +28,15 @@ fn a_gateway_without_a_release_has_no_newest() {
     let releases = vec![listed("gateway-ses-v3.0.0", false, false)];
     assert_eq!(newest(releases, "cloudflare"), None);
 }
+
+#[test]
+fn only_a_higher_version_than_the_one_running_is_newer() {
+    let newer = |running: &str| {
+        let releases = vec![listed("gateway-ses-v0.10.1", false, false)];
+        newest(releases, "ses").unwrap().newer_than(running)
+    };
+    assert_eq!(
+        ["0.9.4", "0.10.1", "0.11.0", "a-build"].map(newer),
+        [Some(Version::new(0, 10, 1)), None, None, None]
+    );
+}

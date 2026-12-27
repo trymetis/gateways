@@ -31,6 +31,7 @@ Every route, with its fields and its credential, is in `spec/openapi.json`; this
 - **Every route of a served resource is there, search included.** There are no feature flags and no `501`; what only some providers know, such as delivery status, is an optional field.
 - **An account is `name@domain`, whether or not the gateway serves mail.** The admin creates it, may set its first password, and never changes it afterwards.
 - **Deleting an account is soft**: it cannot sign in, its grants and subscriptions end, and mail for it is dropped, but its data stays and its name stays taken until `purge`. `restore` brings back everything but the dropped mail.
+- **`/v2/capabilities` answers what each of the four resources offers, and `null` for one that is not served.** Mail and the drive name the days after which their trash is deleted, `null` when it is kept.
 - **Everything but emptying old trash happens when something is used**, so an expired token or link is refused at its next use and its row stays stored.
 
 ### Wire format
@@ -66,6 +67,7 @@ Every route, with its fields and its credential, is in `spec/openapi.json`; this
 - **A client is a name, a domain, one redirect address on that domain and a push flag.** Nobody can sign in for it until the redirect address is set, and an unknown client or address is refused before any page.
 - **`/oauth/authorize` requires `state`**, so a code from one sign-in cannot be planted in another.
 - **A grant is one account for one client.** Authorizing again adds the new scopes to it, and skips consent when it holds them already. `prompt=select_account` lets a person choose another account.
+  - `login_hint` names the account an app expects, by address or name. When another one is signed in, the page asks for the hinted one's password. A person can still sign in as someone else, so the app checks which account came back.
 - **Access tokens are short-lived and refresh tokens never expire but are replaced on every use.**
   - For a short while the replaced one answers the same new pair, so two workers refreshing at once both succeed. After that, using it ends the grant.
   - The new pair is derived from the old token with the gateway's token key, so it can be answered twice while only hashes are stored.
@@ -107,7 +109,7 @@ Every route, with its fields and its credential, is in `spec/openapi.json`; this
 - **A thread is keyed by the first Message-ID in `References`, else `In-Reply-To`, else its own.**
 - **A conversation leaves Trash and Spam out of its count and preview**, and opening it answers every message with its folder.
   - A message deleted for good leaves `{ date, deletedAt }` and nothing else about it, until the conversation has no message left. A draft leaves nothing.
-- **`GATEWAY_EMPTY_TRASH_DAYS` deletes for good, once a day, what has been in Trash, Spam or the drive's trash that long**, counted from when it was put there. Without it nothing is deleted by itself.
+- **`MAIL_EMPTY_TRASH_DAYS` deletes for good, once a day, what has been in Trash or Spam that long**, counted from when it was put there. Without it nothing is deleted by itself.
 
 ### Drive
 
@@ -116,10 +118,12 @@ Every route, with its fields and its credential, is in `spec/openapi.json`; this
   - An entry in the trash still counts as used and downloads, but cannot be changed.
   - A restored entry goes back to its folder wherever that is by then, or to the same path, made again, when the folder is gone.
   - The change log says `deleted` when an entry is trashed and `created` when it is restored, and nothing when it is deleted from the trash.
+- **`DRIVE_EMPTY_TRASH_DAYS` does for the drive what the mail setting does for Trash**, and cancels uploads left unfinished as long.
 - **A copy is a new entry on the same stored file**, so no bytes move, and it counts once in the quota.
 - **A download or upload is a link the browser uses, or `relay`**, where the app's server moves the bytes with the account's token. The file store decides which.
-  - An upload is `single`, `parts` or `relay`, by the file's size and what the store takes. Relayed parts stay under Lambda's 6 MB and the Worker's 100 MB.
-  - Completing an upload checks the size that arrived. Trashing its folder ends it.
+  - An upload by link is always in parts, a small file in one, because the store ends the links with the upload. A link for a whole file would work until it expires and could replace a completed file.
+  - Relayed parts stay under Lambda's 6 MB and the Worker's 100 MB.
+- **An upload ends when it is completed or cancelled, or when its folder is trashed or deleted**, and nothing can be sent to it afterwards. Completing it checks the size that arrived.
 - **An upload past `DRIVE_MAX_BYTES` answers `413` when it starts and again when it completes**, because others may have finished in between; it can complete later, once there is room.
 - **A bucket reached by link needs a CORS rule for the app's address**: `GET` and `PUT`, the header `content-type`, and `ETag` exposed, without which an upload in parts cannot complete. `metis-gateway add --app` sets it, and no gateway checks it.
 
@@ -127,7 +131,8 @@ Every route, with its fields and its credential, is in `spec/openapi.json`; this
 
 - **A contact is changed with `If-Match` and its `etag`**, so two edits never overwrite each other. `*` matches any version.
 - **A group has a name no other group has, and a contact lists the groups it is in.** Deleting a group keeps its contacts, which count as updated; renaming one changes no contact.
-- **The export is one vCard 3.0 file.** A label that is not one plain word is written the way Apple's contacts write a custom one.
+- **A birthday is `YYYY-MM-DD`, or `--MM-DD` when its year is not known.**
+- **The export is one vCard 3.0 file.** A label that is not one plain word, and a birthday without a year, are written the way Apple's contacts write them.
 
 ### Calendar: events
 

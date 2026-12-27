@@ -1,12 +1,11 @@
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use async_trait::async_trait;
 use futures_util::StreamExt;
 use jiff::Timestamp;
-use metis_gateway_blob::{
-    BlobError, BlobKey, BlobStore, Limits, PartsId, Presigned, Stored, logged, ordered,
-};
+use metis_gateway_blob::{BlobError, BlobKey, BlobStore, Limits, PartsId, Stored, logged, ordered};
 use metis_gateway_contract::backend::BackendError;
 use metis_gateway_contract::body::{Body, BodyError};
 use metis_gateway_contract::drive::CompletedPart;
@@ -17,6 +16,8 @@ use tokio_util::io::ReaderStream;
 const UPLOADS: &str = ".uploads";
 const PARTIAL: &str = "partial";
 const MAX_PARTS: u32 = 10_000;
+
+static JOINS: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug, thiserror::Error)]
 pub enum LocalError {
@@ -104,12 +105,12 @@ fn absent(removed: std::io::Result<()>) -> Result<(), BlobError> {
     }
 }
 
-async fn join(directory: &Path, path: &Path, completed: &[CompletedPart]) -> Result<(), BlobError> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).await.map_err(LocalError::Io)?;
-    }
-    let partial = path.with_extension(PARTIAL);
-    let mut joined = File::create(&partial).await.map_err(LocalError::Io)?;
+async fn copy_parts(
+    directory: &Path,
+    partial: &Path,
+    completed: &[CompletedPart],
+) -> Result<(), BlobError> {
+    let mut joined = File::create(partial).await.map_err(LocalError::Io)?;
     for part in ordered(completed)? {
         let piece = directory.join(part.number.to_string());
         let mut file = File::open(&piece).await.map_err(|error| {
@@ -128,12 +129,21 @@ async fn join(directory: &Path, path: &Path, completed: &[CompletedPart]) -> Res
             .map_err(LocalError::Io)?;
     }
     joined.flush().await.map_err(LocalError::Io)?;
-    drop(joined);
-    fs::rename(&partial, path).await.map_err(LocalError::Io)?;
-    fs::remove_dir_all(directory)
-        .await
-        .map_err(LocalError::Io)?;
     Ok(())
+}
+
+async fn join(directory: &Path, path: &Path, completed: &[CompletedPart]) -> Result<(), BlobError> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).await.map_err(LocalError::Io)?;
+    }
+    let join = JOINS.fetch_add(1, Ordering::Relaxed);
+    let partial = path.with_extension(format!("{PARTIAL}-{join}"));
+    if let Err(error) = copy_parts(directory, &partial, completed).await {
+        absent(fs::remove_file(&partial).await)?;
+        return Err(error);
+    }
+    fs::rename(&partial, path).await.map_err(LocalError::Io)?;
+    absent(fs::remove_dir_all(directory).await)
 }
 
 #[async_trait]
@@ -144,7 +154,6 @@ impl BlobStore for LocalBlobs {
 
     fn limits(&self) -> Limits {
         Limits {
-            max_single: u64::MAX,
             min_part: 1,
             max_parts: MAX_PARTS,
         }
@@ -213,16 +222,6 @@ impl BlobStore for LocalBlobs {
         _expires_at: Timestamp,
         _now: Timestamp,
     ) -> Result<String, BlobError> {
-        Err(BlobError::NoLinks)
-    }
-
-    fn presign_put(
-        &self,
-        _key: &BlobKey,
-        _size: u64,
-        _expires_at: Timestamp,
-        _now: Timestamp,
-    ) -> Result<Presigned, BlobError> {
         Err(BlobError::NoLinks)
     }
 

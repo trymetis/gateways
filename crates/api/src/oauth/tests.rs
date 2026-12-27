@@ -408,6 +408,73 @@ fn a_prompt_the_gateway_does_not_know_changes_nothing() {
     }
 }
 
+fn hinted(
+    gateway: &std::sync::Arc<crate::gateway::Gateway>,
+    hint: &str,
+    cookie: Option<&str>,
+) -> Answer {
+    let uri = format!("{}&login_hint={hint}", authorize_uri("mail", "kiln-86"));
+    let mut request = json_request("GET", &uri, None, None);
+    if let Some(cookie) = cookie {
+        let headers = request.headers_mut();
+        headers.insert("cookie", cookie.parse().unwrap());
+    }
+    call(gateway, request)
+}
+
+#[test]
+fn a_hint_naming_the_signed_in_account_continues_as_it() {
+    let (gateway, _) = setup();
+    let (code, cookie) = code_after_sign_in(&gateway, "mail");
+    exchange(&gateway, &code);
+    for hint in [
+        "ana.rivas@quillfeather.org",
+        "Ana.Rivas@Quillfeather.org",
+        "ana.rivas",
+    ] {
+        let answer = hinted(&gateway, hint, Some(&cookie));
+        assert!(value(&query_of(&answer), "code").is_some(), "{hint}");
+    }
+}
+
+#[test]
+fn a_hint_naming_another_account_asks_for_its_password() {
+    let (gateway, _) = setup();
+    let (code, cookie) = code_after_sign_in(&gateway, "mail");
+    exchange(&gateway, &code);
+    for cookie in [None, Some(cookie.as_str())] {
+        let page = hinted(&gateway, "bo.tanaka@quillfeather.org", cookie).text();
+        assert_eq!(
+            (
+                page.contains(r#"name="password""#),
+                page.contains(r#"value="bo.tanaka""#),
+            ),
+            (true, true),
+            "{cookie:?}"
+        );
+    }
+}
+
+#[test]
+fn a_hint_that_names_no_account_here_changes_nothing() {
+    let (gateway, _) = setup();
+    let (code, cookie) = code_after_sign_in(&gateway, "mail");
+    exchange(&gateway, &code);
+    for hint in ["", "ana.rivas@lanternworks.net", "not%20a%20name"] {
+        let continued = hinted(&gateway, hint, Some(&cookie));
+        let page = hinted(&gateway, hint, None).text();
+        assert_eq!(
+            (
+                value(&query_of(&continued), "code").is_some(),
+                page.contains(r#"name="name""#),
+                page.contains(r#"value="""#),
+            ),
+            (true, true, true),
+            "{hint}"
+        );
+    }
+}
+
 #[test]
 fn choosing_the_account_adds_no_page_to_sign_in_or_consent() {
     let (gateway, _) = setup();

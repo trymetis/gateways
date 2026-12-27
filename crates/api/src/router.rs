@@ -4,7 +4,7 @@ use axum::Router;
 use axum::extract::{DefaultBodyLimit, FromRef, MatchedPath, Request, State};
 use axum::middleware::{self, Next};
 use axum::response::Response;
-use axum::routing::{get, patch, post, put};
+use axum::routing::{delete, get, patch, post, put};
 use metis_gateway_contract::account::MAX_AVATAR_BYTES;
 use metis_gateway_contract::calendar::Calendar;
 use metis_gateway_contract::contacts::Contacts;
@@ -209,6 +209,7 @@ fn drive_routes() -> Router<DriveState> {
         )
         .route("/v2/drive/folders", post(drive::create_folder))
         .route("/v2/drive/uploads", post(drive::start_upload))
+        .route("/v2/drive/uploads/{id}", delete(drive::cancel_upload))
         .route("/v2/drive/uploads/{id}/parts/{n}", put(drive::put_part))
         .route(
             "/v2/drive/uploads/{id}/complete",

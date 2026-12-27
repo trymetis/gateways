@@ -1,10 +1,10 @@
 use metis_gateway_macros::DebugCustom;
 use std::fmt;
+use std::num::NonZeroU16;
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use ed25519_dalek::SigningKey;
-use jiff::SignedDuration;
 use metis_gateway_contract::address::Domain;
 use metis_gateway_contract::oauth::TokenHash;
 use metis_gateway_contract::web::GatewayUrl;
@@ -98,6 +98,19 @@ fn thumbprint(public: &[u8; 32]) -> String {
     URL_SAFE_NO_PAD.encode(Sha256::digest(canonical.as_bytes()))
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct EmptyTrashDays {
+    pub mail: Option<NonZeroU16>,
+    pub drive: Option<NonZeroU16>,
+}
+
+impl EmptyTrashDays {
+    #[must_use]
+    pub const fn is_set(self) -> bool {
+        self.mail.is_some() || self.drive.is_some()
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Settings {
     pub gateway: &'static str,
@@ -108,7 +121,7 @@ pub struct Settings {
     pub token_key: TokenKey,
     pub signing_keys: SigningKeys,
     pub max_body_bytes: usize,
-    pub trash_lifetime: Option<SignedDuration>,
+    pub empty_trash_days: EmptyTrashDays,
 }
 
 impl Settings {

@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use metis_gateway_api::{
-    Gateway, Settings, SettingsError, SigningKeys, TokenKey, build_router, sweep,
+    EmptyTrashDays, Gateway, Settings, SettingsError, SigningKeys, TokenKey, build_router, sweep,
 };
 use metis_gateway_config::{SettingError, exactly_one};
 use metis_gateway_contract::backend::Chain;
@@ -19,9 +19,9 @@ use metis_gateway_contract::oauth::TokenHash;
 use metis_gateway_contract::platform::Platform;
 use metis_gateway_db::{Component, MigrateError, Sql};
 use metis_gateway_stores::{
-    AsciiSlugger, DriveSettings, DriveStoreError, LocalAccounts, LogSettings, SharedSettings,
-    SharedSettingsError, StoredCalendar, StoredChanges, StoredContacts, StoredDrive, StoredMail,
-    StoredOAuth, StoredSubscriptions,
+    AsciiSlugger, DriveSettings, DriveStoreError, LocalAccounts, LogSettings, MailSettings,
+    SharedSettings, SharedSettingsError, StoredCalendar, StoredChanges, StoredContacts,
+    StoredDrive, StoredMail, StoredOAuth, StoredSubscriptions,
 };
 use tokio::net::TcpListener;
 use tracing::level_filters::LevelFilter;
@@ -120,10 +120,14 @@ async fn tidy(gateway: Arc<Gateway>) {
 async fn run(vars: HashMap<String, String>) -> Result<(), StartError> {
     let shared = SharedSettings::from_vars(&vars)?;
     let own = ResendSettings::from_vars(&vars)?;
+    let mail = MailSettings::from_vars(&vars)?;
     let drive = DriveSettings::from_vars(&vars)?;
     let policy = shared.policy()?;
     let settings = Settings {
-        trash_lifetime: shared.trash_lifetime(),
+        empty_trash_days: EmptyTrashDays {
+            mail: mail.empty_trash_days,
+            drive: drive.empty_trash_days,
+        },
         gateway: "resend",
         version: env!("CARGO_PKG_VERSION"),
         domain: shared.domain,
@@ -180,7 +184,7 @@ async fn run(vars: HashMap<String, String>) -> Result<(), StartError> {
     let every = Duration::try_from(own.poll_every.0).unwrap_or(Duration::from_secs(300));
     tracing::info!(seconds = every.as_secs(), "the catch-up poll is running");
     tokio::spawn(inbound.clone().poll(every));
-    if gateway.settings.trash_lifetime.is_some() {
+    if gateway.settings.empty_trash_days.is_set() {
         tracing::info!("old trash and spam are deleted once a day");
         tokio::spawn(tidy(gateway.clone()));
     }

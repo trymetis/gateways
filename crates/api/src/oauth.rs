@@ -50,6 +50,7 @@ pub struct AuthorizeParams {
     state: Option<String>,
     scope: Option<String>,
     prompt: Option<String>,
+    login_hint: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize, ToSchema)]
@@ -74,6 +75,7 @@ impl AuthorizeForm {
             state: self.state.clone(),
             scope: self.scope.clone(),
             prompt: None,
+            login_hint: None,
         }
     }
 }
@@ -262,6 +264,31 @@ async fn signed_in(gateway: &Gateway, jar: &CookieJar) -> Result<Option<AccountI
         .map(|sign_in| sign_in.account))
 }
 
+fn hinted(gateway: &Gateway, hint: Option<&str>) -> Option<AccountName> {
+    let hint = hint?.trim().to_ascii_lowercase();
+    let name = match hint.rsplit_once('@') {
+        Some((name, domain)) => gateway
+            .settings
+            .domain
+            .as_str()
+            .eq_ignore_ascii_case(domain)
+            .then_some(name)?,
+        None => hint.as_str(),
+    };
+    name.parse().ok()
+}
+
+async fn is_named(
+    gateway: &Gateway,
+    account: &AccountId,
+    name: Option<&AccountName>,
+) -> Result<bool, ApiError> {
+    let Some(name) = name else {
+        return Ok(true);
+    };
+    Ok(gateway.accounts.profile(account).await?.identity.name == *name)
+}
+
 fn sign_in_cookie(value: &str) -> Cookie<'static> {
     let written = format!(
         "{SIGN_IN_COOKIE}={value}; Max-Age={}; Path=/; HttpOnly; Secure; SameSite=Lax",
@@ -420,12 +447,27 @@ async fn continue_as(
     ))
 }
 
+async fn answer(
+    gateway: &Gateway,
+    jar: &CookieJar,
+    request: Authorize,
+    hint: Option<AccountName>,
+) -> Result<Response, ApiError> {
+    if let Some(account) = signed_in(gateway, jar).await?
+        && is_named(gateway, &account, hint.as_ref()).await?
+    {
+        return continue_as(gateway, request, account).await;
+    }
+    let name = hint.as_ref().map_or("", AccountName::as_str);
+    Ok(sign_in_page(gateway, &request, None, None, name))
+}
+
 #[utoipa::path(
     get,
     path = "/oauth/authorize",
     params(AuthorizeParams),
     responses(
-        (status = 200, description = "The sign-in, account or consent page; prompt=select_account shows the account page where the gateway would otherwise continue as the signed-in account", content_type = "text/html"),
+        (status = 200, description = "The sign-in, account or consent page; prompt=select_account shows the account page where the gateway would otherwise continue as the signed-in account, and login_hint, an address or name, fills in the sign-in page unless that account is signed in", content_type = "text/html"),
         (status = 303, description = "Back to the client with a code or an error"),
         (status = 400, description = "The client or its redirect address is refused", content_type = "text/html"),
     ),
@@ -440,16 +482,10 @@ pub async fn authorize(
         Ok(request) => request,
         Err(refusal) => return refusal.into_response(),
     };
-    let account = match signed_in(&gateway, &jar).await {
-        Ok(account) => account,
-        Err(error) => return Refusal::Failed(error).into_response(),
-    };
-    match account {
-        Some(account) => continue_as(&gateway, request, account)
-            .await
-            .unwrap_or_else(|error| Refusal::Failed(error).into_response()),
-        None => sign_in_page(&gateway, &request, None, None, ""),
-    }
+    let hint = hinted(&gateway, params.login_hint.as_deref());
+    answer(&gateway, &jar, request, hint)
+        .await
+        .unwrap_or_else(|error| Refusal::Failed(error).into_response())
 }
 
 #[utoipa::path(

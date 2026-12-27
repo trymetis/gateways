@@ -7,13 +7,17 @@ use metis_gateway_contract::page::Limit;
 
 use super::*;
 use crate::fakes::{Fakes, at, gateway, id};
+use crate::settings::EmptyTrashDays;
 
 const RAW: &[u8] = b"From: odile@lanternworks.net\r\nSubject: Kiln schedule\r\n\r\nNoon.\r\n";
 
-fn keeping(days: Option<i64>) -> (Arc<Gateway>, Fakes) {
+fn keeping(mail: Option<u16>, drive: Option<u16>) -> (Arc<Gateway>, Fakes) {
     let (gateway, fakes) = gateway();
     let mut gateway = Arc::into_inner(gateway).unwrap();
-    gateway.settings.trash_lifetime = days.map(|days| SignedDuration::from_hours(24 * days));
+    gateway.settings.empty_trash_days = EmptyTrashDays {
+        mail: mail.map(|days| days.try_into().unwrap()),
+        drive: drive.map(|days| days.try_into().unwrap()),
+    };
     (Arc::new(gateway), fakes)
 }
 
@@ -43,7 +47,7 @@ fn fill(fakes: &Fakes, account: &AccountId) {
 
 #[test]
 fn only_what_was_put_away_longer_ago_than_the_setting_is_deleted() {
-    let (gateway, fakes) = keeping(Some(30));
+    let (gateway, fakes) = keeping(Some(30), None);
     let ana = fakes.accounts.add("ana.rivas", None, None);
     fill(&fakes, &ana);
     block_on(sweep(&gateway)).unwrap();
@@ -68,12 +72,12 @@ fn only_what_was_put_away_longer_ago_than_the_setting_is_deleted() {
 
 #[test]
 fn a_drives_old_trash_is_deleted_too() {
-    for (days, left) in [(1, 1), (0, 0)] {
-        let (gateway, fakes) = keeping(Some(days));
+    for (hours, left) in [(24, 1), (25, 0)] {
+        let (gateway, fakes) = keeping(None, Some(1));
         let ana = fakes.accounts.add("ana.rivas", None, None);
         let kiln = block_on(fakes.drive.create_folder(&ana, None, id("Kiln"))).unwrap();
         block_on(fakes.drive.trash(&ana, &kiln.id)).unwrap();
-        fakes.platform.advance(SignedDuration::from_secs(1));
+        fakes.platform.advance(SignedDuration::from_hours(hours));
         block_on(sweep(&gateway)).unwrap();
         let trash = block_on(fakes.drive.trashed(&ana, None, Limit::default())).unwrap();
         assert_eq!(trash.items.len(), left);
@@ -81,15 +85,49 @@ fn a_drives_old_trash_is_deleted_too() {
 }
 
 #[test]
+fn an_upload_left_unfinished_as_long_is_cancelled() {
+    let mut left = Vec::new();
+    for days in [Some(30), None] {
+        let (gateway, fakes) = keeping(Some(1), days);
+        let ana = fakes.accounts.add("ana.rivas", None, None);
+        for (upload, started) in [
+            ("upload-1", "2026-02-02T11:59:59Z"),
+            ("upload-2", "2026-02-02T12:00:00Z"),
+        ] {
+            fakes.drive.begin(&ana, upload, at(started));
+        }
+        block_on(sweep(&gateway)).unwrap();
+        left.push(fakes.drive.unfinished());
+    }
+    assert_eq!(left, [vec!["upload-2"], vec!["upload-1", "upload-2"]]);
+}
+
+#[test]
 fn nothing_is_deleted_without_the_setting_or_for_a_deleted_account() {
-    let (off, unset) = keeping(None);
+    let (off, unset) = keeping(None, None);
     let ana = unset.accounts.add("ana.rivas", None, None);
     fill(&unset, &ana);
     block_on(sweep(&off)).unwrap();
-    let (on, set) = keeping(Some(30));
+    let (on, set) = keeping(Some(30), None);
     let bo = set.accounts.add("bo.tanaka", None, None);
     fill(&set, &bo);
     set.accounts.mark_deleted(&bo);
     block_on(sweep(&on)).unwrap();
     assert_eq!((unset.mail.count(&ana), set.mail.count(&bo)), (5, 5));
+}
+
+#[test]
+fn mail_and_the_drive_each_keep_their_own_days() {
+    let mut left = Vec::new();
+    for (mail, drive) in [(Some(1), None), (None, Some(1)), (Some(60), Some(1))] {
+        let (gateway, fakes) = keeping(mail, drive);
+        let ana = fakes.accounts.add("ana.rivas", None, None);
+        put(&fakes, &ana, Folder::Trash, "2026-02-01T12:00:00Z");
+        fakes
+            .drive
+            .begin(&ana, "upload-1", at("2026-02-01T12:00:00Z"));
+        block_on(sweep(&gateway)).unwrap();
+        left.push((fakes.mail.count(&ana), fakes.drive.unfinished().len()));
+    }
+    assert_eq!(left, [(0, 1), (1, 0), (1, 0)]);
 }

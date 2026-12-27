@@ -1,3 +1,6 @@
+use std::num::NonZeroU16;
+use std::sync::Arc;
+
 use futures_executor::block_on;
 use metis_gateway_contract::calendar::{Calendar, CalendarLink};
 use serde_json::json;
@@ -7,8 +10,9 @@ use crate::fakes::{
     ACCOUNT_TOKEN, ADMIN_KEY, CLIENT_TOKEN, call, client, gateway, json_request, signed_in_account,
 };
 use crate::openapi::ApiDoc;
+use crate::settings::EmptyTrashDays;
 
-const ROUTES: [(&str, &str); 111] = [
+const ROUTES: [(&str, &str); 112] = [
     ("get", "/v2/health"),
     ("get", "/v2/capabilities"),
     ("get", "/.well-known/oauth-authorization-server"),
@@ -80,6 +84,7 @@ const ROUTES: [(&str, &str); 111] = [
     ("delete", "/v2/drive/trash"),
     ("post", "/v2/drive/folders"),
     ("post", "/v2/drive/uploads"),
+    ("delete", "/v2/drive/uploads/{id}"),
     ("put", "/v2/drive/uploads/{id}/parts/{n}"),
     ("post", "/v2/drive/uploads/{id}/complete"),
     ("post", "/v2/drive/search"),
@@ -237,7 +242,7 @@ fn every_resource_route_refuses_a_request_without_a_token() {
             answers.len(),
             answers.iter().filter(|(_, status)| *status != 401).count()
         ),
-        (74, 0),
+        (75, 0),
         "{answers:?}"
     );
 }
@@ -318,16 +323,42 @@ fn health_is_public_and_reveals_nothing() {
 }
 
 #[test]
-fn capabilities_answer_a_client_token_with_the_domain_and_resources() {
+fn capabilities_answer_a_client_token_with_what_the_gateway_serves() {
     let (gateway, fakes) = gateway();
     signed_in_account(&fakes);
-    let answer = call(
-        &gateway,
-        json_request("GET", "/v2/capabilities", Some(CLIENT_TOKEN), None),
-    );
+    let mut gateway = Arc::into_inner(gateway).unwrap();
+    let mut answers = Vec::new();
+    for (mail, drive) in [(None, NonZeroU16::new(90)), (NonZeroU16::new(45), None)] {
+        gateway.settings.empty_trash_days = EmptyTrashDays { mail, drive };
+        let shared = Arc::new(gateway);
+        let request = json_request("GET", "/v2/capabilities", Some(CLIENT_TOKEN), None);
+        answers.push(call(&shared, request).json());
+        gateway = Arc::into_inner(shared).unwrap();
+        gateway.drive = None;
+        gateway.contacts = None;
+    }
     assert_eq!(
-        answer.json(),
-        json!({"domain": "quillfeather.org", "resources": ["mail", "drive", "calendar", "contacts"]})
+        answers,
+        [
+            json!({
+                "domain": "quillfeather.org",
+                "resources": {
+                    "mail": { "emptyTrashDays": null },
+                    "drive": { "emptyTrashDays": 90 },
+                    "calendar": {},
+                    "contacts": {},
+                },
+            }),
+            json!({
+                "domain": "quillfeather.org",
+                "resources": {
+                    "mail": { "emptyTrashDays": 45 },
+                    "drive": null,
+                    "calendar": {},
+                    "contacts": null,
+                },
+            }),
+        ]
     );
 }
 

@@ -10,8 +10,8 @@ use std::sync::{Arc, OnceLock};
 use axum::body::Body;
 use bytes::Bytes;
 use metis_gateway_api::{
-    Gateway, Incoming, Settings, SettingsError, SigningKeys, TokenKey, Verdict, build_router,
-    ingest, sweep,
+    EmptyTrashDays, Gateway, Incoming, Settings, SettingsError, SigningKeys, TokenKey, Verdict,
+    build_router, ingest, sweep,
 };
 use metis_gateway_blob::BlobStore;
 use metis_gateway_blob_r2::{R2Blobs, R2Error, R2Signer};
@@ -24,7 +24,7 @@ use metis_gateway_contract::platform::Platform;
 use metis_gateway_db::{Component, MigrateError, Sql};
 use metis_gateway_db_d1::D1;
 use metis_gateway_stores::{
-    AsciiSlugger, DriveSettings, DriveStoreError, LocalAccounts, LogSettings, Policy,
+    AsciiSlugger, DriveSettings, DriveStoreError, LocalAccounts, LogSettings, MailSettings, Policy,
     SharedSettings, SharedSettingsError, StoredCalendar, StoredChanges, StoredContacts,
     StoredDrive, StoredMail, StoredOAuth, StoredSubscriptions,
 };
@@ -94,6 +94,7 @@ fn vars(env: &Env) -> HashMap<String, String> {
     SharedSettings::names()
         .into_iter()
         .chain(LogSettings::names())
+        .chain(MailSettings::names())
         .chain(DriveSettings::names())
         .chain(R2Settings::names())
         .filter_map(|name| {
@@ -106,10 +107,15 @@ fn vars(env: &Env) -> HashMap<String, String> {
 
 fn read(vars: &HashMap<String, String>) -> Result<Config, StartError> {
     let shared = SharedSettings::from_vars(vars)?;
+    let mail = MailSettings::from_vars(vars)?;
+    let drive = DriveSettings::from_vars(vars)?;
     let policy = shared.policy()?;
     Ok(Config {
         settings: Settings {
-            trash_lifetime: shared.trash_lifetime(),
+            empty_trash_days: EmptyTrashDays {
+                mail: mail.empty_trash_days,
+                drive: drive.empty_trash_days,
+            },
             gateway: "cloudflare",
             version: env!("CARGO_PKG_VERSION"),
             domain: shared.domain,
@@ -120,7 +126,7 @@ fn read(vars: &HashMap<String, String>) -> Result<Config, StartError> {
             max_body_bytes: shared.max_body_bytes.unwrap_or(DEFAULT_MAX_BODY_BYTES),
         },
         policy,
-        drive: DriveSettings::from_vars(vars)?,
+        drive,
         signer: R2Settings::from_vars(vars)?.signer()?,
     })
 }

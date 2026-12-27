@@ -217,6 +217,26 @@ pub async fn copy_entry(
 
 #[utoipa::path(
     delete,
+    path = "/v2/drive/uploads/{id}",
+    params(("id" = String, Path, description = "The upload's id")),
+    responses(
+        (status = 204, description = "The upload is cancelled, its links stop working and what was sent is deleted"),
+        (status = 404, description = "No upload has that id, or it was completed", body = ErrorBody),
+    ),
+    security(("account" = [])),
+    tag = "drive"
+)]
+pub async fn cancel_upload(
+    State(store): State<Arc<dyn Drive>>,
+    Account(account): Account,
+    Segments(id): Segments<UploadId>,
+) -> Result<StatusCode, ApiError> {
+    store.cancel_upload(&account, &id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[utoipa::path(
+    delete,
     path = "/v2/drive/entries/{id}",
     params(("id" = String, Path, description = "The entry's id")),
     responses(

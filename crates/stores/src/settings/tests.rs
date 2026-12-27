@@ -189,7 +189,6 @@ fn the_shared_names_are_the_gateway_variables_in_field_order() {
             "GATEWAY_SIGN_IN_FIRST_WAIT_SECONDS",
             "GATEWAY_SIGN_IN_LONGEST_WAIT_SECONDS",
             "GATEWAY_LINK_LIFETIME_SECONDS",
-            "GATEWAY_EMPTY_TRASH_DAYS",
         ]
     );
 }
@@ -211,6 +210,7 @@ fn an_unset_drive_leaves_the_transfer_to_the_store() {
             max_bytes: None,
             part_size: 16_777_216,
             link_lifetime: Seconds(SignedDuration::from_secs(3600)),
+            empty_trash_days: None,
         }
     );
 }
@@ -223,6 +223,7 @@ fn the_drive_settings_can_be_set() {
             ("DRIVE_MAX_BYTES", "5368709120"),
             ("DRIVE_PART_BYTES", "8388608"),
             ("DRIVE_LINK_SECONDS", "600"),
+            ("DRIVE_EMPTY_TRASH_DAYS", "90"),
         ])
         .unwrap(),
         DriveSettings {
@@ -230,6 +231,7 @@ fn the_drive_settings_can_be_set() {
             max_bytes: Some(5_368_709_120),
             part_size: 8_388_608,
             link_lifetime: Seconds(SignedDuration::from_secs(600)),
+            empty_trash_days: NonZeroU16::new(90),
         }
     );
 }
@@ -257,13 +259,21 @@ fn the_log_level_is_info_until_gateway_log_level_names_another() {
 
 #[test]
 fn trash_is_kept_unless_a_number_of_days_is_set() {
-    let lifetime = |value: &str| {
-        read(&[("GATEWAY_EMPTY_TRASH_DAYS", value)]).map(|shared| shared.trash_lifetime())
+    let days = |mail: &str, drive: &str| {
+        let vars = vars(&[
+            ("MAIL_EMPTY_TRASH_DAYS", mail),
+            ("DRIVE_EMPTY_TRASH_DAYS", drive),
+        ]);
+        let mail = MailSettings::from_vars(&vars)?.empty_trash_days;
+        let drive = DriveSettings::from_vars(&vars)?.empty_trash_days;
+        Ok::<_, SettingError>((mail, drive))
     };
-    assert_eq!(read(&[]).unwrap().trash_lifetime(), None);
+    assert_eq!(days("", "").unwrap(), (None, None));
     assert_eq!(
-        lifetime("30").unwrap(),
-        Some(SignedDuration::from_hours(720))
+        days("30", "90").unwrap(),
+        (NonZeroU16::new(30), NonZeroU16::new(90))
     );
-    assert!(lifetime("0").is_err() && lifetime("soon").is_err());
+    for wrong in ["0", "soon"] {
+        assert!(days(wrong, "").is_err() && days("", wrong).is_err());
+    }
 }

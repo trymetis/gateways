@@ -5,7 +5,7 @@ use async_trait::async_trait;
 use jiff::Timestamp;
 use metis_gateway_contract::backend::{BackendError, Chain};
 use metis_gateway_contract::body::Body;
-use metis_gateway_contract::drive::{CompletedPart, RequestHeader};
+use metis_gateway_contract::drive::CompletedPart;
 use metis_gateway_contract::id::AccountId;
 
 const MAIL: &str = "mail";
@@ -131,15 +131,8 @@ pub struct Stored {
     pub size: u64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Presigned {
-    pub url: String,
-    pub headers: Vec<RequestHeader>,
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Limits {
-    pub max_single: u64,
     pub min_part: u64,
     pub max_parts: u32,
 }
@@ -207,13 +200,6 @@ pub trait BlobStore: Send + Sync {
         expires_at: Timestamp,
         now: Timestamp,
     ) -> Result<String, BlobError>;
-    fn presign_put(
-        &self,
-        key: &BlobKey,
-        size: u64,
-        expires_at: Timestamp,
-        now: Timestamp,
-    ) -> Result<Presigned, BlobError>;
     fn presign_part(
         &self,
         key: &BlobKey,

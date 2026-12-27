@@ -20,6 +20,7 @@ The traits these views serve are in [architecture.md](architecture.md), and the 
 - **A query.** A view takes a statement from its driver's dialect, binds the arguments in order, and maps the rows to `contract` types by position.
 - **A write is one atomic `batch`; there are no interactive transactions**, because D1 has none. A race is settled inside the batch, by a constraint or an `UPDATE … WHERE`.
   - A refresh inserts the new tokens only where its own mark on the old token stands, so of two racing refreshes one rotates and the other answers the pair already stored.
+  - Completing an upload holds its row and stores the file only while that row is there, so an upload cancelled at the same moment never leaves a file without its bytes. Trashing a folder ends the uploads into it, and frees the bytes of only those that did not complete meanwhile.
   - A new password sets a fresh credential stamp only when the link or code is valid, and every later statement runs only where that stamp is, so all of it happens or none.
 - **A page** starts strictly after its cursor, which is the last row's sort key and `seq`.
 - **A thread** is found by its key. Two messages that arrive together each start one, so the batch then moves its message to the thread of the first other message with that key; on Postgres it first locks the account's row, so the second batch sees the first.

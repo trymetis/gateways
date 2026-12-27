@@ -31,7 +31,7 @@ pub struct FileRef {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnfinishedUpload {
     pub blob_key: String,
-    pub parts_id: Option<String>,
+    pub parts_id: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -62,7 +62,7 @@ pub struct StoredUpload {
     pub blob_key: String,
     pub part_size: u64,
     pub part_count: u32,
-    pub parts_id: Option<String>,
+    pub parts_id: String,
     pub created_at: Timestamp,
 }
 
@@ -79,9 +79,6 @@ fn complete(
     parts: &[CompletedPart],
     recorded: &HashMap<u32, String>,
 ) -> bool {
-    if upload.parts_id.is_none() {
-        return parts.is_empty();
-    }
     let mut numbers: Vec<u32> = parts.iter().map(|part| part.number).collect();
     numbers.sort_unstable();
     numbers.iter().copied().eq(1..=upload.part_count)
@@ -171,7 +168,7 @@ const fn new_folder(
 fn unfinished(row: &Row) -> Result<UnfinishedUpload, DatabaseError> {
     Ok(UnfinishedUpload {
         blob_key: row.text(0)?,
-        parts_id: row.optional_text(1)?,
+        parts_id: row.text(1)?,
     })
 }
 
@@ -621,6 +618,29 @@ impl SqlDrive<'_> {
         Ok(Origin { folder, path })
     }
 
+    pub async fn without_file(
+        &self,
+        account: &AccountId,
+        mut uploads: Vec<UnfinishedUpload>,
+    ) -> Result<Vec<UnfinishedUpload>, DriveError> {
+        let keys: Vec<&str> = uploads
+            .iter()
+            .map(|upload| upload.blob_key.as_str())
+            .collect();
+        let completed = self
+            .sql
+            .query(
+                self.sql.statements().drive.stored_keys,
+                vec![Value::from(account.as_str()), Value::from(json_list(&keys))],
+            )
+            .await?
+            .iter()
+            .map(|row| row.text(0))
+            .collect::<Result<HashSet<_>, _>>()?;
+        uploads.retain(|upload| !completed.contains(&upload.blob_key));
+        Ok(uploads)
+    }
+
     pub async fn trash(
         &self,
         account: &AccountId,
@@ -653,7 +673,7 @@ impl SqlDrive<'_> {
             .await?
             .iter()
             .map(unfinished)
-            .collect::<Result<_, _>>()?;
+            .collect::<Result<Vec<_>, _>>()?;
         let changed = self
             .sql
             .batch(vec![
@@ -680,6 +700,7 @@ impl SqlDrive<'_> {
                 ),
             ])
             .await?;
+        let uploads = self.without_file(account, uploads).await?;
         if !one(&changed, 1) {
             return Ok((self.get(account, id).await?, uploads));
         }
@@ -905,7 +926,7 @@ impl SqlDrive<'_> {
                     Value::from(count(upload.size)?),
                     Value::from(upload.media_type.as_str()),
                     Value::from(upload.blob_key.as_str()),
-                    Value::from(upload.parts_id.as_deref()),
+                    Value::from(upload.parts_id.as_str()),
                     Value::from(count(upload.part_size)?),
                     Value::from(upload.part_count),
                     Value::from(upload.created_at),
@@ -939,7 +960,7 @@ impl SqlDrive<'_> {
             part_count: u32::try_from(row.integer(7)?)
                 .map_err(|_| DatabaseError::Stored("a part count"))?,
             created_at: row.timestamp(8)?,
-            parts_id: row.optional_text(9)?,
+            parts_id: row.text(9)?,
         })
     }
 
@@ -1021,7 +1042,11 @@ impl SqlDrive<'_> {
                 modified_at: file.now,
                 trashed_at: None,
             };
-            let mut batch = Vec::new();
+            let held = vec![
+                Value::from(account.as_str()),
+                Value::from(upload_id.as_str()),
+            ];
+            let mut batch = vec![Statement::new(statements.hold_upload, held)];
             if file.limit.is_some() {
                 batch.push(Statement::new(
                     statements.hold_account,
@@ -1040,6 +1065,7 @@ impl SqlDrive<'_> {
                             file.limit
                                 .map(|limit| i64::try_from(limit).unwrap_or(i64::MAX)),
                         ),
+                        Value::from(upload_id.as_str()),
                     ],
                 ),
                 Statement::new(
@@ -1064,6 +1090,45 @@ impl SqlDrive<'_> {
                 Ok(_) => return Ok(created),
             }
         }
+    }
+
+    pub async fn cancel_upload(
+        &self,
+        account: &AccountId,
+        id: &UploadId,
+    ) -> Result<UnfinishedUpload, DriveError> {
+        let upload = self.upload(account, id).await?;
+        let deleted = self
+            .sql
+            .execute(
+                self.sql.statements().drive.delete_upload,
+                vec![Value::from(account.as_str()), Value::from(id.as_str())],
+            )
+            .await?;
+        if deleted == 0 {
+            return Err(DriveError::UploadNotFound);
+        }
+        Ok(UnfinishedUpload {
+            blob_key: upload.blob_key,
+            parts_id: upload.parts_id,
+        })
+    }
+
+    pub async fn uploads_before(
+        &self,
+        account: &AccountId,
+        before: Timestamp,
+    ) -> Result<Vec<UploadId>, DriveError> {
+        Ok(self
+            .sql
+            .query(
+                self.sql.statements().drive.uploads_before,
+                vec![Value::from(account.as_str()), Value::from(before)],
+            )
+            .await?
+            .iter()
+            .map(|row| row.parsed(0))
+            .collect::<Result<_, _>>()?)
     }
 
     pub async fn purge(&self, account: &AccountId) -> Result<Freed, DriveError> {

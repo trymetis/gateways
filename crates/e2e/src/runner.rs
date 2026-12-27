@@ -12,7 +12,6 @@ pub mod setup;
 pub mod subscriptions;
 pub mod view;
 
-use std::path::PathBuf;
 use std::time::Duration;
 
 use jiff::Timestamp;
@@ -25,16 +24,24 @@ use self::http::Api;
 
 #[derive(Debug, Clone)]
 pub struct Options {
-    pub cli: PathBuf,
     pub receiver: Option<receiver::Settings>,
     pub wait: Duration,
 }
 
 #[derive(Debug, Clone)]
 pub struct Target {
+    pub cli: Cli,
     pub url: String,
     pub admin_key: String,
     pub control: Option<String>,
+}
+
+impl Target {
+    #[must_use]
+    pub fn cli(&self) -> Cli {
+        self.cli
+            .with([(cli::URL, &self.url), (cli::ADMIN_KEY, &self.admin_key)])
+    }
 }
 
 async fn prepare(options: &Options, target: &Target) -> Result<Context, Failure> {
@@ -47,8 +54,7 @@ async fn prepare(options: &Options, target: &Target) -> Result<Context, Failure>
         |settings| settings.host.clone(),
     );
     let started = Timestamp::now();
-    let cli = Cli::new(options.cli.clone())
-        .with([(cli::URL, &target.url), (cli::ADMIN_KEY, &target.admin_key)]);
+    let cli = target.cli();
     let world = setup::world(api.clone(), cli, &target.admin_key, &receiver_host).await?;
     let control = match &target.control {
         Some(base) => Some(Control::connect(client, base).await?),

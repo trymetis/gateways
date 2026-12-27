@@ -39,6 +39,7 @@ The gateways are described in [resend.md](resend.md), [ses.md](ses.md) and [clou
 
 - **The admin key and the client are answered once, by the run that creates the gateway**, because it keeps only their hashes. When that run fails after the deployment it answers `unfinished`: another `add` finishes it, and `rotate admin-key` gives a new key.
 - **A download is checked against the sha256 GitHub publishes for it**, and one without it is refused.
+- **`status` names a newer release when GitHub has one.** When GitHub does not answer within 5 seconds it says so on standard error and shows the rest.
 - **`set` refuses a value the gateway would not start with**, by reading the settings through `stores`' own structs with the change made.
 - **`set`, `rotate` and `status` first take the gateway whose settings are in the environment**, then look on every account whose keys are set, Cloudflare before AWS.
 - **A DNS record is added unless one like it stands.** A second SPF record, or an MX record beside another provider's, is answered with `added` false for a person to settle.

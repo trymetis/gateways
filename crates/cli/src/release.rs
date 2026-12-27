@@ -112,6 +112,11 @@ impl Release {
         })
     }
 
+    pub fn newer_than(self, running: &str) -> Option<Version> {
+        let running: Version = running.parse().ok()?;
+        (self.version > running).then_some(self.version)
+    }
+
     pub async fn download(&self, file: &str) -> Result<Vec<u8>, ReleaseError> {
         let incomplete = || ReleaseError::Incomplete {
             tag: self.tag.clone(),

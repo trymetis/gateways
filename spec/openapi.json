@@ -7,7 +7,7 @@
       "name": "AGPL-3.0-or-later",
       "identifier": "AGPL-3.0-or-later"
     },
-    "version": "2.0.0-rc.2"
+    "version": "2.0.0-rc.3"
   },
   "paths": {
     "/.well-known/jwks.json": {
@@ -244,11 +244,19 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "login_hint",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
           "200": {
-            "description": "The sign-in, account or consent page; prompt=select_account shows the account page where the gateway would otherwise continue as the signed-in account",
+            "description": "The sign-in, account or consent page; prompt=select_account shows the account page where the gateway would otherwise continue as the signed-in account, and login_hint, an address or name, fills in the sign-in page unless that account is signed in",
             "content": {
               "text/html": {}
             }
@@ -2377,7 +2385,7 @@
         "operationId": "capabilities",
         "responses": {
           "200": {
-            "description": "The domain and the resources served",
+            "description": "The domain and what each resource offers, null for one that is not served; emptyTrashDays is null when nothing is deleted by itself",
             "content": {
               "application/json": {
                 "schema": {
@@ -3759,6 +3767,45 @@
           },
           "413": {
             "description": "The drive has no room for the file",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "account": []
+          }
+        ]
+      }
+    },
+    "/v2/drive/uploads/{id}": {
+      "delete": {
+        "tags": [
+          "drive"
+        ],
+        "operationId": "cancel_upload",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The upload's id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The upload is cancelled, its links stop working and what was sent is deleted"
+          },
+          "404": {
+            "description": "No upload has that id, or it was completed",
             "content": {
               "application/json": {
                 "schema": {
@@ -5425,6 +5472,9 @@
           }
         }
       },
+      "CalendarCapabilities": {
+        "type": "object"
+      },
       "CalendarLinkView": {
         "type": "object",
         "required": [
@@ -5495,10 +5545,7 @@
             "type": "string"
           },
           "resources": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/Resource"
-            }
+            "$ref": "#/components/schemas/ResourceCapabilities"
           }
         }
       },
@@ -5738,8 +5785,8 @@
               "string",
               "null"
             ],
-            "format": "date",
-            "default": null
+            "default": null,
+            "pattern": "^(\\d{4}|-)-\\d{2}-\\d{2}$"
           },
           "department": {
             "type": [
@@ -5864,6 +5911,9 @@
             }
           }
         ]
+      },
+      "ContactsCapabilities": {
+        "type": "object"
       },
       "CopyRequest": {
         "type": "object",
@@ -6141,6 +6191,22 @@
         "properties": {
           "id": {
             "type": "string"
+          }
+        }
+      },
+      "DriveCapabilities": {
+        "type": "object",
+        "required": [
+          "emptyTrashDays"
+        ],
+        "properties": {
+          "emptyTrashDays": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 1
           }
         }
       },
@@ -6964,6 +7030,22 @@
             "items": {
               "type": "string"
             }
+          }
+        }
+      },
+      "MailCapabilities": {
+        "type": "object",
+        "required": [
+          "emptyTrashDays"
+        ],
+        "properties": {
+          "emptyTrashDays": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 1
           }
         }
       },
@@ -7799,21 +7881,6 @@
           "tentative"
         ]
       },
-      "RequestHeader": {
-        "type": "object",
-        "required": [
-          "name",
-          "value"
-        ],
-        "properties": {
-          "name": {
-            "type": "string"
-          },
-          "value": {
-            "type": "string"
-          }
-        }
-      },
       "Resource": {
         "type": "string",
         "enum": [
@@ -7822,6 +7889,57 @@
           "calendar",
           "contacts"
         ]
+      },
+      "ResourceCapabilities": {
+        "type": "object",
+        "required": [
+          "mail",
+          "drive",
+          "calendar",
+          "contacts"
+        ],
+        "properties": {
+          "calendar": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CalendarCapabilities"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "contacts": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ContactsCapabilities"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "drive": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DriveCapabilities"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "mail": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MailCapabilities"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
       },
       "RespondRequest": {
         "type": "object",
@@ -8282,36 +8400,6 @@
       },
       "UploadTarget": {
         "oneOf": [
-          {
-            "type": "object",
-            "required": [
-              "url",
-              "headers",
-              "expiresAt",
-              "kind"
-            ],
-            "properties": {
-              "expiresAt": {
-                "type": "string",
-                "format": "date-time"
-              },
-              "headers": {
-                "type": "array",
-                "items": {
-                  "$ref": "#/components/schemas/RequestHeader"
-                }
-              },
-              "kind": {
-                "type": "string",
-                "enum": [
-                  "single"
-                ]
-              },
-              "url": {
-                "type": "string"
-              }
-            }
-          },
           {
             "type": "object",
             "required": [

@@ -1,10 +1,11 @@
 use std::net::SocketAddr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
 
 use clap::{Args, Parser, Subcommand};
 use metis_gateway_e2e::runner::check::{Failure, Outcome, Report};
+use metis_gateway_e2e::runner::cli::Cli;
 use metis_gateway_e2e::runner::receiver::Settings;
 use metis_gateway_e2e::runner::{self, Options, Target};
 use metis_gateway_e2e::stack::{cloudflare, released, resend, ses, test};
@@ -88,7 +89,7 @@ struct Shared {
 }
 
 impl Shared {
-    fn options(self) -> Options {
+    fn options(self) -> (PathBuf, Options) {
         let receiver = self.receiver_listen.map(|listen| Settings {
             listen,
             port: self.receiver_port.unwrap_or_else(|| listen.port()),
@@ -96,11 +97,11 @@ impl Shared {
             cert: self.receiver_cert,
             key: self.receiver_key,
         });
-        Options {
-            cli: self.cli,
+        let options = Options {
             receiver,
             wait: Duration::from_secs(self.wait_seconds),
-        }
+        };
+        (self.cli, options)
     }
 }
 
@@ -110,14 +111,20 @@ impl Built {
     }
 }
 
-async fn run(gateway: Gateway, options: &Options, report: &mut Report) -> Result<(), Failure> {
+async fn run(
+    gateway: Gateway,
+    cli: &Path,
+    options: &Options,
+    report: &mut Report,
+) -> Result<(), Failure> {
     match gateway {
-        Gateway::Test(built) => test::run(&built.path("test"), options, report).await,
-        Gateway::Resend(built) => resend::run(&built.path("resend"), options, report).await,
-        Gateway::Ses(built) => ses::run(&built.path("ses"), options, report).await,
-        Gateway::Cloudflare => cloudflare::run(options, report).await,
+        Gateway::Test(built) => test::run(&built.path("test"), cli, options, report).await,
+        Gateway::Resend(built) => resend::run(&built.path("resend"), cli, options, report).await,
+        Gateway::Ses(built) => ses::run(&built.path("ses"), cli, options, report).await,
+        Gateway::Cloudflare => cloudflare::run(cli, options, report).await,
         Gateway::Running(running) => {
             let target = Target {
+                cli: Cli::new(cli.to_owned()),
                 url: running.url,
                 admin_key: running.admin_key,
                 control: running.control,
@@ -136,10 +143,10 @@ async fn main() -> ExitCode {
         )
         .init();
     let arguments = Arguments::parse();
-    let options = arguments.shared.options();
+    let (cli, options) = arguments.shared.options();
     let mut report = Report::default();
     let ended = tokio::select! {
-        ended = run(arguments.gateway, &options, &mut report) => ended,
+        ended = run(arguments.gateway, &cli, &options, &mut report) => ended,
         _ = tokio::signal::ctrl_c() => Err(Failure::new("it was interrupted")),
     };
     if let Err(failure) = ended {

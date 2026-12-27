@@ -16,6 +16,7 @@ fn card(run: &str, organization: &str) -> Value {
         "phones": [{ "value": "+44 20 7946 0412", "label": "studio", "primary": true }],
         "organization": organization,
         "department": "Glaze lab",
+        "birthday": "--05-14",
         "notes": "Prefers deliveries before ten.",
     })
 }
@@ -35,6 +36,11 @@ async fn cards(context: &Context) -> Result<(), Failure> {
         "the stored department",
         &view::string(&created, "/department")?,
         &"Glaze lab".to_owned(),
+    )?;
+    equal(
+        "the stored birthday",
+        &view::string(&created, "/birthday")?,
+        &"--05-14".to_owned(),
     )?;
     let path = format!("/v2/contacts/cards/{id}");
     let fetched = ana.api.get(&path).await?.expect(StatusCode::OK)?;

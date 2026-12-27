@@ -13,7 +13,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use metis_gateway_api::{
-    Gateway, SPEC_VERSION, Settings, SettingsError, SigningKeys, TokenKey, build_router, sweep,
+    EmptyTrashDays, Gateway, SPEC_VERSION, Settings, SettingsError, SigningKeys, TokenKey,
+    build_router, sweep,
 };
 use metis_gateway_blob_local::LocalBlobs;
 use metis_gateway_config::SettingError;
@@ -24,9 +25,9 @@ use metis_gateway_db::{Component, MigrateError, Sql};
 use metis_gateway_db_sqlite::{SqliteDatabase, SqliteError};
 use metis_gateway_hasher_argon2::Argon2Hasher;
 use metis_gateway_stores::{
-    AsciiSlugger, DriveSettings, DriveStoreError, LocalAccounts, LogSettings, SharedSettings,
-    SharedSettingsError, StoredCalendar, StoredChanges, StoredContacts, StoredDrive, StoredMail,
-    StoredOAuth, StoredSubscriptions,
+    AsciiSlugger, DriveSettings, DriveStoreError, LocalAccounts, LogSettings, MailSettings,
+    SharedSettings, SharedSettingsError, StoredCalendar, StoredChanges, StoredContacts,
+    StoredDrive, StoredMail, StoredOAuth, StoredSubscriptions,
 };
 use tokio::net::TcpListener;
 use tracing::level_filters::LevelFilter;
@@ -98,10 +99,14 @@ async fn assemble(
     post: Post,
 ) -> Result<Arc<Gateway>, StartError> {
     let shared = SharedSettings::from_vars(vars)?;
+    let mail = MailSettings::from_vars(vars)?;
     let drive = DriveSettings::from_vars(vars)?;
     let policy = shared.policy()?;
     let settings = Settings {
-        trash_lifetime: shared.trash_lifetime(),
+        empty_trash_days: EmptyTrashDays {
+            mail: mail.empty_trash_days,
+            drive: drive.empty_trash_days,
+        },
         gateway: "test",
         version: SPEC_VERSION,
         domain: shared.domain,
@@ -188,7 +193,7 @@ async fn run(vars: HashMap<String, String>) -> Result<(), StartError> {
     let (post, parcels) = Post::new();
     let gateway = assemble(&vars, &folder.0, post.clone()).await?;
     tokio::spawn(post.clone().run(Arc::clone(&gateway), parcels));
-    if gateway.settings.trash_lifetime.is_some() {
+    if gateway.settings.empty_trash_days.is_set() {
         tokio::spawn(tidy(Arc::clone(&gateway)));
     }
     let listener = TcpListener::bind(own.listen)

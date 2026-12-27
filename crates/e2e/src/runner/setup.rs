@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use reqwest::redirect::Policy;
 use reqwest::{Client, StatusCode, Url};
 use serde::Deserialize;
@@ -8,6 +10,7 @@ use super::cli::{self, Cli};
 use super::http::Api;
 use super::view;
 
+const RESOURCES: [&str; 4] = ["mail", "drive", "calendar", "contacts"];
 const CONSENT_FIELD: &str = "name=\"consent\" value=\"";
 pub const PASSWORD: &str = "tidepool-lantern-kiln-0417";
 
@@ -21,7 +24,7 @@ pub struct Token {
 #[derive(Debug, Clone, Deserialize)]
 struct Capabilities {
     domain: String,
-    resources: Vec<String>,
+    resources: BTreeMap<String, Option<Value>>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -281,9 +284,14 @@ pub async fn world(
         .await?
         .expect(StatusCode::OK)?
         .json()?;
+    let resources: Vec<String> = RESOURCES
+        .into_iter()
+        .filter(|name| matches!(capabilities.resources.get(*name), Some(Some(_))))
+        .map(str::to_owned)
+        .collect();
     tracing::info!(
         domain = %capabilities.domain,
-        resources = ?capabilities.resources,
+        ?resources,
         "the gateway's capabilities"
     );
     let mut world = World {
@@ -293,7 +301,7 @@ pub async fn world(
         client,
         client_api,
         domain: capabilities.domain,
-        resources: capabilities.resources,
+        resources,
         accounts: Vec::new(),
         run,
     };

@@ -5,8 +5,7 @@ use async_trait::async_trait;
 use futures_util::TryStreamExt;
 use jiff::Timestamp;
 use metis_gateway_blob::{
-    BlobError, BlobKey, BlobStore, Limits, PartsId, Presigned, Stored, lifetime, ordered,
-    part_number,
+    BlobError, BlobKey, BlobStore, Limits, PartsId, Stored, lifetime, ordered, part_number,
 };
 use metis_gateway_contract::backend::{BackendError, Chain};
 use metis_gateway_contract::body::{Body, BodyError};
@@ -19,7 +18,6 @@ use url::Url;
 
 const SIGNED_FOR: Duration = Duration::from_mins(15);
 const DELETE_BATCH: usize = 1000;
-const GIB: u64 = 1024 * 1024 * 1024;
 const MIB: u64 = 1024 * 1024;
 
 #[derive(Debug, thiserror::Error)]
@@ -141,7 +139,6 @@ impl BlobStore for S3Blobs {
 
     fn limits(&self) -> Limits {
         Limits {
-            max_single: 5 * GIB,
             min_part: 5 * MIB,
             max_parts: 10_000,
         }
@@ -302,23 +299,6 @@ impl BlobStore for S3Blobs {
             .get_object(Some(&self.credentials), key.as_str())
             .sign_with_time(lifetime(expires_at, now)?, &now)
             .into())
-    }
-
-    fn presign_put(
-        &self,
-        key: &BlobKey,
-        _size: u64,
-        expires_at: Timestamp,
-        now: Timestamp,
-    ) -> Result<Presigned, BlobError> {
-        let url = self
-            .bucket
-            .put_object(Some(&self.credentials), key.as_str())
-            .sign_with_time(lifetime(expires_at, now)?, &now);
-        Ok(Presigned {
-            url: url.into(),
-            headers: Vec::new(),
-        })
     }
 
     fn presign_part(

@@ -48,7 +48,7 @@ CREATE TABLE drive_uploads (
     size BIGINT NOT NULL,
     media_type TEXT NOT NULL,
     blob_key TEXT NOT NULL,
-    parts_id TEXT,
+    parts_id TEXT NOT NULL,
     part_size BIGINT NOT NULL,
     part_count BIGINT NOT NULL,
     created_at BIGINT NOT NULL,

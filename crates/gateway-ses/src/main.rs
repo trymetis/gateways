@@ -11,16 +11,18 @@ use std::sync::Arc;
 
 use aws_config::BehaviorVersion;
 use lambda_runtime::service_fn;
-use metis_gateway_api::{Gateway, Settings, SettingsError, SigningKeys, TokenKey, build_router};
+use metis_gateway_api::{
+    EmptyTrashDays, Gateway, Settings, SettingsError, SigningKeys, TokenKey, build_router,
+};
 use metis_gateway_config::{SettingError, exactly_one};
 use metis_gateway_contract::backend::Chain;
 use metis_gateway_contract::oauth::TokenHash;
 use metis_gateway_contract::platform::Platform;
 use metis_gateway_db::{Component, MigrateError, Sql};
 use metis_gateway_stores::{
-    AsciiSlugger, DriveSettings, DriveStoreError, LocalAccounts, LogSettings, SharedSettings,
-    SharedSettingsError, StoredCalendar, StoredChanges, StoredContacts, StoredDrive, StoredMail,
-    StoredOAuth, StoredSubscriptions,
+    AsciiSlugger, DriveSettings, DriveStoreError, LocalAccounts, LogSettings, MailSettings,
+    SharedSettings, SharedSettingsError, StoredCalendar, StoredChanges, StoredContacts,
+    StoredDrive, StoredMail, StoredOAuth, StoredSubscriptions,
 };
 use tracing::level_filters::LevelFilter;
 
@@ -84,10 +86,14 @@ enum StartError {
 async fn run(vars: HashMap<String, String>) -> Result<(), StartError> {
     let shared = SharedSettings::from_vars(&vars)?;
     let own = SesSettings::from_vars(&vars)?;
+    let mail = MailSettings::from_vars(&vars)?;
     let drive = DriveSettings::from_vars(&vars)?;
     let policy = shared.policy()?;
     let settings = Settings {
-        trash_lifetime: shared.trash_lifetime(),
+        empty_trash_days: EmptyTrashDays {
+            mail: mail.empty_trash_days,
+            drive: drive.empty_trash_days,
+        },
         gateway: "ses",
         version: env!("CARGO_PKG_VERSION"),
         domain: shared.domain,
