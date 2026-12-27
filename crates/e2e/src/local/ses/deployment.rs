@@ -1,15 +1,19 @@
 use std::error::Error;
+use std::time::Duration;
 
 use aws_config::SdkConfig;
 use aws_sdk_route53::types::{
     Change, ChangeAction, ChangeBatch, ResourceRecord, ResourceRecordSet, RrType,
 };
+use aws_sdk_ses::types::{IdentityVerificationAttributes, VerificationStatus};
 use aws_sdk_sesv2::types::{FeatureStatus, VdmAttributes};
 use metis_gateway_contract::backend::BackendError;
 use serde::Deserialize;
 
 const SIGNING_RECORD: &str = "CNAME";
 const CNAME_TTL: i64 = 300;
+const VERIFIED_ATTEMPTS: usize = 240;
+const VERIFIED_PAUSE: Duration = Duration::from_millis(250);
 const CONFIGURATION_SET: &str = "SES_CONFIGURATION_SET";
 
 #[derive(Debug, thiserror::Error)]
@@ -22,6 +26,8 @@ pub enum DeploymentError {
     },
     #[error("the deployment lacks {0}")]
     Missing(&'static str),
+    #[error("Floci did not verify {0}")]
+    Unverified(String),
 }
 
 fn aws<E: Error + Send + Sync + 'static>(step: &'static str) -> impl FnOnce(E) -> DeploymentError {
@@ -155,6 +161,26 @@ pub async fn publish(
         .await
         .map_err(aws("publish the DKIM records"))?;
     Ok(())
+}
+
+pub async fn verified(config: &SdkConfig, domain: &str) -> Result<(), DeploymentError> {
+    let ses = aws_sdk_ses::Client::new(config);
+    for _ in 0..VERIFIED_ATTEMPTS {
+        let identities = ses
+            .get_identity_verification_attributes()
+            .identities(domain)
+            .send()
+            .await
+            .map_err(aws("read the domain's identity"))?;
+        let identity = identities.verification_attributes().get(domain);
+        if identity.map(IdentityVerificationAttributes::verification_status)
+            == Some(&VerificationStatus::Success)
+        {
+            return Ok(());
+        }
+        tokio::time::sleep(VERIFIED_PAUSE).await;
+    }
+    Err(DeploymentError::Unverified(domain.to_owned()))
 }
 
 pub async fn read_tags_of_sends(config: &SdkConfig) -> Result<(), DeploymentError> {

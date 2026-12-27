@@ -311,6 +311,7 @@ async fn aws_config(settings: &Settings) -> SdkConfig {
 pub async fn start(settings: Settings) -> Result<String, LocalError> {
     let config = aws_config(&settings).await;
     deployment::publish(&config, &settings.domain, &settings.records).await?;
+    deployment::verified(&config, &settings.domain).await?;
     deployment::read_tags_of_sends(&config).await?;
     let deployment = Deployment::read(&config, &settings.domain).await?;
     let local = Local {

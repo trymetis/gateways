@@ -55,7 +55,7 @@ The gateways are described in [resend.md](resend.md), [ses.md](ses.md) and [clou
 - **The command finds the build under test as a release on GitHub**, served by `local/github.rs` through `HTTPS_PROXY`, because the command has no option for another address. Its certificate is made for one run, and only the command trusts it.
 - **The release is version 9.9.9**, so the image it names never stands in for a published one.
 - **Resend's stand-in follows Resend's OpenAPI spec.** It starts with no domain and no webhook, so mail moves only once the command has set both up.
-- **SES's stand-in reads from Floci what the command set up**, the receipt rule and the topic, and does what Floci does not: publish the DKIM records, deliver mail, give looped mail SES's Message-ID and report deliveries.
+- **SES's stand-in reads from Floci what the command set up**, the receipt rule and the topic, and does what Floci does not: publish the DKIM records and wait until they verify the domain, deliver mail, give looped mail SES's Message-ID and report deliveries.
 - **Cloudflare's stand-in reads sends from wrangler's Local Explorer** and their attachments from the files wrangler saves.
 
 ### The test gateway
