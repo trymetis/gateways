@@ -56,6 +56,8 @@ fn build(image: &str, binary: &Path, folder: &Path) -> Result<(), Failure> {
     std::fs::create_dir_all(&built).map_err(failed("the image has no folder"))?;
     std::fs::copy(binary, built.join("metis-gateway-resend"))
         .map_err(failed("the gateway's build is not there"))?;
+    std::fs::copy("NOTICE", context.join("dist/THIRD_PARTY_LICENSES.txt"))
+        .map_err(failed("the image has no licences"))?;
     finish(
         "building the image",
         Command::new("docker")

@@ -20,7 +20,7 @@ const ANY_HASH: &str = "00000000000000000000000000000000000000000000000000000000
 pub enum ChangeError {
     #[error("a setting is given as NAME=VALUE")]
     Shape,
-    #[error("{0} is not a setting of a gateway")]
+    #[error("no setting of a gateway is named {0}")]
     Unknown(String),
     #[error("{0} is kept by `add` and `rotate`")]
     Managed(String),

@@ -25,9 +25,9 @@ pub enum CliError {
     NoAddress,
     #[error(transparent)]
     Api(#[from] ApiError),
-    #[error("{} cannot be read", .0.display())]
+    #[error("the file {} cannot be read", .0.display())]
     File(PathBuf, #[source] std::io::Error),
-    #[error("{} cannot be used as a picture", .0.display())]
+    #[error("the file {} cannot be used as a picture", .0.display())]
     Avatar(PathBuf, #[source] AvatarFileError),
     #[error("nothing was changed, because this needs a yes; add --yes to give it: {0}")]
     Unconfirmed(String),
@@ -51,7 +51,7 @@ pub enum CliError {
     Bundle(#[from] BundleError),
     #[error(transparent)]
     Change(#[from] ChangeError),
-    #[error("{0} is not on the gateway's domain")]
+    #[error("the address {0} is not on the gateway's domain")]
     ForeignAddress(EmailAddress),
     #[error("no key can be made")]
     Random(#[from] getrandom::Error),

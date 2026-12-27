@@ -1,6 +1,7 @@
 use reqwest::StatusCode;
 
 use super::*;
+use crate::setting::Change;
 
 #[test]
 fn an_error_reads_as_a_sentence_and_keeps_a_settings_name() {
@@ -34,5 +35,28 @@ fn a_refusal_carries_its_code_and_the_gateways_words() {
     assert_eq!(
         refused.json(),
         json!({ "code": "conflict", "message": "The name is taken." })
+    );
+}
+
+#[test]
+fn a_name_keeps_its_letters_wherever_it_stands() {
+    let gone = std::io::Error::from(std::io::ErrorKind::NotFound);
+    let unrecognised = ApiError::Unrecognised("https://post.kilnworks.test/".to_owned());
+    let unknown = "kiln_limit=5".parse::<Change>().unwrap_err();
+    assert_eq!(
+        [
+            CliError::from(unrecognised).text(),
+            CliError::File("kiln.png".into(), gone).text(),
+            CliError::Avatar("kiln.txt".into(), AvatarFileError::Unrecognised).text(),
+            CliError::ForeignAddress("ana@lanternworks.net".parse().unwrap()).text(),
+            CliError::from(unknown).text(),
+        ],
+        [
+            "The address https://post.kilnworks.test/ did not answer as a gateway does.",
+            "The file kiln.png cannot be read: entity not found.",
+            "The file kiln.txt cannot be used as a picture: it is not a PNG, JPEG, WebP, GIF, BMP, TIFF or ICO image.",
+            "The address ana@lanternworks.net is not on the gateway's domain.",
+            "No setting of a gateway is named kiln_limit.",
+        ]
     );
 }

@@ -76,6 +76,9 @@ jobs:
       - name: Package the spec
         run: .github/scripts/spec-package.sh files
 
+      - name: List the licences of what the test gateway holds
+        run: .github/scripts/licenses.sh gateway-test files/THIRD_PARTY_LICENSES.txt
+
       - name: Create the release
         env:
           PRERELEASE: ${{ contains(github.ref_name, '-rc.') }}

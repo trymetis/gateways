@@ -28,7 +28,7 @@ pub enum ApiError {
     Refused { status: StatusCode, message: String },
     #[error("the gateway at {0} did not start answering")]
     NotStarted(String),
-    #[error("{0} did not answer as a gateway does")]
+    #[error("the address {0} did not answer as a gateway does")]
     Unrecognised(String),
 }
 

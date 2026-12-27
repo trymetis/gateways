@@ -33,7 +33,7 @@ fn a_name_no_gateway_reads_is_refused() {
             refusal("DRIVE_MAX_BYTES"),
         ],
         [
-            "DRIVE_MAX_BITES is not a setting of a gateway",
+            "no setting of a gateway is named DRIVE_MAX_BITES",
             "GATEWAY_TOKEN_KEY is kept by `add` and `rotate`",
             "a setting is given as NAME=VALUE",
         ]

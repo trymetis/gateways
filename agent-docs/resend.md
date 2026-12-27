@@ -29,7 +29,7 @@ How a gateway is assembled is in [architecture.md](architecture.md), its storage
 - **The Message-ID is the idempotency key**, so a send repeated within Resend's 24 hours delivers once.
 - **An invitation's calendar part goes as a typed attachment**, because the API has no field for a part beside the text.
 - **A message whose `Authentication-Results` says `dmarc=fail` goes to Spam**, because the SDK's received email carries no verdict of its own.
-- **The image holds a prebuilt static binary and compiles nothing**, so one build makes both architectures without emulation; a local build puts the binary in `dist/<amd64|arm64>/` first.
+- **The image holds a prebuilt static binary and compiles nothing**, so one build makes both architectures without emulation; a local build puts the binary in `dist/<amd64|arm64>/` and the licences in `dist/` first.
   - `/data` belongs to the nonroot user only under BuildKit, which creates `WORKDIR` as the active user; the legacy builder makes it root's.
 
 ## Deliberate limits

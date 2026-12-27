@@ -93,6 +93,7 @@ The `/v2` contract is in [contract.md](contract.md), storage in [db.md](db.md), 
 - **Pushing `cli-v<version>` does the same for the command** (`.github/workflows/cli.yml`), against the test gateway. Each build starts on the system it is for before it is released.
   - Run by hand, the workflow builds for every system and releases nothing.
   - The Windows build carries the C runtime, so it starts on a machine without Microsoft's redistributable.
+- **Every release, and the image, carries `THIRD_PARTY_LICENSES.txt`** (`.github/scripts/licenses.sh`): `NOTICE`, then the licence of every library in the graph, as `about.toml` accepts them. A crate that packages no licence text gets the standard one, without its author's name.
 - **Publishing a `gateway-resend` release pushes its images** (`.github/workflows/images.yml`), built from the release's own binaries, so nothing reaches GHCR before the release is public.
 
 ## Deliberate limits

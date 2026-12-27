@@ -26,6 +26,7 @@ The commands to run and the dependency rules are in [AGENTS.md](../AGENTS.md).
 - **The comment gate is written twice**, as `rg` in AGENTS.md and as `grep` in `.github/workflows/ci.yml`. A change to the allowed prefixes changes both.
 - **CI builds with `CARGO_PROFILE_DEV_DEBUG: line-tables-only`**, because full debug info in every test program fills the runner's disk.
 - **`deny.toml` works out licences for the targets in `[graph]` only**, so a licence another platform pulls in never counts. `allow` holds only licences the graph holds, each compatible with AGPL-3.0-or-later.
+  - `about.toml` accepts the same licences for the list a release carries, so a licence added to one is added to both.
   - An advisory with no upgrade is an `ignore` entry whose `reason` names the crates that pull it in, and goes with the upgrade that clears it.
 
 ## Deliberate limits

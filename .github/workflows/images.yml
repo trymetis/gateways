@@ -22,7 +22,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Fetch the binaries
+      - name: Fetch the binaries and their licences
         env:
           GH_TOKEN: ${{ github.token }}
           COMBINATION: ${{ matrix.db }}-${{ matrix.blob }}
@@ -32,6 +32,7 @@ jobs:
             gh release download "$TAG" -p "metis-gateway-resend-${pair%%:*}-$COMBINATION.tar.gz" -O - \
               | tar -xz -C "dist/${pair#*:}"
           done
+          gh release download "$TAG" -p THIRD_PARTY_LICENSES.txt -D dist
 
       - name: Image name
         id: image
