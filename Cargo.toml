@@ -57,6 +57,7 @@ url = "2.5.9"
 utoipa = { version = "6.0.0", features = ["config", "jiff_0_2"] }
 uuid = { version = "1.29.3", default-features = false }
 worker = "0.10.0"
+zip = { version = "9.10.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

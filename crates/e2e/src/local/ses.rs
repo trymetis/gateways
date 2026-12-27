@@ -3,8 +3,6 @@ mod mailbox;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::error::Error;
-use std::net::SocketAddr;
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -20,10 +18,10 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use metis_gateway_contract::backend::{BackendError, Chain};
 use reqwest::Client;
-use tokio::net::TcpListener;
 use tokio::sync::Mutex;
 
-use self::deployment::{Added, Deployment, DeploymentError};
+pub use self::deployment::DnsRecord;
+use self::deployment::{Deployment, DeploymentError};
 use self::mailbox::{Captured, Mailbox};
 use super::mime;
 use crate::control::{self, Accepted, Event, EventKind, Features, Inbound, Verdict};
@@ -35,14 +33,10 @@ const ACCESS_KEY: &str = "test";
 
 #[derive(Debug, thiserror::Error)]
 pub enum LocalError {
-    #[error("what `metis-gateway add` answered cannot be read from {0}: {1}")]
-    Added(PathBuf, #[source] std::io::Error),
     #[error(transparent)]
     Deployment(#[from] DeploymentError),
-    #[error("{0} cannot be bound: {1}")]
-    Bind(SocketAddr, #[source] std::io::Error),
-    #[error("the control API stopped: {0}")]
-    Serve(#[source] std::io::Error),
+    #[error("the control API cannot listen")]
+    Listen(#[from] std::io::Error),
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -86,8 +80,7 @@ pub struct Settings {
     pub floci_url: String,
     pub region: String,
     pub domain: String,
-    pub added: PathBuf,
-    pub control_listen: SocketAddr,
+    pub records: Vec<DnsRecord>,
 }
 
 #[derive(Debug, Clone)]
@@ -315,12 +308,9 @@ async fn aws_config(settings: &Settings) -> SdkConfig {
         .await
 }
 
-pub async fn run(settings: Settings) -> Result<(), LocalError> {
-    let unread = |error| LocalError::Added(settings.added.clone(), error);
-    let added = tokio::fs::read(&settings.added).await.map_err(unread)?;
-    let added: Added = serde_json::from_slice(&added).map_err(|error| unread(error.into()))?;
+pub async fn start(settings: Settings) -> Result<String, LocalError> {
     let config = aws_config(&settings).await;
-    deployment::publish(&config, &settings.domain, &added.dns).await?;
+    deployment::publish(&config, &settings.domain, &settings.records).await?;
     deployment::read_tags_of_sends(&config).await?;
     let deployment = Deployment::read(&config, &settings.domain).await?;
     let local = Local {
@@ -339,11 +329,7 @@ pub async fn run(settings: Settings) -> Result<(), LocalError> {
         .route("/inbound/{id}/redeliver", post(redeliver))
         .route("/sent/{id}/events", post(event))
         .with_state(local);
-    let listener = TcpListener::bind(settings.control_listen)
-        .await
-        .map_err(|error| LocalError::Bind(settings.control_listen, error))?;
-    tracing::info!(control = %settings.control_listen, "the SES local is listening");
-    axum::serve(listener, router)
-        .await
-        .map_err(LocalError::Serve)
+    let (listener, url) = super::listen().await?;
+    super::serve(listener, router);
+    Ok(url)
 }

@@ -1,6 +1,7 @@
 use std::fmt::Write;
+use std::io;
 use std::net::{Ipv4Addr, SocketAddr};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use axum::extract::State;
@@ -10,67 +11,77 @@ use axum_server::Handle;
 use axum_server::tls_rustls::RustlsConfig;
 use bytes::Bytes;
 use metis_gateway_contract::backend::Chain;
+use rcgen::CertifiedKey;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, copy_bidirectional};
 use tokio::net::{TcpListener, TcpStream};
 
-pub const HOST: &str = "api.github.com";
+const HOST: &str = "api.github.com";
 const DOWNLOAD: &str = "/release";
 
 #[derive(Debug, thiserror::Error)]
 pub enum LocalError {
-    #[error("the release's file {0} cannot be read")]
-    File(PathBuf, #[source] std::io::Error),
-    #[error("the certificate cannot be read")]
-    Certificate(#[source] std::io::Error),
+    #[error("no certificate can be made")]
+    Certificate(#[from] rcgen::Error),
     #[error("the release cannot be served")]
-    Serve(#[source] std::io::Error),
-    #[error("{0} cannot be bound")]
-    Bind(SocketAddr, #[source] std::io::Error),
+    Serve(#[from] io::Error),
 }
 
 #[derive(Debug, Clone)]
-pub struct Settings {
-    pub listen: SocketAddr,
-    pub cert: PathBuf,
-    pub key: PathBuf,
-    pub tag: String,
+pub struct Asset {
     pub name: String,
-    pub file: PathBuf,
+    pub bytes: Bytes,
 }
 
 #[derive(Debug, Clone)]
-struct Release {
-    tag: Arc<str>,
-    name: Arc<str>,
-    file: Bytes,
+pub struct Release {
+    pub tag: String,
+    pub asset: Option<Asset>,
 }
 
-async fn releases(State(release): State<Release>) -> Json<Value> {
-    let digest = Sha256::digest(&release.file)
+#[derive(Debug)]
+pub struct Local {
+    pub proxy: String,
+    pub certificate: PathBuf,
+}
+
+#[must_use]
+pub fn sha256(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
         .iter()
         .fold(String::new(), |mut hex, byte| {
             let _ = write!(hex, "{byte:02x}");
             hex
-        });
+        })
+}
+
+async fn releases(State(release): State<Arc<Release>>) -> Json<Value> {
+    let assets: Vec<Value> = release
+        .asset
+        .iter()
+        .map(|asset| {
+            json!({
+                "name": asset.name,
+                "browser_download_url": format!("https://{HOST}{DOWNLOAD}"),
+                "digest": format!("sha256:{}", sha256(&asset.bytes)),
+            })
+        })
+        .collect();
     Json(json!([{
-        "tag_name": &*release.tag,
+        "tag_name": release.tag,
         "draft": false,
         "prerelease": false,
-        "assets": [{
-            "name": &*release.name,
-            "browser_download_url": format!("https://{HOST}{DOWNLOAD}"),
-            "digest": format!("sha256:{digest}"),
-        }],
+        "assets": assets,
     }]))
 }
 
-async fn download(State(release): State<Release>) -> Bytes {
-    release.file
+async fn download(State(release): State<Arc<Release>>) -> Bytes {
+    let asset = release.asset.as_ref();
+    asset.map_or_else(Bytes::new, |asset| asset.bytes.clone())
 }
 
-async fn tunnel(client: TcpStream, server: SocketAddr) -> std::io::Result<()> {
+async fn tunnel(client: TcpStream, server: SocketAddr) -> io::Result<()> {
     let mut client = BufReader::new(client);
     let mut target = String::new();
     client.read_line(&mut target).await?;
@@ -88,42 +99,39 @@ async fn tunnel(client: TcpStream, server: SocketAddr) -> std::io::Result<()> {
     Ok(())
 }
 
-pub async fn run(settings: Settings) -> Result<(), LocalError> {
-    let file = tokio::fs::read(&settings.file)
-        .await
-        .map_err(|error| LocalError::File(settings.file.clone(), error))?;
-    let release = Release {
-        tag: Arc::from(settings.tag),
-        name: Arc::from(settings.name),
-        file: Bytes::from(file),
-    };
-    let router = Router::new()
-        .route("/repos/trymetis/gateways/releases", get(releases))
-        .route(DOWNLOAD, get(download))
-        .with_state(release);
-    let certificate = RustlsConfig::from_pem_file(&settings.cert, &settings.key)
-        .await
-        .map_err(LocalError::Certificate)?;
-    let handle = Handle::new();
-    let server = axum_server::bind_rustls((Ipv4Addr::LOCALHOST, 0).into(), certificate)
-        .handle(handle.clone())
-        .serve(router.into_make_service());
-    let server = tokio::spawn(server);
-    let Some(address) = handle.listening().await else {
-        return Err(LocalError::Serve(std::io::Error::other(format!(
-            "{server:?}"
-        ))));
-    };
-    let listener = TcpListener::bind(settings.listen)
-        .await
-        .map_err(|error| LocalError::Bind(settings.listen, error))?;
-    tracing::info!(listen = %settings.listen, "the release is served as GitHub's");
-    loop {
-        let (client, _) = listener.accept().await.map_err(LocalError::Serve)?;
+async fn proxy(listener: TcpListener, server: SocketAddr) {
+    while let Ok((client, _)) = listener.accept().await {
         tokio::spawn(async move {
-            if let Err(error) = tunnel(client, address).await {
+            if let Err(error) = tunnel(client, server).await {
                 tracing::warn!(error = %Chain(&error), "a connection ended early");
             }
         });
     }
+}
+
+pub async fn start(release: Release, folder: &Path) -> Result<Local, LocalError> {
+    let CertifiedKey { cert, signing_key } = rcgen::generate_simple_self_signed([HOST.to_owned()])?;
+    let certificate = folder.join("github.crt");
+    tokio::fs::write(&certificate, cert.pem()).await?;
+    let config =
+        RustlsConfig::from_pem(cert.pem().into(), signing_key.serialize_pem().into()).await?;
+    let router = Router::new()
+        .route("/repos/trymetis/gateways/releases", get(releases))
+        .route(DOWNLOAD, get(download))
+        .with_state(Arc::new(release));
+    let handle = Handle::new();
+    let server = tokio::spawn(
+        axum_server::bind_rustls((Ipv4Addr::LOCALHOST, 0).into(), config)
+            .handle(handle.clone())
+            .serve(router.into_make_service()),
+    );
+    let Some(address) = handle.listening().await else {
+        return Err(io::Error::other(format!("{:?}", server.await)).into());
+    };
+    let (listener, url) = super::listen().await?;
+    tokio::spawn(proxy(listener, address));
+    Ok(Local {
+        proxy: url,
+        certificate,
+    })
 }

@@ -25,27 +25,32 @@ use self::http::Api;
 
 #[derive(Debug, Clone)]
 pub struct Options {
-    pub url: String,
-    pub admin_key: String,
     pub cli: PathBuf,
-    pub control: Option<String>,
     pub receiver: Option<receiver::Settings>,
     pub wait: Duration,
 }
 
-async fn prepare(options: &Options) -> Result<Context, Failure> {
+#[derive(Debug, Clone)]
+pub struct Target {
+    pub url: String,
+    pub admin_key: String,
+    pub control: Option<String>,
+}
+
+async fn prepare(options: &Options, target: &Target) -> Result<Context, Failure> {
     let client = Client::builder()
         .build()
         .map_err(|error| Failure::new(format!("the HTTP client cannot be built: {error}")))?;
-    let api = Api::new(client.clone(), &options.url);
+    let api = Api::new(client.clone(), &target.url);
     let receiver_host = options.receiver.as_ref().map_or_else(
         || "hooks.kilnworks.test".to_owned(),
         |settings| settings.host.clone(),
     );
     let started = Timestamp::now();
-    let cli = Cli::new(options.cli.clone(), &options.url, &options.admin_key);
-    let world = setup::world(api.clone(), cli, &options.admin_key, &receiver_host).await?;
-    let control = match &options.control {
+    let cli = Cli::new(options.cli.clone())
+        .with([(cli::URL, &target.url), (cli::ADMIN_KEY, &target.admin_key)]);
+    let world = setup::world(api.clone(), cli, &target.admin_key, &receiver_host).await?;
+    let control = match &target.control {
         Some(base) => Some(Control::connect(client, base).await?),
         None => None,
     };
@@ -62,33 +67,31 @@ async fn prepare(options: &Options) -> Result<Context, Failure> {
     })
 }
 
-pub async fn run(options: &Options) -> Report {
-    let mut report = Report::default();
-    let context = match prepare(options).await {
+pub async fn run(options: &Options, target: &Target, report: &mut Report) {
+    let context = match prepare(options, target).await {
         Ok(context) => context,
         Err(failure) => {
             report.record(
                 "setup: a client, two accounts and their sign-ins",
                 Err(failure),
             );
-            return report;
+            return;
         }
     };
     report.record("setup: a client, two accounts and their sign-ins", Ok(()));
-    accounts::run(&context, &mut report).await;
+    accounts::run(&context, report).await;
     if context.world.serves("mail") {
-        mail::run(&context, &mut report).await;
+        mail::run(&context, report).await;
     }
     if context.world.serves("drive") {
-        drive::run(&context, &mut report).await;
+        drive::run(&context, report).await;
     }
     if context.world.serves("calendar") {
-        calendar::run(&context, &mut report).await;
+        calendar::run(&context, report).await;
     }
     if context.world.serves("contacts") {
-        contacts::run(&context, &mut report).await;
+        contacts::run(&context, report).await;
     }
-    subscriptions::run(&context, &mut report).await;
-    accounts::clean_up(&context, &mut report).await;
-    report
+    subscriptions::run(&context, report).await;
+    accounts::clean_up(&context, report).await;
 }

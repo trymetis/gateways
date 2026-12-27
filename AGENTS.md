@@ -70,20 +70,21 @@ cargo deny check
 | --------------------------------------- | -------------------------------------------------------------------- |
 | [toolchain.md](agent-docs/toolchain.md) | the stable pin, lint allows, formatting, the comment gate, `deny.toml` |
 | [contract.md](agent-docs/contract.md)   | the `/v2` contract: resources, accounts, sign-in, routes, subscriptions, errors, spec |
-| [architecture.md](agent-docs/architecture.md) | the crates, the `Gateway` value, trait objects, the Worker's `Send` rule |
+| [architecture.md](agent-docs/architecture.md) | the crates, how a gateway is assembled, settings, logs, types, pages, releases |
 | [db.md](agent-docs/db.md)               | the `Database` trait, the `Sql*` structs, drivers, migrations        |
 | [resend.md](agent-docs/resend.md)       | the container gateway: build features, settings, sending, webhooks, the poll, the image |
 | [ses.md](agent-docs/ses.md)             | the Lambda gateway: build features, settings, event dispatch, sending, receipt and sending events |
 | [cloudflare.md](agent-docs/cloudflare.md) | the Worker gateway: bindings, settings, per-event assembly, hashing, sending, Email Routing |
 | [cli.md](agent-docs/cli.md)             | the `metis-gateway` command: its commands, secrets, JSON, setting up on Cloudflare, AWS and Resend, and avatars |
-| [e2e.md](agent-docs/e2e.md)             | the end-to-end runner, the test gateway, the locals and their control API, the test CA, the e2e and release workflows |
+| [e2e.md](agent-docs/e2e.md)             | the end-to-end runner, how it starts each gateway, the stand-ins for the providers, the test gateway, the e2e workflow |
 
 ### Writing AGENTS.md and agent-docs
 
 - **AGENTS.md holds what any session may need; the docs hold what the code cannot say** (the why, flows across files, traps, limits, what is unconfirmed or checked by CI only), never a line-by-line description.
 - **Point to code by exact path and symbol** (`crates/<crate>/src/<module>.rs` → `function_name`), and never copy what the code lists (table entries, enum variants, package lists).
 - **Each fact has one home**; other docs link to it.
-- **One rule per bullet, the rule first and in bold, mechanism in sub-bullets; every line under 350 characters.** Every doc has a title, a scope paragraph naming what it covers, what its paths are relative to and the related docs, then `## Code map`, `## Rules`, `## How it works` and `## Deliberate limits`, leaving out an empty one.
+- **One rule per bullet, the rule first and in bold, mechanism in sub-bullets; every line under 350 characters.** Every doc has a title, a scope paragraph naming what it covers, what its paths are relative to and the related docs, then `## Code map`, `## How it works`, `## Rules` and `## Deliberate limits`, leaving out an empty one.
+  - A change is worked into the section it belongs to, rewriting what stands there; a rule is not added to the end of a list.
 - **The voice rules apply to this file, `agent-docs/`, `README.md` and every `NOTE:`.**
   - Present state, with no changelog framing: no "now", "previously", "used to", "no longer", "moved to". History lives in git; removed material is deleted.
   - A decision and its reason are stated once, and facts positively, with no hedging of a factual claim; a negative only guards a real trap or invariant.

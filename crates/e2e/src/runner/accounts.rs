@@ -4,6 +4,7 @@ use reqwest::{Method, StatusCode, Url};
 use serde_json::{Value, json};
 
 use super::check::{Failure, Report, equal, holds};
+use super::cli;
 use super::context::Context;
 use super::http::Body;
 use super::setup::{self, Account};
@@ -578,7 +579,7 @@ async fn other_keys(context: &Context) -> Result<(), Failure> {
             .await?
             .expect(status)?;
     }
-    let refused = world.cli.with_key("mgk_a-key-nobody-has");
+    let refused = world.cli.with([(cli::ADMIN_KEY, "mgk_a-key-nobody-has")]);
     equal(
         "the command's answer to a wrong key",
         &refused.refused(&["status"]).await?,
@@ -733,7 +734,7 @@ async fn client_removed(context: &Context) -> Result<(), Failure> {
     let world = &context.world;
     world
         .cli
-        .run(&["client", "delete", &world.client.id])
+        .run(&["client", "delete", &world.client.id, "--yes"])
         .await?;
     let clients = world.cli.run(&["client", "list"]).await?;
     holds(

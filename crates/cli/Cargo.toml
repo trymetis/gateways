@@ -41,4 +41,4 @@ thiserror.workspace = true
 tokio = { workspace = true, features = ["rt", "macros", "time"] }
 toml = { version = "1.2.3", default-features = false, features = ["parse", "serde", "std"] }
 url.workspace = true
-zip = { version = "9.10.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+zip.workspace = true

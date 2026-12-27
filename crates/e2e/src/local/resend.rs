@@ -3,7 +3,7 @@ mod state;
 mod webhook;
 
 use std::collections::{BTreeMap, HashSet};
-use std::net::SocketAddr;
+use std::io;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -21,7 +21,6 @@ use metis_gateway_contract::backend::Chain;
 use reqwest::Client;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use tokio::net::TcpListener;
 use tokio::sync::Mutex;
 
 use self::state::{Cursor, PageError, ReceivedEmail, SentEmail, State};
@@ -37,14 +36,6 @@ const AUTHENTICATION_RESULTS: &str = "Authentication-Results";
 const RECEIVING_HOST: &str = "inbound-smtp.fake-resend.test";
 const MESSAGE_ID_HOST: &str = "fake-resend.test";
 const DEFAULT_CONTENT_TYPE: &str = "application/octet-stream";
-
-#[derive(Debug, thiserror::Error)]
-pub enum LocalError {
-    #[error("{0} cannot be bound: {1}")]
-    Bind(SocketAddr, #[source] std::io::Error),
-    #[error("a listener stopped: {0}")]
-    Serve(#[source] std::io::Error),
-}
 
 #[derive(Debug, thiserror::Error)]
 enum ApiError {
@@ -86,12 +77,10 @@ impl IntoResponse for ApiError {
     }
 }
 
-#[derive(Debug, Clone)]
-pub struct Settings {
-    pub api_listen: SocketAddr,
-    pub control_listen: SocketAddr,
-    pub public_url: String,
-    pub api_key: String,
+#[derive(Debug)]
+pub struct Local {
+    pub api: String,
+    pub control: String,
 }
 
 #[derive(Debug, Clone)]
@@ -615,30 +604,19 @@ fn control(fake: Fake) -> Router {
         .with_state(fake)
 }
 
-async fn bind(address: SocketAddr) -> Result<TcpListener, LocalError> {
-    TcpListener::bind(address)
-        .await
-        .map_err(|error| LocalError::Bind(address, error))
-}
-
-pub async fn run(settings: Settings) -> Result<(), LocalError> {
+pub async fn start(api_key: &str) -> io::Result<Local> {
+    let (api_listener, api_url) = super::listen().await?;
+    let (control_listener, control_url) = super::listen().await?;
     let fake = Fake {
         state: Arc::new(Mutex::new(State::default())),
         http: Client::new(),
-        api_key: Arc::from(settings.api_key),
-        public_url: Arc::from(settings.public_url.trim_end_matches('/')),
+        api_key: Arc::from(api_key),
+        public_url: Arc::from(api_url.as_str()),
     };
-    let api_listener = bind(settings.api_listen).await?;
-    let control_listener = bind(settings.control_listen).await?;
-    tracing::info!(
-        api = %settings.api_listen,
-        control = %settings.control_listen,
-        "the Resend local is listening"
-    );
-    let api = axum::serve(api_listener, api(fake.clone()));
-    let control = axum::serve(control_listener, control(fake));
-    tokio::try_join!(async { api.await.map_err(LocalError::Serve) }, async {
-        control.await.map_err(LocalError::Serve)
-    })?;
-    Ok(())
+    super::serve(api_listener, api(fake.clone()));
+    super::serve(control_listener, control(fake));
+    Ok(Local {
+        api: api_url,
+        control: control_url,
+    })
 }

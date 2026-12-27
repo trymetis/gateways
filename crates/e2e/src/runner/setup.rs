@@ -4,7 +4,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::check::{Failure, equal, holds};
-use super::cli::Cli;
+use super::cli::{self, Cli};
 use super::http::Api;
 use super::view;
 
@@ -177,7 +177,8 @@ pub async fn authorize(
 
 pub async fn account(world: &World, name: &str, display: &str) -> Result<Account, Failure> {
     let create = ["account", "create", name, "--display-name", display];
-    world.cli.run_with_password(&create, PASSWORD).await?;
+    let cli = world.cli.with([(cli::PASSWORD, PASSWORD)]);
+    cli.run(&create).await?;
     let scope = world.resources.join(" ");
     let token = authorize(&world.api, &world.client, name, PASSWORD, &scope).await?;
     let api = world.api.with_token(&token.access_token);
@@ -221,7 +222,7 @@ pub async fn remove(world: &World, account: &Account) -> Result<(), Failure> {
         .get("/v2/account")
         .await?
         .expect(StatusCode::UNAUTHORIZED)?;
-    world.cli.run(&["account", "purge", name]).await?;
+    world.cli.run(&["account", "purge", name, "--yes"]).await?;
     equal(
         "the purged account in the list",
         &listed(world, name).await?,

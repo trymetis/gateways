@@ -39,11 +39,6 @@ pub struct DnsRecord {
     pub value: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-pub struct Added {
-    pub dns: Vec<DnsRecord>,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Deployment {
     pub function_arn: String,

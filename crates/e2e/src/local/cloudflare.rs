@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ffi::OsStr;
-use std::net::SocketAddr;
+use std::io;
 use std::path::{Path as FilePath, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -15,7 +15,6 @@ use base64::engine::general_purpose::STANDARD;
 use metis_gateway_contract::backend::Chain;
 use reqwest::Client;
 use serde::Deserialize;
-use tokio::net::TcpListener;
 use tokio::sync::Mutex;
 
 use super::mime::{self, MimeError, Outgoing};
@@ -28,14 +27,6 @@ const PAGE_SIZE: &str = "100";
 const POLL: Duration = Duration::from_millis(500);
 const ROUTING_VERIFIER: &str = "mx.cloudflare.net";
 const MESSAGE_ID: &str = "message-id";
-
-#[derive(Debug, thiserror::Error)]
-pub enum LocalError {
-    #[error("{0} cannot be bound: {1}")]
-    Bind(SocketAddr, #[source] std::io::Error),
-    #[error("the control API stopped: {0}")]
-    Serve(#[source] std::io::Error),
-}
 
 #[derive(Debug, thiserror::Error)]
 enum ControlError {
@@ -78,7 +69,6 @@ pub struct Settings {
     pub worker_url: String,
     pub domain: String,
     pub saved: PathBuf,
-    pub control_listen: SocketAddr,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -420,7 +410,7 @@ async fn event() -> ControlError {
     ControlError::NoEvents
 }
 
-pub async fn run(settings: Settings) -> Result<(), LocalError> {
+pub async fn start(settings: Settings) -> io::Result<String> {
     let local = Local {
         http: Client::new(),
         worker_url: Arc::from(settings.worker_url.trim_end_matches('/')),
@@ -436,13 +426,9 @@ pub async fn run(settings: Settings) -> Result<(), LocalError> {
         .route("/inbound/{id}/redeliver", post(redeliver))
         .route("/sent/{id}/events", post(event))
         .with_state(local);
-    let listener = TcpListener::bind(settings.control_listen)
-        .await
-        .map_err(|error| LocalError::Bind(settings.control_listen, error))?;
-    tracing::info!(control = %settings.control_listen, "the Cloudflare local is listening");
-    axum::serve(listener, router)
-        .await
-        .map_err(LocalError::Serve)
+    let (listener, url) = super::listen().await?;
+    super::serve(listener, router);
+    Ok(url)
 }
 
 #[cfg(test)]
