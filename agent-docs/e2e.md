@@ -67,7 +67,7 @@ The gateways are described in [resend.md](resend.md), [ses.md](ses.md) and [clou
 
 ### CI
 
-- **Every push and pull request runs the test gateway.** The others run by hand, on any branch, and for the tag that releases them.
+- **Every push and pull request runs the test gateway.** So does a tag that releases the command. The others run by hand, on any branch, and for the tag that releases them.
 - **SES runs on an arm64 machine**, because the command deploys the arm64 release. Floci ignores the architecture, so another machine tests its own build.
 
 ## Deliberate limits

@@ -86,10 +86,13 @@ The `/v2` contract is in [contract.md](contract.md), storage in [db.md](db.md), 
 
 ### Releases
 
-- **Each gateway is its own release track, versioned by its `Cargo.toml`.** The spec is another track ([contract.md](contract.md)), and the test gateway is released with it. Library crates carry no version, because git dependents pin a commit.
+- **Each gateway and the `metis-gateway` command is its own release track, versioned by its `Cargo.toml`.** The spec is another track ([contract.md](contract.md)), and the test gateway is released with it. Library crates carry no version, because git dependents pin a commit.
 - **Pushing `gateway-<name>-v<version>` builds a draft release** (`.github/workflows/release.yml`) once the tag matches the crate's version and the gateway's e2e run passes. A failed run leaves no release, so the tag can be moved and pushed again.
   - Native binaries are static musl builds, so they run on any Linux, Lambda's older one included.
   - The Worker's archive is a folder of modules nobody has bundled, so whatever deploys it uploads them all.
+- **Pushing `cli-v<version>` does the same for the command** (`.github/workflows/cli.yml`), against the test gateway. Each build starts on the system it is for before it is released.
+  - Run by hand, the workflow builds for every system and releases nothing.
+  - The Windows build carries the C runtime, so it starts on a machine without Microsoft's redistributable.
 - **Publishing a `gateway-resend` release pushes its images** (`.github/workflows/images.yml`), built from the release's own binaries, so nothing reaches GHCR before the release is public.
 
 ## Deliberate limits
