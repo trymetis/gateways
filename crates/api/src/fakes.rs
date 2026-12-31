@@ -26,8 +26,8 @@ use metis_gateway_contract::contacts::{
     Contact, ContactCard, ContactTerm, Contacts, ContactsError, ETag, Group, LookupEmails,
 };
 use metis_gateway_contract::drive::{
-    CompletedPart, DownloadTarget, Drive, DriveError, DriveTerm, Entry, EntryKind, EntryName,
-    EntryUpdate, NewUpload, Quota, RestoredEntry, Transfer, UpdatedEntry, Upload,
+    DownloadTarget, Drive, DriveError, DriveTerm, Entry, EntryKind, EntryName, EntryUpdate,
+    NewUpload, Quota, RestoredEntry, Transfer, UpdatedEntry, Upload,
 };
 use metis_gateway_contract::edit::Edit;
 use metis_gateway_contract::id::{
@@ -2276,6 +2276,7 @@ impl Drive for FakeDrive {
                 created_at: at("2026-03-03T10:00:00Z"),
                 modified_at: at("2026-03-03T10:00:00Z"),
                 trashed_at: None,
+                trashed_from: None,
             };
             entries.push((account.clone(), entry.clone()));
             entry
@@ -2347,7 +2348,7 @@ impl Drive for FakeDrive {
                 .iter_mut()
                 .find(|(owner, found)| owner == account && &found.id == entry)
                 .ok_or(DriveError::NotFound)?;
-            found.parent = None;
+            found.trashed_from = found.parent.take();
             found.trashed_at = Some(at("2026-03-04T12:00:00Z"));
             Ok(found.clone())
         })
@@ -2366,6 +2367,7 @@ impl Drive for FakeDrive {
                 .find(|(owner, found)| owner == account && &found.id == entry)
                 .ok_or(DriveError::NotFound)?;
             found.trashed_at = None;
+            found.trashed_from = None;
             found.parent = Some(folder.id.clone());
             if let Some(name) = place.name {
                 found.name = name;
@@ -2418,7 +2420,7 @@ impl Drive for FakeDrive {
         _upload: &UploadId,
         _number: u32,
         mut body: Body,
-    ) -> Result<CompletedPart, DriveError> {
+    ) -> Result<(), DriveError> {
         while body.next().await.is_some() {}
         Err(DriveError::UploadNotFound)
     }
@@ -2427,7 +2429,6 @@ impl Drive for FakeDrive {
         &self,
         _account: &AccountId,
         _upload: &UploadId,
-        _parts: Vec<CompletedPart>,
     ) -> Result<Entry, DriveError> {
         Err(DriveError::UploadNotFound)
     }

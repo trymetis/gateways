@@ -2,6 +2,7 @@ mod control;
 mod platform;
 mod post;
 mod settings;
+mod storage;
 #[cfg(test)]
 mod test_gateway;
 
@@ -19,6 +20,7 @@ use metis_gateway_api::{
 use metis_gateway_blob_local::LocalBlobs;
 use metis_gateway_config::SettingError;
 use metis_gateway_contract::backend::{BackendError, Chain};
+use metis_gateway_contract::drive::Transfer;
 use metis_gateway_contract::oauth::TokenHash;
 use metis_gateway_contract::platform::Platform;
 use metis_gateway_db::{Component, MigrateError, Sql};
@@ -35,6 +37,7 @@ use tracing::level_filters::LevelFilter;
 use crate::platform::TokioPlatform;
 use crate::post::Post;
 use crate::settings::{TestSettings, with_defaults};
+use crate::storage::LinkedBlobs;
 
 const DEFAULT_MAX_BODY_BYTES: usize = 32 * 1024 * 1024;
 const DAY: Duration = Duration::from_hours(24);
@@ -97,10 +100,14 @@ async fn assemble(
     vars: &HashMap<String, String>,
     folder: &Path,
     post: Post,
-) -> Result<Arc<Gateway>, StartError> {
+) -> Result<(Arc<Gateway>, LinkedBlobs), StartError> {
     let shared = SharedSettings::from_vars(vars)?;
     let mail = MailSettings::from_vars(vars)?;
     let drive = DriveSettings::from_vars(vars)?;
+    let drive = DriveSettings {
+        transfer: drive.transfer.or(Some(Transfer::Relay)),
+        ..drive
+    };
     let policy = shared.policy()?;
     let settings = Settings {
         empty_trash_days: EmptyTrashDays {
@@ -121,9 +128,13 @@ async fn assemble(
         folder.join("gateway.db"),
         READERS,
     )?));
-    let blobs = Arc::new(LocalBlobs::new(folder.join("blobs")));
+    let linked = LinkedBlobs::new(
+        LocalBlobs::new(folder.join("blobs")),
+        settings.public_url.as_str(),
+    );
+    let blobs = Arc::new(linked.clone());
     sql.migrate(&COMPONENTS, platform.now()).await?;
-    Ok(Arc::new(Gateway {
+    let gateway = Arc::new(Gateway {
         settings,
         platform: platform.clone(),
         slugger: Arc::new(AsciiSlugger),
@@ -150,7 +161,8 @@ async fn assemble(
         )?)),
         calendar: Some(Arc::new(StoredCalendar::new(sql.clone(), platform.clone()))),
         contacts: Some(Arc::new(StoredContacts::new(sql, platform))),
-    }))
+    });
+    Ok((gateway, linked))
 }
 
 async fn tidy(gateway: Arc<Gateway>) {
@@ -191,7 +203,7 @@ async fn run(vars: HashMap<String, String>) -> Result<(), StartError> {
     let vars = with_defaults(vars, own.listen).map_err(StartError::Random)?;
     let folder = TemporaryFolder::new()?;
     let (post, parcels) = Post::new();
-    let gateway = assemble(&vars, &folder.0, post.clone()).await?;
+    let (gateway, blobs) = assemble(&vars, &folder.0, post.clone()).await?;
     tokio::spawn(post.clone().run(Arc::clone(&gateway), parcels));
     if gateway.settings.empty_trash_days.is_set() {
         tokio::spawn(tidy(Arc::clone(&gateway)));
@@ -200,7 +212,9 @@ async fn run(vars: HashMap<String, String>) -> Result<(), StartError> {
         .await
         .map_err(StartError::Listen)?;
     tracing::info!(address = %own.listen, url = %gateway.settings.public_url, domain = %gateway.settings.domain, "the test gateway is listening");
-    let router = build_router(Arc::clone(&gateway)).merge(control::router(gateway, post));
+    let router = build_router(Arc::clone(&gateway))
+        .merge(storage::router(blobs))
+        .merge(control::router(gateway, post));
     axum::serve(listener, router)
         .with_graceful_shutdown(shutdown())
         .await

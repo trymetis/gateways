@@ -92,6 +92,8 @@ pub struct Entry {
     pub modified_at: Timestamp,
     #[cfg_attr(feature = "utoipa", schema(required))]
     pub trashed_at: Option<Timestamp>,
+    #[cfg_attr(feature = "utoipa", schema(required))]
+    pub trashed_from: Option<EntryId>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -162,13 +164,6 @@ pub struct Upload {
     pub id: UploadId,
     pub part_size: u64,
     pub target: UploadTarget,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
-pub struct CompletedPart {
-    pub number: u32,
-    pub etag: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -307,12 +302,11 @@ pub trait Drive: Send + Sync {
         upload: &UploadId,
         number: u32,
         body: Body,
-    ) -> Result<CompletedPart, DriveError>;
+    ) -> Result<(), DriveError>;
     async fn complete_upload(
         &self,
         account: &AccountId,
         upload: &UploadId,
-        parts: Vec<CompletedPart>,
     ) -> Result<Entry, DriveError>;
     async fn cancel_upload(&self, account: &AccountId, upload: &UploadId)
     -> Result<(), DriveError>;

@@ -207,6 +207,22 @@ fn a_restore_reads_where_the_entry_should_go() {
 }
 
 #[test]
+fn a_restore_without_a_place_is_asked_with_null_or_no_body() {
+    let (gateway, fakes) = gateway();
+    signed_in_account(&fakes);
+    for body in [None, Some(&Value::Null)] {
+        let logs = folder(&gateway, &Value::Null, "Logs");
+        answer(&gateway, "POST", &format!("/entries/{logs}/trash"), None);
+        let restored = answer(&gateway, "POST", &format!("/entries/{logs}/restore"), body);
+        assert_eq!(
+            (restored.status, &restored.json()["trashedAt"]),
+            (StatusCode::OK, &Value::Null),
+            "{body:?}"
+        );
+    }
+}
+
+#[test]
 fn the_trash_is_listed_and_emptied() {
     let (gateway, fakes) = gateway();
     signed_in_account(&fakes);

@@ -39,6 +39,6 @@ serde_json.workspace = true
 sha2.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["rt", "macros", "time"] }
-toml = { version = "1.2.3", default-features = false, features = ["parse", "serde", "std"] }
+toml.workspace = true
 url.workspace = true
 zip.workspace = true

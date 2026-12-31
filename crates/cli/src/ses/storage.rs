@@ -56,7 +56,6 @@ impl Site {
             .allowed_methods("GET")
             .allowed_methods("PUT")
             .allowed_headers("content-type")
-            .expose_headers("ETag")
             .build()
             .map_err(refused(step))?;
         let rules = CorsConfiguration::builder()

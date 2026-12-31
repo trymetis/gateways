@@ -375,7 +375,6 @@ impl Cloudflare {
                 "methods": ["GET", "PUT"],
                 "headers": ["content-type"],
             },
-            "exposeHeaders": ["ETag"],
         }] });
         self.act(step, self.request(step, Method::PUT, &path)?.json(&rules))
             .await

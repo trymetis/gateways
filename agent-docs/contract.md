@@ -115,7 +115,7 @@ Every route, with its fields and its credential, is in `spec/openapi.json`; this
 
 - **A folder holds a name once.** Creating, renaming, moving or copying onto a taken name answers `409`, while an upload and a restore take the next free name, because refusing would come after all the bytes were sent.
 - **Moving to the trash and deleting for good are two requests**, so repeating one never deletes what was only to be put away.
-  - An entry in the trash still counts as used and downloads, but cannot be changed.
+  - An entry in the trash still counts as used and downloads, but cannot be changed. Its `trashedFrom` is the folder it was in, `null` at the root, and that folder may be deleted by then.
   - A restored entry goes back to its folder wherever that is by then, or to the same path, made again, when the folder is gone.
   - The change log says `deleted` when an entry is trashed and `created` when it is restored, and nothing when it is deleted from the trash.
 - **`DRIVE_EMPTY_TRASH_DAYS` does for the drive what the mail setting does for Trash**, and cancels uploads left unfinished as long.
@@ -123,9 +123,10 @@ Every route, with its fields and its credential, is in `spec/openapi.json`; this
 - **A download or upload is a link the browser uses, or `relay`**, where the app's server moves the bytes with the account's token. The file store decides which.
   - An upload by link is always in parts, a small file in one, because the store ends the links with the upload. A link for a whole file would work until it expires and could replace a completed file.
   - Relayed parts stay under Lambda's 6 MB and the Worker's 100 MB.
-- **An upload ends when it is completed or cancelled, or when its folder is trashed or deleted**, and nothing can be sent to it afterwards. Completing it checks the size that arrived.
+- **An upload ends when it is completed or cancelled, or when its folder is trashed or deleted**, and nothing can be sent to it afterwards.
+  - Completing it takes no list of parts: the gateway asks the file store which ones came by link, and records the relayed ones itself. A missing part or a wrong size answers `409` and leaves the upload open.
 - **An upload past `DRIVE_MAX_BYTES` answers `413` when it starts and again when it completes**, because others may have finished in between; it can complete later, once there is room.
-- **A bucket reached by link needs a CORS rule for the app's address**: `GET` and `PUT`, the header `content-type`, and `ETag` exposed, without which an upload in parts cannot complete. `metis-gateway add --app` sets it, and no gateway checks it.
+- **A bucket reached by link needs a CORS rule for the app's address**: `GET` and `PUT`, and the header `content-type`. `metis-gateway add --app` sets it, and no gateway checks it.
 
 ### Contacts
 

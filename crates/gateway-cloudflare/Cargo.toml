@@ -32,4 +32,5 @@ thiserror.workspace = true
 tower-service = "0.3.3"
 tracing.workspace = true
 tracing-subscriber.workspace = true
+url.workspace = true
 worker = { workspace = true, features = ["http", "axum", "d1"] }

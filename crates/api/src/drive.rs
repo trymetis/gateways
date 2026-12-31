@@ -12,8 +12,7 @@ use jiff::Timestamp;
 use metis_gateway_contract::body::{Body, BodyError};
 use metis_gateway_contract::change::{Change, ItemChange, LocatedKind};
 use metis_gateway_contract::drive::{
-    CompletedPart, DownloadTarget, Drive, DriveTerm, Entry, EntryName, EntryUpdate, NewUpload,
-    Quota, Upload,
+    DownloadTarget, Drive, DriveTerm, Entry, EntryName, EntryUpdate, NewUpload, Quota, Upload,
 };
 use metis_gateway_contract::id::{AccountId, EntryId, UploadId};
 use metis_gateway_contract::page::{Cursor, Limit};
@@ -432,7 +431,7 @@ pub async fn start_upload(
     ),
     request_body(content = Vec<u8>, content_type = "application/octet-stream"),
     responses(
-        (status = 200, description = "The stored part", body = CompletedPart),
+        (status = 204, description = "The part is stored"),
         (status = 400, description = "The part is not the declared size", body = ErrorBody),
         (status = 404, description = "No upload has that id", body = ErrorBody),
         (status = 413, description = "The part is too large", body = ErrorBody),
@@ -447,7 +446,7 @@ pub async fn put_part(
     Segments((id, number)): Segments<(UploadId, u32)>,
     headers: HeaderMap,
     body: HttpBody,
-) -> Result<Json<CompletedPart>, ApiError> {
+) -> Result<StatusCode, ApiError> {
     let limit = u64::try_from(gateway.settings.max_body_bytes).unwrap_or(u64::MAX);
     let declared = headers
         .get(CONTENT_LENGTH)
@@ -483,24 +482,19 @@ pub async fn put_part(
             "the part is larger than the gateway accepts",
         ));
     }
-    Ok(Json(written?))
-}
-
-#[derive(Debug, Deserialize, ToSchema)]
-pub struct CompleteRequest {
-    parts: Vec<CompletedPart>,
+    written?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[utoipa::path(
     post,
     path = "/v2/drive/uploads/{id}/complete",
     params(("id" = String, Path, description = "The upload's id")),
-    request_body = CompleteRequest,
     responses(
         (status = 201, description = "The new entry", body = Entry),
         (status = 404, description = "No upload has that id", body = ErrorBody),
         (status = 413, description = "The drive has no room for the file; the upload stays open", body = ErrorBody),
-        (status = 409, description = "The file or its parts are missing or do not match what was declared", body = ErrorBody),
+        (status = 409, description = "A part is missing, or the parts are not the declared size; the upload stays open", body = ErrorBody),
     ),
     security(("account" = [])),
     tag = "drive"
@@ -510,9 +504,8 @@ pub async fn complete_upload(
     State(store): State<Arc<dyn Drive>>,
     Account(account): Account,
     Segments(id): Segments<UploadId>,
-    JsonBody(body): JsonBody<CompleteRequest>,
 ) -> Result<(StatusCode, Json<Entry>), ApiError> {
-    let entry = store.complete_upload(&account, &id, body.parts).await?;
+    let entry = store.complete_upload(&account, &id).await?;
     let now = gateway.platform.now();
     record(
         &gateway,

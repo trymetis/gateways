@@ -47,7 +47,7 @@ impl TestGateway {
         let vars = with_defaults(vars, "127.0.0.1:8080".parse().unwrap()).unwrap();
         let folder = TemporaryFolder::new().unwrap();
         let (post, parcels) = Post::new();
-        let gateway = assemble(&vars, &folder.0, post.clone()).await.unwrap();
+        let (gateway, _) = assemble(&vars, &folder.0, post.clone()).await.unwrap();
         Self {
             gateway,
             post,

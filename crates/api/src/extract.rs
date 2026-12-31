@@ -60,8 +60,8 @@ where
         if bytes.is_empty() {
             return Ok(Self(T::default()));
         }
-        axum::Json::<T>::from_bytes(&bytes)
-            .map(|axum::Json(value)| Self(value))
+        axum::Json::<Option<T>>::from_bytes(&bytes)
+            .map(|axum::Json(value)| Self(value.unwrap_or_default()))
             .map_err(|rejection| json_rejection(&rejection))
     }
 }

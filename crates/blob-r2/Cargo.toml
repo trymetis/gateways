@@ -15,7 +15,7 @@ jiff.workspace = true
 metis-gateway-blob.workspace = true
 metis-gateway-contract.workspace = true
 metis-gateway-macros.workspace = true
-rusty-s3 = { workspace = true, features = ["rustcrypto"] }
+rusty-s3 = { workspace = true, features = ["rustcrypto", "xml"] }
 thiserror.workspace = true
 tracing.workspace = true
 url.workspace = true

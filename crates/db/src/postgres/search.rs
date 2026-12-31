@@ -73,7 +73,7 @@ pub fn render(search: &Search) -> Statement {
         ),
         Target::Entries => (
             "seq, id, coalesce(parent, ''), name, kind, size, media_type, created_at, modified_at,
-                trashed_at",
+                trashed_at, trashed_from",
             "drive_entries",
             "name",
             false,

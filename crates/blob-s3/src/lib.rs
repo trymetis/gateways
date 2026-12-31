@@ -5,14 +5,16 @@ use async_trait::async_trait;
 use futures_util::TryStreamExt;
 use jiff::Timestamp;
 use metis_gateway_blob::{
-    BlobError, BlobKey, BlobStore, Limits, PartsId, Stored, lifetime, ordered, part_number,
+    BlobError, BlobKey, BlobStore, CompletedPart, Limits, PartsId, SentPart, Stored, lifetime,
+    ordered, part_number,
 };
 use metis_gateway_contract::backend::{BackendError, Chain};
 use metis_gateway_contract::body::{Body, BodyError};
-use metis_gateway_contract::drive::CompletedPart;
 use reqwest::header::{CONTENT_LENGTH, ETAG};
 use reqwest::{Client, RequestBuilder, Response, StatusCode};
-use rusty_s3::actions::{CreateMultipartUpload, DeleteObjectsResponse, ObjectIdentifier};
+use rusty_s3::actions::{
+    CreateMultipartUpload, DeleteObjectsResponse, ListParts, ObjectIdentifier,
+};
 use rusty_s3::{Bucket, Credentials, S3Action, UrlStyle};
 use url::Url;
 
@@ -242,6 +244,39 @@ impl BlobStore for S3Blobs {
             .and_then(|tag| tag.to_str().ok())
             .map(ToOwned::to_owned)
             .ok_or_else(|| S3Error::NoTag.into())
+    }
+
+    async fn sent_parts(
+        &self,
+        key: &BlobKey,
+        parts: &PartsId,
+        now: Timestamp,
+    ) -> Result<Vec<SentPart>, BlobError> {
+        let mut sent = Vec::new();
+        let mut after = None;
+        loop {
+            let mut action =
+                self.bucket
+                    .list_parts(Some(&self.credentials), key.as_str(), parts.as_str());
+            if let Some(after) = after {
+                action.set_part_number_marker(after);
+            }
+            let listing = self.client.get(action.sign_with_time(SIGNED_FOR, &now));
+            let response = checked(answered("list parts", key.as_str(), listing).await?).await?;
+            let text = response.text().await.map_err(request)?;
+            let page = ListParts::parse_response(&text).map_err(unreadable)?;
+            sent.extend(page.parts.into_iter().map(|part| SentPart {
+                part: CompletedPart {
+                    number: u32::from(part.number),
+                    etag: part.etag,
+                },
+                size: part.size,
+            }));
+            after = page.next_part_number_marker;
+            if after.is_none() {
+                return Ok(sent);
+            }
+        }
     }
 
     async fn complete_parts(

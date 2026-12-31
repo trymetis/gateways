@@ -32,7 +32,7 @@ The gateways are described in [resend.md](resend.md), [ses.md](ses.md) and [clou
 | `test` | its own process | nothing |
 | `resend` | its image, with the settings the command answered | a stand-in for Resend |
 | `ses` | Floci, which emulates AWS and runs the function as a process | Postgres in a container, and the parts of SES Floci lacks |
-| `cloudflare` | `wrangler dev` | the parts of Email Routing and Email Sending wrangler lacks |
+| `cloudflare` | `wrangler dev` | the parts of Email Routing, Email Sending and R2 wrangler lacks |
 
 - **The checks create a client and two accounts, sign in through the pages over HTTP, and test only the resources the gateway serves.** Mail goes from one account to the other, so the provider, real or not, brings it back.
 - **What only a provider can start, such as a bounce, goes through the control API.** Each stand-in says what its provider can do, and the runner skips the rest.
@@ -56,11 +56,14 @@ The gateways are described in [resend.md](resend.md), [ses.md](ses.md) and [clou
 - **The release is version 9.9.9**, so the image it names never stands in for a published one.
 - **Resend's stand-in follows Resend's OpenAPI spec.** It starts with no domain and no webhook, so mail moves only once the command has set both up.
 - **SES's stand-in reads from Floci what the command set up**, the receipt rule and the topic, and does what Floci does not: publish the DKIM records and wait until they verify the domain, deliver mail, give looped mail SES's Message-ID and report deliveries.
+- **R2's links go through a stand-in to wrangler's own S3 address**, which checks their signature and lacks only listing an upload's parts (`local/cloudflare/storage.rs`). So the real R2's list is proven nowhere.
+  - That address needs keys in `wrangler.toml`, so the runner writes a copy of the shipped one with them.
 - **Cloudflare's stand-in reads sends from wrangler's Local Explorer** and their attachments from the files wrangler saves.
 
 ### The test gateway
 
 - **It is a real gateway with a pretend mail provider**, so a client's tests meet the same storage, search and sign-in code as in the others. Mail to other domains goes nowhere.
+- **It relays files unless `DRIVE_TRANSFER` is `links`**, and then answers links to itself under `/storage`, which end with their time and their upload as a bucket's do, and which a page of any site may use. The runner starts it that way.
 - **It starts with no settings and an empty temporary folder**, at `http://localhost:8080` with the admin key `mgk_test`. Every `GATEWAY_*` and `DRIVE_*` variable still applies.
 - **Its control API asks for no key**, so it listens on `127.0.0.1` unless `TEST_LISTEN` says otherwise.
 - **It never depends on `crates/e2e`**, which brings in the AWS SDKs, so both write the control API's JSON.

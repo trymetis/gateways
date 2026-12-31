@@ -1,3 +1,5 @@
+pub mod storage;
+
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ffi::OsStr;
 use std::io;

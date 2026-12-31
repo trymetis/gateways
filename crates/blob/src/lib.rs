@@ -5,7 +5,6 @@ use async_trait::async_trait;
 use jiff::Timestamp;
 use metis_gateway_contract::backend::{BackendError, Chain};
 use metis_gateway_contract::body::Body;
-use metis_gateway_contract::drive::CompletedPart;
 use metis_gateway_contract::id::AccountId;
 
 const MAIL: &str = "mail";
@@ -124,6 +123,18 @@ impl PartsId {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CompletedPart {
+    pub number: u32,
+    pub etag: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SentPart {
+    pub part: CompletedPart,
+    pub size: u64,
+}
+
 #[derive(DebugCustom)]
 pub struct Stored {
     #[debug(skip)]
@@ -187,6 +198,12 @@ pub trait BlobStore: Send + Sync {
         body: Body,
         size: u64,
     ) -> Result<String, BlobError>;
+    async fn sent_parts(
+        &self,
+        key: &BlobKey,
+        parts: &PartsId,
+        now: Timestamp,
+    ) -> Result<Vec<SentPart>, BlobError>;
     async fn complete_parts(
         &self,
         key: &BlobKey,

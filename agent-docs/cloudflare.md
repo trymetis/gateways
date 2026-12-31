@@ -22,7 +22,9 @@ How a gateway is assembled and the Worker's `Send` rule are in [architecture.md]
 ## Rules
 
 - **Data is in D1 and files in R2.** `db-libsql` does not build for wasm, and `db-postgres` needs tokio.
-- **Drive links need all four `R2_*` settings**, because the binding cannot sign a link. With none the drive relays, and a partial set refuses to start.
+- **Drive links need all four `R2_*` settings**, because the binding can neither sign a link nor list the parts sent by one. With none the drive relays, and a partial set refuses to start.
+  - `R2_ENDPOINT` replaces the account's address, for a bucket in a jurisdiction such as the EU, whose address is another one.
+- **A part's tag loses its quotes before the binding gets it**, because R2's S3 API writes them and the binding then finds no such part.
 - **Passwords are PBKDF2-SHA256 at 100,000 iterations, the most Workers allow**, because Web Crypto has no Argon2. The stored hash names its count, so a later count still verifies it.
 - **The binding gives a sent message its own Message-ID, and the Sent copy is stored under it**, so replies thread. Reply-To keeps only its first address.
 - **A message goes to Spam when its first `Authentication-Results` header is Email Routing's and says `dmarc=fail`.** Email Routing puts its own on top, so one the sender wrote never counts. A failure under a `reject` policy never reaches the Worker.

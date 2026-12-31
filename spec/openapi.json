@@ -7,7 +7,7 @@
       "name": "AGPL-3.0-or-later",
       "identifier": "AGPL-3.0-or-later"
     },
-    "version": "2.0.0-rc.3"
+    "version": "2.0.0-rc.4"
   },
   "paths": {
     "/.well-known/jwks.json": {
@@ -3839,16 +3839,6 @@
             }
           }
         ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CompleteRequest"
-              }
-            }
-          },
-          "required": true
-        },
         "responses": {
           "201": {
             "description": "The new entry",
@@ -3871,7 +3861,7 @@
             }
           },
           "409": {
-            "description": "The file or its parts are missing or do not match what was declared",
+            "description": "A part is missing, or the parts are not the declared size; the upload stays open",
             "content": {
               "application/json": {
                 "schema": {
@@ -3942,15 +3932,8 @@
           "required": true
         },
         "responses": {
-          "200": {
-            "description": "The stored part",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CompletedPart"
-                }
-              }
-            }
+          "204": {
+            "description": "The part is stored"
           },
           "400": {
             "description": "The part is not the declared size",
@@ -5676,37 +5659,6 @@
           }
         }
       },
-      "CompleteRequest": {
-        "type": "object",
-        "required": [
-          "parts"
-        ],
-        "properties": {
-          "parts": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/CompletedPart"
-            }
-          }
-        }
-      },
-      "CompletedPart": {
-        "type": "object",
-        "required": [
-          "number",
-          "etag"
-        ],
-        "properties": {
-          "etag": {
-            "type": "string"
-          },
-          "number": {
-            "type": "integer",
-            "format": "int32",
-            "minimum": 0
-          }
-        }
-      },
       "Conference": {
         "type": "object",
         "properties": {
@@ -6221,7 +6173,8 @@
           "mediaType",
           "createdAt",
           "modifiedAt",
-          "trashedAt"
+          "trashedAt",
+          "trashedFrom"
         ],
         "properties": {
           "createdAt": {
@@ -6267,6 +6220,12 @@
               "null"
             ],
             "format": "date-time"
+          },
+          "trashedFrom": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },

@@ -5,10 +5,12 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use async_trait::async_trait;
 use futures_util::StreamExt;
 use jiff::Timestamp;
-use metis_gateway_blob::{BlobError, BlobKey, BlobStore, Limits, PartsId, Stored, logged, ordered};
+use metis_gateway_blob::{
+    BlobError, BlobKey, BlobStore, CompletedPart, Limits, PartsId, SentPart, Stored, logged,
+    ordered,
+};
 use metis_gateway_contract::backend::BackendError;
 use metis_gateway_contract::body::{Body, BodyError};
-use metis_gateway_contract::drive::CompletedPart;
 use tokio::fs::{self, File};
 use tokio::io::AsyncWriteExt;
 use tokio_util::io::ReaderStream;
@@ -146,6 +148,24 @@ async fn join(directory: &Path, path: &Path, completed: &[CompletedPart]) -> Res
     absent(fs::remove_dir_all(directory).await)
 }
 
+async fn pieces(directory: &Path) -> Result<Vec<SentPart>, BlobError> {
+    let mut entries = fs::read_dir(directory).await.map_err(missing)?;
+    let mut sent = Vec::new();
+    while let Some(entry) = entries.next_entry().await.map_err(LocalError::Io)? {
+        let name = entry.file_name();
+        let Some(number) = name.to_str().and_then(|name| name.parse().ok()) else {
+            continue;
+        };
+        let size = entry.metadata().await.map_err(LocalError::Io)?.len();
+        let etag = tag(number, size);
+        sent.push(SentPart {
+            part: CompletedPart { number, etag },
+            size,
+        });
+    }
+    Ok(sent)
+}
+
 #[async_trait]
 impl BlobStore for LocalBlobs {
     fn can_presign(&self) -> bool {
@@ -199,6 +219,15 @@ impl BlobStore for LocalBlobs {
         let written = write(&directory.join(number.to_string()), body, size).await;
         logged("put part", key, written)?;
         Ok(tag(number, size))
+    }
+
+    async fn sent_parts(
+        &self,
+        key: &BlobKey,
+        _parts: &PartsId,
+        _now: Timestamp,
+    ) -> Result<Vec<SentPart>, BlobError> {
+        logged("list parts", key, pieces(&self.uploads(key)).await)
     }
 
     async fn complete_parts(

@@ -1,12 +1,16 @@
+use std::sync::Arc;
+
 use async_trait::async_trait;
 use bytes::Bytes;
 use futures_executor::block_on;
 use jiff::{SignedDuration, Timestamp};
-use metis_gateway_blob::{BlobError, BlobKey, BlobStore, Limits, PartsId, Stored};
+use metis_gateway_blob::{
+    BlobError, BlobKey, BlobStore, CompletedPart, Limits, PartsId, SentPart, Stored,
+};
 use metis_gateway_contract::backend::BackendError;
 use metis_gateway_contract::body::Body;
 use metis_gateway_contract::drive::{
-    CompletedPart, Drive, DriveError, Entry, EntryUpdate, NewUpload, Transfer, Upload,
+    Drive, DriveError, Entry, EntryUpdate, NewUpload, Transfer, Upload, UploadTarget,
 };
 use metis_gateway_contract::edit::Edit;
 use metis_gateway_contract::id::{AccountId, EntryId};
@@ -69,6 +73,15 @@ impl BlobStore for Held {
         _: Body,
         _: u64,
     ) -> Result<String, BlobError> {
+        unimplemented!()
+    }
+
+    async fn sent_parts(
+        &self,
+        _: &BlobKey,
+        _: &PartsId,
+        _: Timestamp,
+    ) -> Result<Vec<SentPart>, BlobError> {
         unimplemented!()
     }
 
@@ -182,7 +195,7 @@ fn over(sql: Sql, test_store: &TestStore, max_bytes: Option<u64>) -> StoredDrive
     .unwrap()
 }
 
-async fn started(drive: &StoredDrive, parent: Option<&str>) -> (Upload, CompletedPart) {
+async fn started(drive: &StoredDrive, parent: Option<&str>) -> Upload {
     let upload = drive
         .start_upload(
             &account(),
@@ -195,19 +208,16 @@ async fn started(drive: &StoredDrive, parent: Option<&str>) -> (Upload, Complete
         )
         .await
         .unwrap();
-    let part = drive
+    drive
         .write_part(&account(), &upload.id, 1, body(b"glaze"))
         .await
         .unwrap();
-    (upload, part)
+    upload
 }
 
 async fn uploaded(drive: &StoredDrive, parent: Option<&str>) -> Entry {
-    let (upload, part) = started(drive, parent).await;
-    drive
-        .complete_upload(&account(), &upload.id, vec![part])
-        .await
-        .unwrap()
+    let upload = started(drive, parent).await;
+    drive.complete_upload(&account(), &upload.id).await.unwrap()
 }
 
 async fn folder(drive: &StoredDrive, parent: Option<&EntryId>, name: &str) -> EntryId {
@@ -242,12 +252,10 @@ async fn an_upload_into_a_folder_deleted_meanwhile_is_refused() {
         .create_folder(&account(), None, id("Kiln"))
         .await
         .unwrap();
-    let (upload, part) = started(&drive, Some(folder.id.as_str())).await;
+    let upload = started(&drive, Some(folder.id.as_str())).await;
     drive.delete(&account(), &folder.id).await.unwrap();
     assert!(matches!(
-        drive
-            .complete_upload(&account(), &upload.id, vec![part])
-            .await,
+        drive.complete_upload(&account(), &upload.id).await,
         Err(DriveError::UploadNotFound)
     ));
 }
@@ -271,9 +279,9 @@ async fn an_upload_whose_name_is_taken_is_numbered() {
 async fn an_upload_is_completed_once() {
     let test_store = TestStore::open().await;
     let drive = drive(&test_store);
-    let (upload, part) = started(&drive, None).await;
+    let upload = started(&drive, None).await;
     let account = account();
-    let complete = || drive.complete_upload(&account, &upload.id, vec![part.clone()]);
+    let complete = || drive.complete_upload(&account, &upload.id);
     let (one, other) = tokio::join!(complete(), complete());
     assert_ne!(one.is_ok(), other.is_ok());
     assert_eq!(test_store.rows("drive_entries").await, 1);
@@ -283,7 +291,7 @@ async fn an_upload_is_completed_once() {
 async fn a_part_of_another_size_than_declared_names_both_sizes() {
     let test_store = TestStore::open().await;
     let drive = drive(&test_store);
-    let (upload, _) = started(&drive, None).await;
+    let upload = started(&drive, None).await;
     let mut found = Vec::new();
     for bytes in [&b"slip"[..], b"glazes"] {
         if let Err(DriveError::PartSize { expected, written }) = drive
@@ -309,7 +317,7 @@ async fn deleting_a_folder_removes_the_uploads_into_its_subfolders() {
         .await
         .unwrap();
     started(&drive, Some(inner.id.as_str())).await;
-    let (elsewhere, part) = started(&drive, None).await;
+    let elsewhere = started(&drive, None).await;
     let before = test_store.files();
     drive.delete(&account(), &outer.id).await.unwrap();
     let after = test_store.files();
@@ -319,7 +327,7 @@ async fn deleting_a_folder_removes_the_uploads_into_its_subfolders() {
     }
     assert_eq!((before, after, left), (2, 1, vec![0, 1, 1]));
     drive
-        .complete_upload(&account(), &elsewhere.id, vec![part])
+        .complete_upload(&account(), &elsewhere.id)
         .await
         .unwrap();
 }
@@ -332,11 +340,8 @@ async fn a_file_copied_out_of_a_deleted_folder_is_kept() {
         .create_folder(&account(), None, id("Kiln"))
         .await
         .unwrap();
-    let (upload, part) = started(&drive, Some(folder.id.as_str())).await;
-    let file = drive
-        .complete_upload(&account(), &upload.id, vec![part])
-        .await
-        .unwrap();
+    let upload = started(&drive, Some(folder.id.as_str())).await;
+    let file = drive.complete_upload(&account(), &upload.id).await.unwrap();
     let copy = drive
         .copy(&account(), &file.id, None, Some(id("kept.txt")))
         .await
@@ -352,9 +357,9 @@ async fn a_file_copied_out_of_a_deleted_folder_is_kept() {
 async fn purging_a_drive_removes_its_files_and_the_parts_of_its_uploads() {
     let test_store = TestStore::open().await;
     let drive = drive(&test_store);
-    let (finished, part) = started(&drive, None).await;
+    let finished = started(&drive, None).await;
     drive
-        .complete_upload(&account(), &finished.id, vec![part])
+        .complete_upload(&account(), &finished.id)
         .await
         .unwrap();
     started(&drive, None).await;
@@ -667,15 +672,11 @@ async fn a_drive_fills_to_its_limit_and_no_further() {
 async fn an_upload_that_no_longer_fits_completes_once_there_is_room() {
     let test_store = TestStore::open().await;
     let drive = limited(&test_store, Some(9));
-    let (late, part) = started(&drive, None).await;
+    let late = started(&drive, None).await;
     let first = uploaded(&drive, None).await;
-    let refused = drive
-        .complete_upload(&account(), &late.id, vec![part.clone()])
-        .await;
+    let refused = drive.complete_upload(&account(), &late.id).await;
     drive.delete(&account(), &first.id).await.unwrap();
-    let completed = drive
-        .complete_upload(&account(), &late.id, vec![part])
-        .await;
+    let completed = drive.complete_upload(&account(), &late.id).await;
     assert!(matches!(refused, Err(DriveError::QuotaExceeded)));
     assert_eq!(completed.unwrap().size, Some(5));
 }
@@ -689,9 +690,9 @@ async fn uploads_completed_at_once_cannot_pass_the_limit_together() {
         uploads.push(started(&drive, None).await);
     }
     let account = account();
-    let finished = futures_util::future::join_all(uploads.into_iter().map(|(upload, part)| {
+    let finished = futures_util::future::join_all(uploads.into_iter().map(|upload| {
         let (drive, account) = (&drive, &account);
-        async move { drive.complete_upload(account, &upload.id, vec![part]).await }
+        async move { drive.complete_upload(account, &upload.id).await }
     }))
     .await;
     let stored = finished.iter().filter(|done| done.is_ok()).count();
@@ -774,16 +775,14 @@ async fn an_entry_deleted_as_it_is_restored_is_not_found() {
 async fn a_cancelled_upload_leaves_nothing_behind() {
     let test_store = TestStore::open().await;
     let drive = drive(&test_store);
-    let (upload, part) = started(&drive, None).await;
+    let upload = started(&drive, None).await;
     drive.cancel_upload(&account(), &upload.id).await.unwrap();
     let mut left = Vec::new();
     for table in ["drive_entries", "drive_uploads", "drive_upload_parts"] {
         left.push(test_store.rows(table).await);
     }
     assert_eq!((left, test_store.files()), (vec![0, 0, 0], 0));
-    let completed = drive
-        .complete_upload(&account(), &upload.id, vec![part])
-        .await;
+    let completed = drive.complete_upload(&account(), &upload.id).await;
     assert!(matches!(completed, Err(DriveError::UploadNotFound)));
 }
 
@@ -791,11 +790,8 @@ async fn a_cancelled_upload_leaves_nothing_behind() {
 async fn cancelling_a_completed_upload_keeps_its_file() {
     let test_store = TestStore::open().await;
     let drive = drive(&test_store);
-    let (upload, part) = started(&drive, None).await;
-    drive
-        .complete_upload(&account(), &upload.id, vec![part])
-        .await
-        .unwrap();
+    let upload = started(&drive, None).await;
+    drive.complete_upload(&account(), &upload.id).await.unwrap();
     let cancelled = drive.cancel_upload(&account(), &upload.id).await;
     assert!(matches!(cancelled, Err(DriveError::UploadNotFound)));
     assert_eq!(
@@ -808,10 +804,10 @@ async fn cancelling_a_completed_upload_keeps_its_file() {
 async fn an_upload_cancelled_while_it_completes_never_leaves_a_file_without_bytes() {
     let test_store = TestStore::open().await;
     let drive = drive(&test_store);
-    let (upload, part) = started(&drive, None).await;
+    let upload = started(&drive, None).await;
     let account = account();
     let (completed, cancelled) = tokio::join!(
-        drive.complete_upload(&account, &upload.id, vec![part]),
+        drive.complete_upload(&account, &upload.id),
         drive.cancel_upload(&account, &upload.id),
     );
     let files = usize::from(completed.is_ok());
@@ -845,13 +841,13 @@ async fn an_upload_that_completes_as_its_folder_is_trashed_keeps_its_bytes() {
     let test_store = TestStore::open().await;
     let drive = drive(&test_store);
     let kiln = folder(&drive, None, "Kiln").await;
-    let (upload, part) = started(&drive, Some(kiln.as_str())).await;
+    let upload = started(&drive, Some(kiln.as_str())).await;
     started(&drive, Some(kiln.as_str())).await;
     let uploader = drive.clone();
     let meddled = over(
         test_store.interrupted_by(async move {
             uploader
-                .complete_upload(&account(), &upload.id, vec![part])
+                .complete_upload(&account(), &upload.id)
                 .await
                 .unwrap();
         }),
@@ -870,4 +866,166 @@ async fn an_upload_that_completes_as_its_folder_is_trashed_keeps_its_bytes() {
         .unwrap();
     let [log] = held.items.try_into().unwrap();
     assert!(drive.read(&account(), &log.id).await.is_ok());
+}
+
+#[tokio::test]
+async fn a_trashed_entry_names_the_folder_it_was_in() {
+    let test_store = TestStore::open().await;
+    let drive = drive(&test_store);
+    let kiln = folder(&drive, None, "Kiln").await;
+    let logs = folder(&drive, Some(&kiln), "Logs").await;
+    let file = uploaded(&drive, Some(logs.as_str())).await;
+    let answered = drive.trash(&account(), &logs).await.unwrap();
+    let page = drive.trashed(&account(), None, Limit::default()).await;
+    let [listed] = page.unwrap().items.try_into().unwrap();
+    let inside = drive.get(&account(), &file.id).await.unwrap();
+    assert_eq!(
+        [
+            answered.trashed_from,
+            listed.trashed_from,
+            inside.trashed_from,
+        ],
+        [Some(kiln.clone()), Some(kiln.clone()), None]
+    );
+    let restored = drive.restore(&account(), &logs, back()).await.unwrap();
+    assert_eq!(
+        (restored.entry.parent, restored.entry.trashed_from),
+        (Some(kiln), None)
+    );
+}
+
+struct Linked(Arc<dyn BlobStore>);
+
+#[async_trait]
+impl BlobStore for Linked {
+    fn can_presign(&self) -> bool {
+        true
+    }
+
+    fn limits(&self) -> Limits {
+        self.0.limits()
+    }
+
+    async fn put(&self, key: &BlobKey, body: Body, size: u64) -> Result<(), BlobError> {
+        self.0.put(key, body, size).await
+    }
+
+    async fn get(&self, key: &BlobKey) -> Result<Stored, BlobError> {
+        self.0.get(key).await
+    }
+
+    async fn delete(&self, keys: &[BlobKey]) -> Result<(), BlobError> {
+        self.0.delete(keys).await
+    }
+
+    async fn start_parts(&self, key: &BlobKey) -> Result<PartsId, BlobError> {
+        self.0.start_parts(key).await
+    }
+
+    async fn put_part(
+        &self,
+        key: &BlobKey,
+        parts: &PartsId,
+        number: u32,
+        body: Body,
+        size: u64,
+    ) -> Result<String, BlobError> {
+        self.0.put_part(key, parts, number, body, size).await
+    }
+
+    async fn sent_parts(
+        &self,
+        key: &BlobKey,
+        parts: &PartsId,
+        now: Timestamp,
+    ) -> Result<Vec<SentPart>, BlobError> {
+        self.0.sent_parts(key, parts, now).await
+    }
+
+    async fn complete_parts(
+        &self,
+        key: &BlobKey,
+        parts: &PartsId,
+        completed: &[CompletedPart],
+    ) -> Result<(), BlobError> {
+        self.0.complete_parts(key, parts, completed).await
+    }
+
+    async fn abort_parts(&self, key: &BlobKey, parts: &PartsId) -> Result<(), BlobError> {
+        self.0.abort_parts(key, parts).await
+    }
+
+    fn presign_get(&self, key: &BlobKey, _: Timestamp, _: Timestamp) -> Result<String, BlobError> {
+        Ok(key.as_str().to_owned())
+    }
+
+    fn presign_part(
+        &self,
+        key: &BlobKey,
+        _: &PartsId,
+        _: u32,
+        _: Timestamp,
+        _: Timestamp,
+    ) -> Result<String, BlobError> {
+        Ok(key.as_str().to_owned())
+    }
+}
+
+#[tokio::test]
+async fn parts_sent_by_link_are_found_when_the_upload_is_completed() {
+    let test_store = TestStore::open().await;
+    let blobs: Arc<dyn BlobStore> = Arc::new(Linked(test_store.blobs.clone()));
+    let drive = StoredDrive::new(
+        test_store.sql.clone(),
+        blobs.clone(),
+        test_store.platform.clone(),
+        DriveSettings {
+            part_size: 3,
+            ..DriveSettings::from_vars(&std::collections::HashMap::new()).unwrap()
+        },
+    )
+    .unwrap();
+    let upload = NewUpload {
+        parent: None,
+        name: id("firing-log.txt"),
+        size: 5,
+        media_type: id("text/plain"),
+    };
+    let upload = drive.start_upload(&account(), upload).await.unwrap();
+    let UploadTarget::Parts { parts, .. } = upload.target else {
+        panic!("{:?}", upload.target);
+    };
+    let key = BlobKey::try_from(parts[0].url.clone()).unwrap();
+    let parts_id = PartsId::new(key.as_str().to_owned());
+    let complete = || async { drive.complete_upload(&account(), &upload.id).await };
+    let mut refused = Vec::new();
+    for (number, bytes) in [(2, &b"ze"[..]), (1, b"gl"), (1, b"gla")] {
+        refused.push(matches!(
+            complete().await,
+            Err(DriveError::UploadIncomplete)
+        ));
+        let size = u64::try_from(bytes.len()).unwrap();
+        blobs
+            .put_part(&key, &parts_id, number, body(bytes), size)
+            .await
+            .unwrap();
+    }
+    let entry = complete().await.unwrap();
+    assert_eq!((refused, entry.size), (vec![true, true, true], Some(5)));
+    assert_eq!(blobs.get(&key).await.unwrap().size, 5);
+}
+
+#[tokio::test]
+async fn a_relayed_upload_is_completed_only_with_every_part() {
+    let test_store = TestStore::open().await;
+    let drive = drive(&test_store);
+    let upload = NewUpload {
+        parent: None,
+        name: id("firing-log.txt"),
+        size: 5,
+        media_type: id("text/plain"),
+    };
+    let upload = drive.start_upload(&account(), upload).await.unwrap();
+    let completed = drive.complete_upload(&account(), &upload.id).await;
+    assert!(matches!(completed, Err(DriveError::UploadIncomplete)));
 }

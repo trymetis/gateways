@@ -38,7 +38,7 @@ use worker::{
 use crate::console::Console;
 use crate::platform::{Lifetime, WorkerPlatform};
 use crate::send::WorkerSender;
-use crate::settings::{PartialSigner, R2Settings};
+use crate::settings::{R2Settings, SignerError};
 use metis_gateway_hasher_webcrypto::Pbkdf2Hasher;
 
 const DATABASE: &str = "DB";
@@ -71,7 +71,7 @@ enum StartError {
     #[error(transparent)]
     Keys(#[from] SettingsError),
     #[error(transparent)]
-    Signer(#[from] PartialSigner),
+    Signer(#[from] SignerError),
     #[error("the {0} binding is missing: {1}")]
     Binding(&'static str, String),
     #[error(transparent)]

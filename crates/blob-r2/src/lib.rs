@@ -1,39 +1,44 @@
 use metis_gateway_macros::DebugCustom;
 use std::pin::Pin;
 use std::task::{Context, Poll};
+use std::time::Duration;
 
 use async_trait::async_trait;
 use bytes::Bytes;
 use futures_util::{Stream, StreamExt};
 use jiff::Timestamp;
 use metis_gateway_blob::{
-    BlobError, BlobKey, BlobStore, Limits, PartsId, Stored, lifetime, logged, ordered, part_number,
+    BlobError, BlobKey, BlobStore, CompletedPart, Limits, PartsId, SentPart, Stored, lifetime,
+    logged, ordered, part_number,
 };
 use metis_gateway_contract::backend::{BackendError, Chain};
 use metis_gateway_contract::body::{Body, BodyError};
-use metis_gateway_contract::drive::CompletedPart;
+use rusty_s3::actions::{ListParts, ListPartsResponse};
 use rusty_s3::{Credentials, S3Action, UrlStyle};
 use url::Url;
 use worker::send::{SendFuture, SendWrapper};
-use worker::{Bucket, ByteStream, Data, FixedLengthStream, UploadedPart};
+use worker::{Bucket, ByteStream, Data, Fetch, FixedLengthStream, UploadedPart};
 
 const DELETE_BATCH: usize = 1000;
 const NO_SUCH_UPLOAD: &str = "(10024)";
+const SIGNED_FOR: Duration = Duration::from_mins(5);
 const MIB: u64 = 1024 * 1024;
 
 #[derive(Debug, thiserror::Error)]
 pub enum R2Error {
-    #[error("the R2 address cannot be used")]
-    Address(#[source] url::ParseError),
     #[error("the R2 bucket cannot be used")]
     Bucket(#[source] rusty_s3::BucketError),
     #[error("{0}")]
     R2(String),
+    #[error("R2 answered {0} when asked for the parts of an upload")]
+    Status(u16),
+    #[error("R2's list of parts cannot be read")]
+    Parts(#[source] BackendError),
 }
 
 #[derive(Debug, Clone)]
 pub struct R2Signer {
-    pub account_id: String,
+    pub endpoint: Url,
     pub bucket: String,
     pub access_key: String,
     pub secret: String,
@@ -56,13 +61,9 @@ impl R2Blobs {
     pub fn new(bucket: Bucket, signer: Option<R2Signer>) -> Result<Self, R2Error> {
         let signer = signer
             .map(|signer| {
-                let endpoint = Url::parse(&format!(
-                    "https://{}.r2.cloudflarestorage.com",
-                    signer.account_id
-                ))
-                .map_err(R2Error::Address)?;
-                let bucket = rusty_s3::Bucket::new(endpoint, UrlStyle::Path, signer.bucket, "auto")
-                    .map_err(R2Error::Bucket)?;
+                let bucket =
+                    rusty_s3::Bucket::new(signer.endpoint, UrlStyle::Path, signer.bucket, "auto")
+                        .map_err(R2Error::Bucket)?;
                 Ok::<_, R2Error>(Signer {
                     bucket,
                     credentials: Credentials::new(signer.access_key, signer.secret),
@@ -99,6 +100,21 @@ fn data(body: Body, size: u64) -> Data {
             .map_err(|error| worker::Error::RustError(Chain(&error).to_string()))
     });
     Data::Stream(FixedLengthStream::wrap(chunks, size))
+}
+
+fn listed(url: Url) -> SendFuture<impl Future<Output = Result<ListPartsResponse, BlobError>>> {
+    SendFuture::new(async move {
+        let mut answer = Fetch::Url(url).send().await.map_err(R2Error::from)?;
+        match answer.status_code() {
+            200 => {}
+            404 => return Err(BlobError::NotFound),
+            status => return Err(R2Error::Status(status).into()),
+        }
+        let text = answer.text().await.map_err(R2Error::from)?;
+        let page = ListParts::parse_response(&text)
+            .map_err(|error| R2Error::Parts(BackendError::new(error)))?;
+        Ok(page)
+    })
 }
 
 struct R2Stream(SendWrapper<Pin<Box<ByteStream>>>);
@@ -218,6 +234,43 @@ impl BlobStore for R2Blobs {
         })
         .await;
         logged("put part", key, answer)
+    }
+
+    async fn sent_parts(
+        &self,
+        key: &BlobKey,
+        parts: &PartsId,
+        now: Timestamp,
+    ) -> Result<Vec<SentPart>, BlobError> {
+        let signer = self.signer()?;
+        let answer = SendFuture::new(async move {
+            let mut sent = Vec::new();
+            let mut after = None;
+            loop {
+                let mut action = signer.bucket.list_parts(
+                    Some(&signer.credentials),
+                    key.as_str(),
+                    parts.as_str(),
+                );
+                if let Some(after) = after {
+                    action.set_part_number_marker(after);
+                }
+                let page = listed(action.sign_with_time(SIGNED_FOR, &now)).await?;
+                sent.extend(page.parts.into_iter().map(|part| SentPart {
+                    part: CompletedPart {
+                        number: u32::from(part.number),
+                        etag: part.etag.trim_matches('"').to_owned(),
+                    },
+                    size: part.size,
+                }));
+                after = page.next_part_number_marker;
+                if after.is_none() {
+                    return Ok(sent);
+                }
+            }
+        })
+        .await;
+        logged("list parts", key, answer)
     }
 
     async fn complete_parts(

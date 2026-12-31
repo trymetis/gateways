@@ -49,13 +49,13 @@ async fn fill(
     account: &Account,
     started: &Value,
     bytes: &[u8],
-) -> Result<Value, Failure> {
+) -> Result<(), Failure> {
     let id = view::string(started, "/id")?;
     let target = started
         .get("target")
         .cloned()
         .ok_or_else(|| Failure::new("the upload has no target"))?;
-    Ok(match view::string(&target, "/kind")?.as_str() {
+    match view::string(&target, "/kind")?.as_str() {
         "parts" => {
             let link = target
                 .pointer("/parts/0/url")
@@ -73,46 +73,29 @@ async fn fill(
             holds(
                 "the part link takes the file",
                 response.status().is_success(),
-            )?;
-            let etag = response
-                .headers()
-                .get("etag")
-                .and_then(|value| value.to_str().ok())
-                .ok_or_else(|| Failure::new("the part link answered no ETag"))?
-                .to_owned();
-            json!([{ "number": 1, "etag": etag }])
+            )
         }
-        "relay" => {
-            let part: Value = account
-                .api
-                .send(
-                    Method::PUT,
-                    &format!("/v2/drive/uploads/{id}/parts/1"),
-                    Body::Bytes(bytes.to_vec(), "application/octet-stream".to_owned()),
-                    &[],
-                )
-                .await?
-                .expect(StatusCode::OK)?
-                .json()?;
-            json!([part])
-        }
-        other => {
-            return Err(Failure::new(format!(
-                "the upload target {other} is unknown"
-            )));
-        }
-    })
+        "relay" => account
+            .api
+            .send(
+                Method::PUT,
+                &format!("/v2/drive/uploads/{id}/parts/1"),
+                Body::Bytes(bytes.to_vec(), "application/octet-stream".to_owned()),
+                &[],
+            )
+            .await?
+            .expect(StatusCode::NO_CONTENT)
+            .map(|_| ()),
+        other => Err(Failure::new(format!(
+            "the upload target {other} is unknown"
+        ))),
+    }
 }
 
-async fn finish(account: &Account, started: &Value, parts: &Value) -> Result<Answer, Failure> {
+async fn finish(account: &Account, started: &Value) -> Result<Answer, Failure> {
     let id = view::string(started, "/id")?;
-    account
-        .api
-        .post(
-            &format!("/v2/drive/uploads/{id}/complete"),
-            &json!({ "parts": parts }),
-        )
-        .await
+    let path = format!("/v2/drive/uploads/{id}/complete");
+    account.api.send(Method::POST, &path, Body::None, &[]).await
 }
 
 async fn upload(
@@ -122,8 +105,8 @@ async fn upload(
     parent: &str,
 ) -> Result<Value, Failure> {
     let upload = started(account, name, parent, CONTENT).await?;
-    let parts = fill(context, account, &upload, CONTENT).await?;
-    finish(account, &upload, &parts)
+    fill(context, account, &upload, CONTENT).await?;
+    finish(account, &upload)
         .await?
         .expect(StatusCode::CREATED)?
         .json()
@@ -192,9 +175,9 @@ async fn interrupted(context: &Context) -> Result<(), Failure> {
     let run = &context.world.run;
     let shelf = folder(ana, &format!("Shelf plans {run}")).await?;
     let first = started(ana, "shelf.txt", &shelf, CONTENT).await?;
-    let parts = fill(context, ana, &first, CONTENT).await?;
+    fill(context, ana, &first, CONTENT).await?;
     upload(context, ana, "shelf.txt", &shelf).await?;
-    let file: Value = finish(ana, &first, &parts)
+    let file: Value = finish(ana, &first)
         .await?
         .expect(StatusCode::CREATED)?
         .json()?;
@@ -210,14 +193,12 @@ async fn interrupted(context: &Context) -> Result<(), Failure> {
     )?;
     let before = used(ana).await?;
     let orphan = started(ana, "plan.txt", &shelf, CONTENT).await?;
-    let parts = fill(context, ana, &orphan, CONTENT).await?;
+    fill(context, ana, &orphan, CONTENT).await?;
     ana.api
         .delete(&format!("/v2/drive/entries/{shelf}"))
         .await?
         .expect(StatusCode::NO_CONTENT)?;
-    finish(ana, &orphan, &parts)
-        .await?
-        .expect(StatusCode::NOT_FOUND)?;
+    finish(ana, &orphan).await?.expect(StatusCode::NOT_FOUND)?;
     holds(
         "an upload into a deleted folder stores nothing",
         used(ana).await? <= before,
@@ -252,22 +233,20 @@ async fn cancelled(context: &Context) -> Result<(), Failure> {
     let shelf = folder(ana, &format!("Tile tests {run}")).await?;
     let before = used(ana).await?;
     let upload = started(ana, "tile.txt", &shelf, CONTENT).await?;
-    let parts = fill(context, ana, &upload, CONTENT).await?;
+    fill(context, ana, &upload, CONTENT).await?;
     let path = format!("/v2/drive/uploads/{}", view::string(&upload, "/id")?);
     ana.api
         .delete(&path)
         .await?
         .expect(StatusCode::NO_CONTENT)?;
-    finish(ana, &upload, &parts)
-        .await?
-        .expect(StatusCode::NOT_FOUND)?;
+    finish(ana, &upload).await?.expect(StatusCode::NOT_FOUND)?;
     ana.api.delete(&path).await?.expect(StatusCode::NOT_FOUND)?;
     is_ended(context, &upload).await?;
     equal("the bytes used after a cancel", &used(ana).await?, &before)?;
 
     let kept = started(ana, "tile.txt", &shelf, CONTENT).await?;
-    let parts = fill(context, ana, &kept, CONTENT).await?;
-    let file: Value = finish(ana, &kept, &parts)
+    fill(context, ana, &kept, CONTENT).await?;
+    let file: Value = finish(ana, &kept)
         .await?
         .expect(StatusCode::CREATED)?
         .json()?;
@@ -466,10 +445,10 @@ async fn full(context: &Context, account: &Account, total: u64) -> Result<(), Fa
         .await?
         .expect(StatusCode::PAYLOAD_TOO_LARGE)?;
     let late = started(account, "late.txt", &plans, &bytes).await?;
-    let late_parts = fill(context, account, &late, &bytes).await?;
+    fill(context, account, &late, &bytes).await?;
     let first = started(account, "kiln.txt", &plans, &bytes).await?;
-    let parts = fill(context, account, &first, &bytes).await?;
-    let file: Value = finish(account, &first, &parts)
+    fill(context, account, &first, &bytes).await?;
+    let file: Value = finish(account, &first)
         .await?
         .expect(StatusCode::CREATED)?
         .json()?;
@@ -479,7 +458,7 @@ async fn full(context: &Context, account: &Account, total: u64) -> Result<(), Fa
         &bytes,
     )?;
     equal("the bytes used when full", &used(account).await?, &total)?;
-    finish(account, &late, &late_parts)
+    finish(account, &late)
         .await?
         .expect(StatusCode::PAYLOAD_TOO_LARGE)?;
     begin(account, "one.txt", &plans, b"k")

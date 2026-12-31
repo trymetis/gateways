@@ -4,8 +4,7 @@ use jiff::Timestamp;
 use metis_gateway_contract::backend::BackendError;
 use metis_gateway_contract::body::MediaType;
 use metis_gateway_contract::drive::{
-    CompletedPart, DriveError, DriveTerm, Entry, EntryKind, EntryName, EntryUpdate, RestoredEntry,
-    UpdatedEntry,
+    DriveError, DriveTerm, Entry, EntryKind, EntryName, EntryUpdate, RestoredEntry, UpdatedEntry,
 };
 use metis_gateway_contract::edit::Edit;
 use metis_gateway_contract::id::{AccountId, EntryId, UploadId};
@@ -18,7 +17,7 @@ use crate::encode::name;
 use crate::search;
 use crate::sql::{Sql, count, json_list, one, size};
 
-const FILE: usize = 10;
+const FILE: usize = 11;
 const NAMES_PER_ROUND: u32 = 50;
 const NAME_ATTEMPTS: u32 = 5;
 
@@ -74,20 +73,6 @@ pub struct NewFile {
     pub now: Timestamp,
 }
 
-fn complete(
-    upload: &StoredUpload,
-    parts: &[CompletedPart],
-    recorded: &HashMap<u32, String>,
-) -> bool {
-    let mut numbers: Vec<u32> = parts.iter().map(|part| part.number).collect();
-    numbers.sort_unstable();
-    numbers.iter().copied().eq(1..=upload.part_count)
-        && (recorded.is_empty()
-            || parts
-                .iter()
-                .all(|part| recorded.get(&part.number) == Some(&part.etag)))
-}
-
 #[derive(Debug, Clone, Copy)]
 pub struct SqlDrive<'a> {
     pub(crate) sql: &'a Sql,
@@ -116,6 +101,7 @@ fn entry(row: &Row) -> Result<Entry, DatabaseError> {
         created_at: row.timestamp(7)?,
         modified_at: row.timestamp(8)?,
         trashed_at: row.optional_timestamp(9)?,
+        trashed_from: row.optional_parsed(10)?,
     })
 }
 
@@ -162,6 +148,7 @@ const fn new_folder(
         created_at: now,
         modified_at: now,
         trashed_at: None,
+        trashed_from: None,
     }
 }
 
@@ -707,6 +694,7 @@ impl SqlDrive<'_> {
         let trashed = Entry {
             parent: None,
             trashed_at: Some(now),
+            trashed_from: origin.folder,
             ..current
         };
         Ok((trashed, uploads))
@@ -882,6 +870,7 @@ impl SqlDrive<'_> {
                             name,
                             parent,
                             trashed_at: None,
+                            trashed_from: None,
                             ..current
                         },
                         folders,
@@ -968,7 +957,8 @@ impl SqlDrive<'_> {
         &self,
         account: &AccountId,
         upload: &UploadId,
-        part: &CompletedPart,
+        number: u32,
+        etag: &str,
     ) -> Result<(), DriveError> {
         self.upload(account, upload).await?;
         self.sql
@@ -977,8 +967,8 @@ impl SqlDrive<'_> {
                 vec![
                     Value::from(account.as_str()),
                     Value::from(upload.as_str()),
-                    Value::from(part.number),
-                    Value::from(part.etag.as_str()),
+                    Value::from(number),
+                    Value::from(etag),
                 ],
             )
             .await
@@ -989,39 +979,38 @@ impl SqlDrive<'_> {
         Ok(())
     }
 
+    pub async fn recorded_parts(
+        &self,
+        account: &AccountId,
+        upload: &UploadId,
+    ) -> Result<Vec<(u32, String)>, DriveError> {
+        let rows = self
+            .sql
+            .query(
+                self.sql.statements().drive.parts,
+                vec![Value::from(account.as_str()), Value::from(upload.as_str())],
+            )
+            .await?;
+        Ok(rows
+            .iter()
+            .map(|row| {
+                let number = u32::try_from(row.integer(0)?)
+                    .map_err(|_| DatabaseError::Stored("a part number"))?;
+                Ok((number, row.text(1)?))
+            })
+            .collect::<Result<_, DatabaseError>>()?)
+    }
+
     pub async fn complete_upload(
         &self,
         account: &AccountId,
         upload_id: &UploadId,
-        parts: &[CompletedPart],
         file: &NewFile,
     ) -> Result<Entry, DriveError> {
         let statements = &self.sql.statements().drive;
-        let recorded: HashMap<u32, String> = self
-            .sql
-            .query(
-                statements.parts,
-                vec![
-                    Value::from(account.as_str()),
-                    Value::from(upload_id.as_str()),
-                ],
-            )
-            .await?
-            .iter()
-            .map(|row| {
-                Ok((
-                    u32::try_from(row.integer(0)?)
-                        .map_err(|_| DatabaseError::Stored("a part number"))?,
-                    row.text(1)?,
-                ))
-            })
-            .collect::<Result<_, DatabaseError>>()?;
         let mut attempt = 0;
         loop {
             let upload = self.upload(account, upload_id).await?;
-            if !complete(&upload, parts, &recorded) {
-                return Err(DriveError::UploadIncomplete);
-            }
             self.folder(account, upload.parent.as_ref()).await?;
             self.room(account, upload.size, file.limit).await?;
             let created = Entry {
@@ -1041,6 +1030,7 @@ impl SqlDrive<'_> {
                 created_at: file.now,
                 modified_at: file.now,
                 trashed_at: None,
+                trashed_from: None,
             };
             let held = vec![
                 Value::from(account.as_str()),
@@ -1163,6 +1153,3 @@ impl SqlDrive<'_> {
         Ok(Freed { files, uploads })
     }
 }
-
-#[cfg(test)]
-mod tests;

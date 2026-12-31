@@ -3994,6 +3994,7 @@ dependencies = [
  "tower-service",
  "tracing",
  "tracing-subscriber",
+ "url",
  "worker",
 ]
 
@@ -4145,6 +4146,7 @@ dependencies = [
  "sha2",
  "thiserror",
  "tokio",
+ "toml",
  "tracing",
  "tracing-subscriber",
  "url",
@@ -4303,9 +4305,11 @@ dependencies = [
  "axum",
  "base64 0.23.1",
  "bytes",
+ "futures-util",
  "getrandom 0.4.4",
  "jiff",
  "metis-gateway-api",
+ "metis-gateway-blob",
  "metis-gateway-blob-local",
  "metis-gateway-config",
  "metis-gateway-contract",

@@ -1,6 +1,6 @@
 -- name: list
 SELECT seq, id, coalesce(parent, ''), name, kind, size, media_type, created_at, modified_at,
-    trashed_at
+    trashed_at, trashed_from
 FROM drive_entries
 WHERE account = ?1 AND coalesce(parent, '') = ?2
     AND (parent IS NOT NULL OR trashed_at IS NULL)
@@ -9,11 +9,12 @@ ORDER BY name, seq LIMIT ?5
 
 -- name: get
 SELECT seq, id, coalesce(parent, ''), name, kind, size, media_type, created_at, modified_at,
-    trashed_at, file
+    trashed_at, trashed_from, file
 FROM drive_entries WHERE account = ?1 AND id = ?2
 
 -- name: trashed
-SELECT seq, id, '', name, kind, size, media_type, created_at, modified_at, trashed_at
+SELECT seq, id, '', name, kind, size, media_type, created_at, modified_at, trashed_at,
+    trashed_from
 FROM drive_entries
 WHERE account = ?1 AND parent IS NULL AND trashed_at IS NOT NULL
     AND (trashed_at < ?2 OR (trashed_at = ?2 AND seq < ?3))
@@ -106,7 +107,7 @@ WITH RECURSIVE tree (id, depth) AS (
     WHERE e.account = ?1
 )
 SELECT e.seq, e.id, coalesce(e.parent, ''), e.name, e.kind, e.size, e.media_type, e.created_at,
-    e.modified_at, e.trashed_at, e.file
+    e.modified_at, e.trashed_at, e.trashed_from, e.file
 FROM drive_entries e JOIN tree ON e.id = tree.id
 WHERE e.account = ?1
 ORDER BY tree.depth, e.seq

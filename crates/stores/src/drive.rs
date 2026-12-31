@@ -6,12 +6,12 @@ use std::task::Poll;
 use async_trait::async_trait;
 use futures_util::{StreamExt, TryStreamExt, stream};
 use jiff::Timestamp;
-use metis_gateway_blob::{BlobError, BlobKey, BlobStore, Limits, PartsId};
+use metis_gateway_blob::{BlobError, BlobKey, BlobStore, CompletedPart, Limits, PartsId};
 use metis_gateway_contract::backend::{BackendError, Chain};
 use metis_gateway_contract::body::{Blob, Body, MediaType};
 use metis_gateway_contract::drive::{
-    CompletedPart, DownloadTarget, Drive, DriveError, DriveTerm, Entry, EntryName, EntryUpdate,
-    NewUpload, PresignedPart, Quota, RestoredEntry, Transfer, UpdatedEntry, Upload, UploadTarget,
+    DownloadTarget, Drive, DriveError, DriveTerm, Entry, EntryName, EntryUpdate, NewUpload,
+    PresignedPart, Quota, RestoredEntry, Transfer, UpdatedEntry, Upload, UploadTarget,
 };
 use metis_gateway_contract::id::{AccountId, EntryId, UploadId};
 use metis_gateway_contract::page::{Cursor, Limit, Page};
@@ -156,6 +156,44 @@ impl StoredDrive {
         self.blobs.delete(&keys).await.map_err(blob)?;
         tracing::debug!(files = keys.len(), "drive files were deleted");
         Ok(())
+    }
+
+    async fn sent(
+        &self,
+        account: &AccountId,
+        upload: &StoredUpload,
+        key: &BlobKey,
+    ) -> Result<Vec<CompletedPart>, DriveError> {
+        let recorded = self.sql.drive().recorded_parts(account, &upload.id).await?;
+        let mut parts: Vec<CompletedPart> = if recorded.is_empty() && self.blobs.can_presign() {
+            let parts_id = PartsId::new(upload.parts_id.clone());
+            let sent = match self
+                .blobs
+                .sent_parts(key, &parts_id, self.platform.now())
+                .await
+            {
+                Err(BlobError::NotFound) => Vec::new(),
+                sent => sent.map_err(blob)?,
+            };
+            if sent.iter().map(|sent| sent.size).sum::<u64>() != upload.size {
+                return Err(DriveError::UploadIncomplete);
+            }
+            sent.into_iter().map(|sent| sent.part).collect()
+        } else {
+            recorded
+                .into_iter()
+                .map(|(number, etag)| CompletedPart { number, etag })
+                .collect()
+        };
+        parts.sort_by_key(|part| part.number);
+        if !parts
+            .iter()
+            .map(|part| part.number)
+            .eq(1..=upload.part_count)
+        {
+            return Err(DriveError::UploadIncomplete);
+        }
+        Ok(parts)
     }
 
     fn target(
@@ -422,7 +460,7 @@ impl Drive for StoredDrive {
         upload: &UploadId,
         number: u32,
         body: Body,
-    ) -> Result<CompletedPart, DriveError> {
+    ) -> Result<(), DriveError> {
         let stored = self.sql.drive().upload(account, upload).await?;
         let parts = PartsId::new(stored.parts_id);
         if number == 0 || number > stored.part_count {
@@ -445,21 +483,22 @@ impl Drive for StoredDrive {
         count.check(size)?;
         let etag = stored.map_err(blob)?;
         tracing::debug!(account = %account, upload = %upload, part = number, bytes = size, "an upload part was written");
-        let part = CompletedPart { number, etag };
-        self.sql.drive().record_part(account, upload, &part).await?;
-        Ok(part)
+        self.sql
+            .drive()
+            .record_part(account, upload, number, &etag)
+            .await
     }
 
     async fn complete_upload(
         &self,
         account: &AccountId,
         upload: &UploadId,
-        parts: Vec<CompletedPart>,
     ) -> Result<Entry, DriveError> {
         let stored = self.sql.drive().upload(account, upload).await?;
-        let blob_key = key(stored.blob_key)?;
+        let blob_key = key(stored.blob_key.clone())?;
         match arrived(self.blobs.as_ref(), &blob_key, stored.size).await {
             Err(DriveError::UploadIncomplete) => {
+                let parts = self.sent(account, &stored, &blob_key).await?;
                 self.blobs
                     .complete_parts(&blob_key, &PartsId::new(stored.parts_id.clone()), &parts)
                     .await
@@ -478,7 +517,7 @@ impl Drive for StoredDrive {
         let completed = self
             .sql
             .drive()
-            .complete_upload(account, upload, &parts, &file)
+            .complete_upload(account, upload, &file)
             .await;
         if matches!(completed, Err(DriveError::UploadNotFound)) {
             let ended = UnfinishedUpload {
