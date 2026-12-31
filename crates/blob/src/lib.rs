@@ -4,7 +4,8 @@ use std::fmt;
 use async_trait::async_trait;
 use jiff::Timestamp;
 use metis_gateway_contract::backend::{BackendError, Chain};
-use metis_gateway_contract::body::Body;
+use metis_gateway_contract::body::{Body, MediaType};
+use metis_gateway_contract::drive::EntryName;
 use metis_gateway_contract::id::AccountId;
 
 const MAIL: &str = "mail";
@@ -135,6 +136,34 @@ pub struct SentPart {
     pub size: u64,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Saved {
+    pub disposition: String,
+    pub media_type: MediaType,
+}
+
+impl Saved {
+    #[must_use]
+    pub fn new(name: &EntryName, media_type: MediaType) -> Self {
+        let name = name.as_str();
+        let plain: String = name
+            .chars()
+            .map(|c| match c {
+                '"' | '\\' | '%' => '_',
+                c if c == ' ' || c.is_ascii_graphic() => c,
+                _ => '_',
+            })
+            .collect();
+        Self {
+            disposition: format!(
+                "attachment; filename=\"{plain}\"; filename*=UTF-8''{}",
+                segment(name)
+            ),
+            media_type,
+        }
+    }
+}
+
 #[derive(DebugCustom)]
 pub struct Stored {
     #[debug(skip)]
@@ -214,6 +243,7 @@ pub trait BlobStore: Send + Sync {
     fn presign_get(
         &self,
         key: &BlobKey,
+        saved: &Saved,
         expires_at: Timestamp,
         now: Timestamp,
     ) -> Result<String, BlobError>;
@@ -247,3 +277,6 @@ pub fn lifetime(expires_at: Timestamp, now: Timestamp) -> Result<std::time::Dura
         .filter(|duration| duration.as_secs() > 0)
         .ok_or(BlobError::Expiry)
 }
+
+#[cfg(test)]
+mod tests;

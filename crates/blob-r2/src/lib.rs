@@ -8,8 +8,8 @@ use bytes::Bytes;
 use futures_util::{Stream, StreamExt};
 use jiff::Timestamp;
 use metis_gateway_blob::{
-    BlobError, BlobKey, BlobStore, CompletedPart, Limits, PartsId, SentPart, Stored, lifetime,
-    logged, ordered, part_number,
+    BlobError, BlobKey, BlobStore, CompletedPart, Limits, PartsId, Saved, SentPart, Stored,
+    lifetime, logged, ordered, part_number,
 };
 use metis_gateway_contract::backend::{BackendError, Chain};
 use metis_gateway_contract::body::{Body, BodyError};
@@ -324,13 +324,18 @@ impl BlobStore for R2Blobs {
     fn presign_get(
         &self,
         key: &BlobKey,
+        saved: &Saved,
         expires_at: Timestamp,
         now: Timestamp,
     ) -> Result<String, BlobError> {
         let signer = self.signer()?;
-        Ok(signer
+        let mut action = signer
             .bucket
-            .get_object(Some(&signer.credentials), key.as_str())
+            .get_object(Some(&signer.credentials), key.as_str());
+        let answered = action.query_mut();
+        answered.insert("response-content-disposition", saved.disposition.as_str());
+        answered.insert("response-content-type", saved.media_type.as_str());
+        Ok(action
             .sign_with_time(lifetime(expires_at, now)?, &now)
             .into())
     }

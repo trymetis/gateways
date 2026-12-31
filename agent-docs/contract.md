@@ -123,6 +123,7 @@ Every route, with its fields and its credential, is in `spec/openapi.json`; this
 - **A download or upload is a link the browser uses, or `relay`**, where the app's server moves the bytes with the account's token. The file store decides which.
   - An upload by link is always in parts, a small file in one, because the store ends the links with the upload. A link for a whole file would work until it expires and could replace a completed file.
   - Relayed parts stay under Lambda's 6 MB and the Worker's 100 MB.
+- **A download link saves the file under its name and type**, because the store knows neither. Opening it always downloads; an app that shows a file loads the link into its own page.
 - **An upload ends when it is completed or cancelled, or when its folder is trashed or deleted**, and nothing can be sent to it afterwards.
   - Completing it takes no list of parts: the gateway asks the file store which ones came by link, and records the relayed ones itself. A missing part or a wrong size answers `409` and leaves the upload open.
 - **An upload past `DRIVE_MAX_BYTES` answers `413` when it starts and again when it completes**, because others may have finished in between; it can complete later, once there is room.

@@ -6,7 +6,7 @@ use std::task::Poll;
 use async_trait::async_trait;
 use futures_util::{StreamExt, TryStreamExt, stream};
 use jiff::Timestamp;
-use metis_gateway_blob::{BlobError, BlobKey, BlobStore, CompletedPart, Limits, PartsId};
+use metis_gateway_blob::{BlobError, BlobKey, BlobStore, CompletedPart, Limits, PartsId, Saved};
 use metis_gateway_contract::backend::{BackendError, Chain};
 use metis_gateway_contract::body::{Blob, Body, MediaType};
 use metis_gateway_contract::drive::{
@@ -374,9 +374,11 @@ impl Drive for StoredDrive {
                 let file = self.sql.drive().file(account, id).await?;
                 let now = self.platform.now();
                 let expires_at = self.expiry(now);
+                let media_type = file.entry.media_type.unwrap_or_else(MediaType::unknown);
+                let saved = Saved::new(&file.entry.name, media_type);
                 let url = self
                     .blobs
-                    .presign_get(&key(file.blob_key)?, expires_at, now)
+                    .presign_get(&key(file.blob_key)?, &saved, expires_at, now)
                     .map_err(blob)?;
                 tracing::debug!(account = %account, entry = %id, %expires_at, "a download link was signed");
                 Ok(DownloadTarget::Link { url, expires_at })

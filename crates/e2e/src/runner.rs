@@ -15,6 +15,7 @@ pub mod view;
 use std::time::Duration;
 
 use jiff::Timestamp;
+use metis_gateway_contract::drive::Transfer;
 use reqwest::Client;
 
 use self::check::{Failure, Report};
@@ -34,6 +35,7 @@ pub struct Target {
     pub url: String,
     pub admin_key: String,
     pub control: Option<String>,
+    pub transfer: Option<Transfer>,
 }
 
 impl Target {
@@ -70,6 +72,7 @@ async fn prepare(options: &Options, target: &Target) -> Result<Context, Failure>
         receiver,
         started,
         wait: options.wait,
+        transfer: target.transfer,
     })
 }
 

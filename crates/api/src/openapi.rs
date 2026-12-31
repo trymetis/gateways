@@ -29,7 +29,7 @@ impl Modify for Security {
     }
 }
 
-pub const SPEC_VERSION: &str = "2.0.0-rc.4";
+pub const SPEC_VERSION: &str = "2.0.0-rc.5";
 
 #[derive(Debug, OpenApi)]
 #[openapi(

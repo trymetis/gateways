@@ -6,7 +6,7 @@ use std::sync::Arc;
 use axum::Router;
 use axum::body::Bytes;
 use axum::extract::{Query, State};
-use axum::http::header::{ETAG, HOST};
+use axum::http::header::{CONTENT_DISPOSITION, CONTENT_TYPE, ETAG, HOST};
 use axum::http::{HeaderMap, Method, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use metis_gateway_contract::backend::Chain;
@@ -33,9 +33,13 @@ struct Storage {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Upload {
+struct Asked {
     upload_id: Option<String>,
     part_number: Option<u32>,
+    #[serde(rename = "response-content-disposition")]
+    disposition: Option<String>,
+    #[serde(rename = "response-content-type")]
+    content_type: Option<String>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -73,12 +77,12 @@ async fn pass(
     State(storage): State<Storage>,
     method: Method,
     uri: Uri,
-    Query(upload): Query<Upload>,
+    Query(asked): Query<Asked>,
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Response, StorageError> {
     if method == Method::GET
-        && let Some(id) = &upload.upload_id
+        && let Some(id) = &asked.upload_id
     {
         let sent = storage.sent.lock().await;
         return Ok(listing(sent.get(id).unwrap_or(&Parts::new())).into_response());
@@ -94,7 +98,7 @@ async fn pass(
     let answer = request.send().await?;
     let (status, etag) = (answer.status(), answer.headers().get(ETAG).cloned());
     if status.is_success()
-        && let (Some(id), Some(number)) = (upload.upload_id, upload.part_number)
+        && let (Some(id), Some(number)) = (asked.upload_id, asked.part_number)
         && let Some(etag) = etag.as_ref().and_then(|etag| etag.to_str().ok())
     {
         let etag = etag.to_owned();
@@ -103,7 +107,15 @@ async fn pass(
             .or_default()
             .insert(number, Part { etag, size });
     }
-    let headers: HeaderMap = etag.map(|etag| (ETAG, etag)).into_iter().collect();
+    let value = |text: Option<String>| text.and_then(|text| text.parse().ok());
+    let headers: HeaderMap = [
+        (ETAG, etag),
+        (CONTENT_DISPOSITION, value(asked.disposition)),
+        (CONTENT_TYPE, value(asked.content_type)),
+    ]
+    .into_iter()
+    .filter_map(|(name, value)| Some((name, value?)))
+    .collect();
     Ok((status, headers, answer.bytes().await?).into_response())
 }
 

@@ -51,3 +51,21 @@ async fn requests_reach_wrangler_as_signed_and_the_parts_it_took_are_listed() {
     }
     assert_eq!(listed, [true, false]);
 }
+
+#[tokio::test]
+async fn a_download_answers_the_name_and_type_its_link_asks_for() {
+    let (listener, worker_url) = crate::local::listen().await.unwrap();
+    crate::local::serve(listener, Router::new().fallback(any(wrangler)));
+    let storage = start(&worker_url).await.unwrap();
+    let query = "response-content-disposition=attachment%3B%20filename%3Dkiln.csv\
+                 &response-content-type=text%2Fcsv";
+    let file = Client::new()
+        .get(format!("{storage}/glaze-files/drive/file-4?{query}"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(
+        ["content-disposition", "content-type"].map(|name| file.headers()[name].to_str().unwrap()),
+        ["attachment; filename=kiln.csv", "text/csv"]
+    );
+}

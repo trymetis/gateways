@@ -6,6 +6,7 @@ use super::process::Server;
 use super::{HEALTH, STORAGE_LIMIT, STORAGE_LIMIT_BYTES, command, fresh_folder, newer};
 use crate::runner::check::{Failure, Report};
 use crate::runner::{self, Options, Target};
+use metis_gateway_contract::drive::Transfer;
 
 const URL: &str = "http://localhost:8080";
 const ADMIN_KEY: &str = "mgk_test";
@@ -33,6 +34,7 @@ pub async fn run(
         url: URL.to_owned(),
         admin_key: ADMIN_KEY.to_owned(),
         control: Some(format!("{URL}/control")),
+        transfer: Some(Transfer::Links),
     };
     runner::run(options, &target, report).await;
     report.record(

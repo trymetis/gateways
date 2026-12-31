@@ -5,8 +5,8 @@ use async_trait::async_trait;
 use futures_util::TryStreamExt;
 use jiff::Timestamp;
 use metis_gateway_blob::{
-    BlobError, BlobKey, BlobStore, CompletedPart, Limits, PartsId, SentPart, Stored, lifetime,
-    ordered, part_number,
+    BlobError, BlobKey, BlobStore, CompletedPart, Limits, PartsId, Saved, SentPart, Stored,
+    lifetime, ordered, part_number,
 };
 use metis_gateway_contract::backend::{BackendError, Chain};
 use metis_gateway_contract::body::{Body, BodyError};
@@ -326,12 +326,17 @@ impl BlobStore for S3Blobs {
     fn presign_get(
         &self,
         key: &BlobKey,
+        saved: &Saved,
         expires_at: Timestamp,
         now: Timestamp,
     ) -> Result<String, BlobError> {
-        Ok(self
+        let mut action = self
             .bucket
-            .get_object(Some(&self.credentials), key.as_str())
+            .get_object(Some(&self.credentials), key.as_str());
+        let answered = action.query_mut();
+        answered.insert("response-content-disposition", saved.disposition.as_str());
+        answered.insert("response-content-type", saved.media_type.as_str());
+        Ok(action
             .sign_with_time(lifetime(expires_at, now)?, &now)
             .into())
     }

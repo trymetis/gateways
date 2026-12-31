@@ -1,6 +1,7 @@
 use std::time::Duration;
 
 use jiff::Timestamp;
+use metis_gateway_contract::drive::Transfer;
 use reqwest::Client;
 use serde_json::Value;
 
@@ -93,6 +94,7 @@ pub struct Context {
     pub receiver: Option<Receiver>,
     pub started: Timestamp,
     pub wait: Duration,
+    pub transfer: Option<Transfer>,
 }
 
 impl Context {

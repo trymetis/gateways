@@ -128,6 +128,7 @@ async fn run(
                 url: running.url,
                 admin_key: running.admin_key,
                 control: running.control,
+                transfer: None,
             };
             runner::run(options, &target, report).await;
             Ok(())

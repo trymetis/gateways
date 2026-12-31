@@ -1,4 +1,5 @@
-use reqwest::{Method, StatusCode};
+use metis_gateway_contract::drive::Transfer;
+use reqwest::{Method, Response, StatusCode};
 use serde_json::{Value, json};
 
 use super::check::{Failure, Report, equal, holds};
@@ -136,6 +137,7 @@ async fn download(context: &Context, account: &Account, id: &str) -> Result<Vec<
             .await
             .map_err(|error| Failure::new(format!("the download link failed: {error}")))?;
         holds("the download link answers", response.status().is_success())?;
+        saved(account, id, &response).await?;
         let linked = response
             .bytes()
             .await
@@ -143,6 +145,54 @@ async fn download(context: &Context, account: &Account, id: &str) -> Result<Vec<
         equal("the link's bytes", &linked.to_vec(), &relayed)?;
     }
     Ok(relayed)
+}
+
+async fn saved(account: &Account, id: &str, answer: &Response) -> Result<(), Failure> {
+    let entry: Value = account
+        .api
+        .get(&format!("/v2/drive/entries/{id}"))
+        .await?
+        .expect(StatusCode::OK)?
+        .json()?;
+    let header = |name: &str| answer.headers().get(name)?.to_str().ok();
+    let name = format!("filename=\"{}\"", view::string(&entry, "/name")?);
+    holds(
+        "the link saves the file under its name",
+        header("content-disposition").is_some_and(|value| value.contains(&name)),
+    )?;
+    equal(
+        "the type the link answers",
+        &header("content-type"),
+        &entry["mediaType"].as_str(),
+    )
+}
+
+async fn transferred(context: &Context, expected: Transfer) -> Result<(), Failure> {
+    let ana = &context.world.accounts[0];
+    let shelf = folder(ana, &format!("Clay samples {}", context.world.run)).await?;
+    let file = upload(context, ana, "clay.txt", &shelf).await?;
+    let id = view::string(&file, "/id")?;
+    let download: Value = ana
+        .api
+        .get(&format!("/v2/drive/entries/{id}/download"))
+        .await?
+        .expect(StatusCode::OK)?
+        .json()?;
+    let sent = started(ana, "clay.txt", &shelf, CONTENT).await?;
+    let (up, down) = match expected {
+        Transfer::Links => ("parts", "link"),
+        Transfer::Relay => ("relay", "relay"),
+    };
+    equal(
+        "how files are sent and fetched",
+        &json!([sent["target"]["kind"], download["kind"]]),
+        &json!([up, down]),
+    )?;
+    ana.api
+        .delete(&format!("/v2/drive/entries/{shelf}"))
+        .await?
+        .expect(StatusCode::NO_CONTENT)
+        .map(|_| ())
 }
 
 async fn used(account: &Account) -> Result<u64, Failure> {
@@ -493,6 +543,12 @@ pub async fn run(context: &Context, report: &mut Report) {
         "drive: an upload that ends, cancelled or completed, ends its links",
         cancelled(context).await,
     );
+    if let Some(expected) = context.transfer {
+        report.record(
+            "drive: files go by link or relay, as the gateway is set up",
+            transferred(context, expected).await,
+        );
+    }
     let ana = &context.world.accounts[0];
     let what = "drive: a file fills the storage limit and nothing goes past it";
     match limit(ana).await {

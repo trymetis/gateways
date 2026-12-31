@@ -6,7 +6,7 @@ use async_trait::async_trait;
 use futures_util::StreamExt;
 use jiff::Timestamp;
 use metis_gateway_blob::{
-    BlobError, BlobKey, BlobStore, CompletedPart, Limits, PartsId, SentPart, Stored, logged,
+    BlobError, BlobKey, BlobStore, CompletedPart, Limits, PartsId, Saved, SentPart, Stored, logged,
     ordered,
 };
 use metis_gateway_contract::backend::BackendError;
@@ -248,6 +248,7 @@ impl BlobStore for LocalBlobs {
     fn presign_get(
         &self,
         _key: &BlobKey,
+        _saved: &Saved,
         _expires_at: Timestamp,
         _now: Timestamp,
     ) -> Result<String, BlobError> {

@@ -7,7 +7,7 @@ use axum::body::Body as HttpBody;
 use axum::extract::{Path, State};
 use axum::http::header::{
     ACCESS_CONTROL_ALLOW_HEADERS, ACCESS_CONTROL_ALLOW_METHODS, ACCESS_CONTROL_ALLOW_ORIGIN,
-    CONTENT_LENGTH,
+    CONTENT_DISPOSITION, CONTENT_LENGTH, CONTENT_TYPE,
 };
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::middleware::map_response;
@@ -16,7 +16,7 @@ use axum::routing;
 use futures_util::StreamExt;
 use jiff::Timestamp;
 use metis_gateway_blob::{
-    BlobError, BlobKey, BlobStore, CompletedPart, Limits, PartsId, SentPart, Stored,
+    BlobError, BlobKey, BlobStore, CompletedPart, Limits, PartsId, Saved, SentPart, Stored,
 };
 use metis_gateway_blob_local::LocalBlobs;
 use metis_gateway_contract::backend::Chain;
@@ -27,7 +27,10 @@ const STORAGE_PATH: &str = "/storage";
 
 #[derive(Debug, Clone)]
 enum Target {
-    File(BlobKey),
+    File {
+        key: BlobKey,
+        saved: Saved,
+    },
     Part {
         key: BlobKey,
         parts: PartsId,
@@ -162,10 +165,15 @@ impl BlobStore for LinkedBlobs {
     fn presign_get(
         &self,
         key: &BlobKey,
+        saved: &Saved,
         expires_at: Timestamp,
         _now: Timestamp,
     ) -> Result<String, BlobError> {
-        Ok(self.sign(Target::File(key.clone()), expires_at))
+        let target = Target::File {
+            key: key.clone(),
+            saved: saved.clone(),
+        };
+        Ok(self.sign(target, expires_at))
     }
 
     fn presign_part(
@@ -189,12 +197,16 @@ async fn download(
     State(blobs): State<LinkedBlobs>,
     Path(token): Path<String>,
 ) -> Result<Response, StorageError> {
-    let Target::File(key) = blobs.target(&token)? else {
+    let Target::File { key, saved } = blobs.target(&token)? else {
         return Err(StorageError::Link);
     };
     let stored = blobs.get(&key).await?;
-    let length = [(CONTENT_LENGTH, stored.size)];
-    Ok((length, HttpBody::from_stream(stored.body)).into_response())
+    let headers = [
+        (CONTENT_LENGTH, stored.size.to_string()),
+        (CONTENT_DISPOSITION, saved.disposition),
+        (CONTENT_TYPE, saved.media_type.into()),
+    ];
+    Ok((headers, HttpBody::from_stream(stored.body)).into_response())
 }
 
 async fn upload(

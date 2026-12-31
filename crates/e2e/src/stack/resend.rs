@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
+use metis_gateway_contract::drive::Transfer;
 use reqwest::Client;
 use serde_json::{Value, json};
 
@@ -206,6 +207,7 @@ pub async fn run(
         url: URL.to_owned(),
         admin_key,
         control: Some(resend.control.clone()),
+        transfer: Some(Transfer::Relay),
     };
     runner::run(options, &target, report).await;
     report.record(

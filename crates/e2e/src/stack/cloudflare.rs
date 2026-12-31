@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use metis_gateway_contract::drive::Transfer;
 
 use toml::{Table, Value, toml};
 
@@ -104,6 +105,7 @@ pub async fn run(cli: &Path, options: &Options, report: &mut Report) -> Result<(
         url,
         admin_key: ADMIN_KEY.to_owned(),
         control: Some(control),
+        transfer: Some(Transfer::Links),
     };
     runner::run(options, &target, report).await;
     report.record(

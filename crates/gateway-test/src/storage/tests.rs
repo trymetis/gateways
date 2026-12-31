@@ -73,14 +73,25 @@ async fn parts_sent_to_their_links_make_the_file_its_own_link_answers() {
     bench.finish().await;
     let now = Timestamp::now();
     let expires_at = now + SignedDuration::from_secs(60);
+    let saved = Saved::new(
+        &"Kiln plan.txt".parse().unwrap(),
+        "text/plain".parse().unwrap(),
+    );
     let link = bench
         .blobs
-        .presign_get(&bench.key, expires_at, now)
+        .presign_get(&bench.key, &saved, expires_at, now)
         .unwrap();
+    let file = bench.client.get(link).send().await.unwrap();
+    let headers = ["content-disposition", "content-type"]
+        .map(|name| file.headers()[name].to_str().unwrap().to_owned());
     assert_eq!(
-        bench.send(Method::GET, &link, "").await,
-        (200, "kiln schedule".to_owned())
+        headers,
+        [
+            "attachment; filename=\"Kiln plan.txt\"; filename*=UTF-8''Kiln%20plan%2Etxt",
+            "text/plain"
+        ]
     );
+    assert_eq!(file.text().await.unwrap(), "kiln schedule");
 }
 
 #[tokio::test]

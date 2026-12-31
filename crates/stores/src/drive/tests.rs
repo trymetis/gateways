@@ -5,12 +5,13 @@ use bytes::Bytes;
 use futures_executor::block_on;
 use jiff::{SignedDuration, Timestamp};
 use metis_gateway_blob::{
-    BlobError, BlobKey, BlobStore, CompletedPart, Limits, PartsId, SentPart, Stored,
+    BlobError, BlobKey, BlobStore, CompletedPart, Limits, PartsId, Saved, SentPart, Stored,
 };
 use metis_gateway_contract::backend::BackendError;
 use metis_gateway_contract::body::Body;
 use metis_gateway_contract::drive::{
-    Drive, DriveError, Entry, EntryUpdate, NewUpload, Transfer, Upload, UploadTarget,
+    DownloadTarget, Drive, DriveError, Entry, EntryUpdate, NewUpload, Transfer, Upload,
+    UploadTarget,
 };
 use metis_gateway_contract::edit::Edit;
 use metis_gateway_contract::id::{AccountId, EntryId};
@@ -98,7 +99,13 @@ impl BlobStore for Held {
         unimplemented!()
     }
 
-    fn presign_get(&self, _: &BlobKey, _: Timestamp, _: Timestamp) -> Result<String, BlobError> {
+    fn presign_get(
+        &self,
+        _: &BlobKey,
+        _: &Saved,
+        _: Timestamp,
+        _: Timestamp,
+    ) -> Result<String, BlobError> {
         unimplemented!()
     }
 
@@ -955,8 +962,14 @@ impl BlobStore for Linked {
         self.0.abort_parts(key, parts).await
     }
 
-    fn presign_get(&self, key: &BlobKey, _: Timestamp, _: Timestamp) -> Result<String, BlobError> {
-        Ok(key.as_str().to_owned())
+    fn presign_get(
+        &self,
+        _: &BlobKey,
+        saved: &Saved,
+        _: Timestamp,
+        _: Timestamp,
+    ) -> Result<String, BlobError> {
+        Ok(format!("{} as {}", saved.disposition, saved.media_type))
     }
 
     fn presign_part(
@@ -1013,6 +1026,14 @@ async fn parts_sent_by_link_are_found_when_the_upload_is_completed() {
     let entry = complete().await.unwrap();
     assert_eq!((refused, entry.size), (vec![true, true, true], Some(5)));
     assert_eq!(blobs.get(&key).await.unwrap().size, 5);
+    let link = drive.download(&account(), &entry.id).await.unwrap();
+    let DownloadTarget::Link { url, .. } = link else {
+        panic!("{link:?}");
+    };
+    assert_eq!(
+        url,
+        "attachment; filename=\"firing-log.txt\"; filename*=UTF-8''firing-log%2Etxt as text/plain"
+    );
 }
 
 #[tokio::test]

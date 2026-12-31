@@ -6,6 +6,7 @@ use std::process::Command;
 use std::time::Duration;
 
 use bytes::Bytes;
+use metis_gateway_contract::drive::Transfer;
 use reqwest::Client;
 use serde_json::{Value, json};
 use zip::ZipWriter;
@@ -212,6 +213,7 @@ pub async fn run(
         url: view::string(&added, "/gateway/url")?,
         admin_key: view::string(&added, "/adminKey")?,
         control: Some(control),
+        transfer: Some(Transfer::Links),
     };
     runner::run(options, &target, report).await;
     report.record(
