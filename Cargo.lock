@@ -3937,7 +3937,7 @@ dependencies = [
 
 [[package]]
 name = "metis-gateway-cli"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "aws-config",
  "aws-sdk-eventbridge",
@@ -3972,7 +3972,7 @@ dependencies = [
 
 [[package]]
 name = "metis-gateway-cloudflare"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "async-trait",
  "axum",
