@@ -44,6 +44,7 @@ The gateways are described in [resend.md](resend.md), [ses.md](ses.md) and [clou
 - **`set`, `rotate` and `status` first take the gateway whose settings are in the environment**, then look on every account whose keys are set, Cloudflare before AWS.
 - **A DNS record is added unless one like it stands.** A second SPF record, or an MX record beside another provider's, is answered with `added` false for a person to settle.
   - For AWS and Resend that needs `CLOUDFLARE_API_TOKEN` and the domain in a zone there; otherwise every record is answered with `added` false.
+  - Cloudflare asks for a long TXT record as one quoted string and lists it as several, so the two are compared joined and without quotes. A DNS crate refuses the first, which is over DNS's 255 characters a string.
 - **Something of the same name that belongs to another domain is refused**, never taken over.
 
 ### Cloudflare
@@ -79,5 +80,5 @@ The gateways are described in [resend.md](resend.md), [ses.md](ses.md) and [clou
 - **On Cloudflare the domain is a whole zone**, never a subdomain, because Email Routing is set up on the zone.
 - **Rotating the signing key on Cloudflare drops the old one at once**, because it cannot be read back; a notification on its way is refused by a client that has fetched the new key.
 - **`remove cloudflare --purge` deletes files one by one**, so a large drive takes long.
-- **No test calls Cloudflare.** The token's permissions come from its documentation and are unconfirmed: Workers Scripts, D1, Workers R2 Storage and Email Sending on the account, and Email Routing Rules, Zone Settings, DNS and Zone Read on the zone.
+- **No test calls Cloudflare**, so a change to what the command asks of it is checked by hand on an account. The token needs Workers Scripts, D1, Workers R2 Storage and Email Sending on the account, and Email Routing Rules, Zone Settings, DNS and Zone Read on the zone.
 - **HEIC and AVIF are not read**, because their decoders are C libraries.

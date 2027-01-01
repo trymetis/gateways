@@ -11,14 +11,16 @@ use worker::send::{SendFuture, SendWrapper};
 use worker::wasm_bindgen::{JsCast, JsValue};
 use worker::{EmailAttachment, SendEmail, SendEmailBuilder};
 
-const PASSED_HEADERS: [&str; 5] = [
-    "message-id",
+const PASSED_HEADERS: [&str; 4] = [
     "in-reply-to",
     "references",
     "list-unsubscribe",
     "list-unsubscribe-post",
 ];
-const REFUSING_CODES: [&str; 3] = [
+const REFUSING_CODES: [&str; 6] = [
+    "E_VALIDATION_ERROR",
+    "E_TOO_MANY_RECIPIENTS",
+    "E_TOO_MANY_ATTACHMENTS",
     "E_RECIPIENT_NOT_ALLOWED",
     "E_RECIPIENT_PLAN_RESTRICTED",
     "E_CONTENT_TOO_LARGE",
@@ -28,8 +30,8 @@ const REFUSING_CODES: [&str; 3] = [
 pub enum SendFailure {
     #[error("the message cannot be read")]
     Unparsed(#[source] ParseError),
-    #[error("Cloudflare cannot send the message: {0}")]
-    Cloudflare(String),
+    #[error("Cloudflare cannot send the message")]
+    Cloudflare(#[source] worker::Error),
 }
 
 #[derive(DebugCustom)]
@@ -129,15 +131,15 @@ fn message(mail: &ParsedMail) -> SendEmailBuilder {
     builder.headers(headers(mail).unchecked_ref()).build()
 }
 
-fn refused(error: &JsValue) -> SendError {
-    let text = error.dyn_ref::<worker::js_sys::Error>().map_or_else(
-        || format!("{error:?}"),
-        |error| String::from(error.message()),
-    );
-    if REFUSING_CODES.iter().any(|code| text.contains(code)) {
-        SendError::Rejected(text)
-    } else {
-        SendError::Backend(BackendError::new(SendFailure::Cloudflare(text)))
+fn failure(error: worker::Error) -> SendError {
+    match error {
+        worker::Error::EmailRecipientSuppressed(reason) => SendError::Rejected(reason),
+        worker::Error::UnknownJsError {
+            code: Some(code),
+            message,
+            ..
+        } if REFUSING_CODES.contains(&code.as_str()) => SendError::Rejected(message),
+        other => SendError::Backend(BackendError::new(SendFailure::Cloudflare(other))),
     }
 }
 
@@ -149,7 +151,7 @@ impl Sender for WorkerSender {
         let email = self.email.0.clone();
         let sent = SendFuture::new(async move { email.send_with_builder(&message(&mail)).await })
             .await
-            .map_err(|error| refused(&error))?;
+            .map_err(|error| failure(error.into()))?;
         let id = sent.message_id();
         let bracketed = if id.starts_with('<') {
             id.clone()
@@ -162,3 +164,6 @@ impl Sender for WorkerSender {
         })
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -4,6 +4,7 @@ use crate::answer::DnsRecord;
 const SENDERS: &str = "v=spf1";
 const POLICY: &str = "v=dmarc1";
 const MAIL: &str = "MX";
+const BETWEEN_STRINGS: &str = "\" \"";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Standing {
@@ -14,6 +15,7 @@ pub enum Standing {
 
 fn plain(content: &str) -> String {
     content
+        .replace(BETWEEN_STRINGS, "")
         .trim_matches('"')
         .trim_end_matches('.')
         .to_ascii_lowercase()

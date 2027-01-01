@@ -28,7 +28,35 @@ const SAVE_ATTEMPTS: u32 = 20;
 const PAGE_SIZE: &str = "100";
 const POLL: Duration = Duration::from_millis(500);
 const ROUTING_VERIFIER: &str = "mx.cloudflare.net";
-const MESSAGE_ID: &str = "message-id";
+const CUSTOM_HEADER: &str = "x-";
+const ALLOWED_HEADERS: [&str; 26] = [
+    "in-reply-to",
+    "references",
+    "thread-index",
+    "thread-topic",
+    "list-unsubscribe",
+    "list-unsubscribe-post",
+    "list-id",
+    "list-archive",
+    "list-help",
+    "list-owner",
+    "list-post",
+    "list-subscribe",
+    "precedence",
+    "auto-submitted",
+    "content-language",
+    "keywords",
+    "comments",
+    "importance",
+    "priority",
+    "sensitivity",
+    "organization",
+    "require-recipient-valid-since",
+    "expires",
+    "reply-by",
+    "archived-at",
+    "otp-token",
+];
 
 #[derive(Debug, thiserror::Error)]
 enum ControlError {
@@ -46,6 +74,8 @@ enum ControlError {
     Saved(#[source] std::io::Error),
     #[error("wrangler saved no file {0} of {1} bytes")]
     NotSaved(String, u64),
+    #[error("Cloudflare refuses the header {0}, so the message is not sent")]
+    Header(String),
     #[error(transparent)]
     Mime(#[from] MimeError),
 }
@@ -60,6 +90,7 @@ impl IntoResponse for ControlError {
             | Self::Routing(_)
             | Self::Saved(_)
             | Self::NotSaved(..)
+            | Self::Header(_)
             | Self::Mime(_) => StatusCode::BAD_GATEWAY,
         };
         (status, Chain(&self).to_string()).into_response()
@@ -165,6 +196,17 @@ fn on_domain(address: &str, domain: &str) -> bool {
         .is_some_and(|(_, host)| host.eq_ignore_ascii_case(domain))
 }
 
+fn accepted<'a>(names: impl IntoIterator<Item = &'a String>) -> Result<(), ControlError> {
+    let allowed = |name: &str| {
+        let name = name.to_ascii_lowercase();
+        name.starts_with(CUSTOM_HEADER) || ALLOWED_HEADERS.contains(&name.as_str())
+    };
+    names
+        .into_iter()
+        .find(|name| !allowed(name))
+        .map_or(Ok(()), |name| Err(ControlError::Header(name.clone())))
+}
+
 async fn saved(root: &FilePath, stem: &str) -> Result<Option<Vec<u8>>, std::io::Error> {
     let mut folders = vec![root.to_owned()];
     while let Some(folder) = folders.pop() {
@@ -199,7 +241,6 @@ impl SentItem {
         let mut headers: Vec<(String, String)> = self
             .headers
             .iter()
-            .filter(|(name, _)| !name.eq_ignore_ascii_case(MESSAGE_ID))
             .map(|(name, value)| (name.clone(), value.clone()))
             .collect();
         headers.push(("Message-ID".to_owned(), bracketed(&self.message_id)));
@@ -318,6 +359,7 @@ impl Local {
     }
 
     async fn loop_back(&self, item: &SentItem) -> Result<(), ControlError> {
+        accepted(item.headers.keys())?;
         let recipients: Vec<String> = item
             .to
             .iter()
@@ -375,6 +417,7 @@ async fn sent(Shared(local): Shared<Local>) -> Result<Json<Vec<control::Sent>>, 
     items.sort_by(|left, right| left.sent_at.cmp(&right.sent_at));
     let mut sent = Vec::with_capacity(items.len());
     for item in &items {
+        accepted(item.headers.keys())?;
         let files = local.attachments(item).await?;
         sent.push(item.sent(files.iter().map(mime::Attachment::captured).collect()));
     }

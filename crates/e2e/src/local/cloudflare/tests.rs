@@ -1,6 +1,6 @@
 use crate::control::Verdict;
 
-use super::{bracketed, saved, verified};
+use super::{ControlError, accepted, bracketed, saved, verified};
 
 #[test]
 fn a_spam_delivery_carries_a_failed_dmarc_result_from_email_routing_first() {
@@ -10,6 +10,18 @@ fn a_spam_delivery_carries_a_failed_dmarc_result_from_email_routing_first() {
 Subject: Kiln schedule\r\n\r\nNoon.\r\n"
             .to_vec()
     );
+}
+
+#[test]
+fn a_send_with_a_header_cloudflare_writes_itself_is_refused() {
+    let names = ["In-Reply-To".to_owned(), "Message-ID".to_owned()];
+    assert!(matches!(accepted(&names), Err(ControlError::Header(name)) if name == "Message-ID"));
+}
+
+#[test]
+fn a_send_with_reply_and_custom_headers_is_accepted() {
+    let names = ["References", "List-Unsubscribe", "X-Kiln"].map(str::to_owned);
+    assert!(accepted(&names).is_ok());
 }
 
 #[test]

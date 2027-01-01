@@ -41,6 +41,19 @@ fn a_record_is_recognised_through_quotes_case_and_a_final_dot() {
 }
 
 #[test]
+fn a_long_key_asked_for_as_one_string_and_listed_as_two_is_recognised() {
+    let first = format!("v=DKIM1; k=rsa; p={}", "glazekiln".repeat(26));
+    let second = "conestone".repeat(17);
+    assert_eq!(
+        stands(
+            &wanted("TXT", &format!("\"{first}{second}\"")),
+            &found("TXT", &format!("\"{first}\" \"{second}\""))
+        ),
+        Standing::Present
+    );
+}
+
+#[test]
 fn a_second_sender_policy_is_never_put_beside_the_first() {
     assert_eq!(
         stands(

@@ -57,9 +57,10 @@ The gateways are described in [resend.md](resend.md), [ses.md](ses.md) and [clou
 - **The release is version 9.9.9**, so the image it names never stands in for a published one.
 - **Resend's stand-in follows Resend's OpenAPI spec.** It starts with no domain and no webhook, so mail moves only once the command has set both up.
 - **SES's stand-in reads from Floci what the command set up**, the receipt rule and the topic, and does what Floci does not: publish the DKIM records and wait until they verify the domain, deliver mail, give looped mail SES's Message-ID and report deliveries.
-- **R2's links go through a stand-in to wrangler's own S3 address**, which checks their signature (`local/cloudflare/storage.rs`). The stand-in lists an upload's parts and answers a download's name and type, which wrangler cannot, so both are proven on R2 nowhere.
+- **R2's links go through a stand-in to wrangler's own S3 address**, which checks their signature (`local/cloudflare/storage.rs`). The stand-in lists an upload's parts and answers a download's name and type, which wrangler cannot, so no test proves either on R2.
   - That address needs keys in `wrangler.toml`, so the runner writes a copy of the shipped one with them.
 - **Cloudflare's stand-in reads sends from wrangler's Local Explorer** and their attachments from the files wrangler saves.
+  - A send with a header Cloudflare refuses is not delivered and fails the checks, because wrangler takes any header.
 
 ### The test gateway
 
