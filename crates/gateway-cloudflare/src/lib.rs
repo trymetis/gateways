@@ -24,9 +24,9 @@ use metis_gateway_contract::platform::Platform;
 use metis_gateway_db::{Component, MigrateError, Sql};
 use metis_gateway_db_d1::D1;
 use metis_gateway_stores::{
-    AsciiSlugger, DriveSettings, DriveStoreError, LocalAccounts, LogSettings, MailSettings, Policy,
-    SharedSettings, SharedSettingsError, StoredCalendar, StoredChanges, StoredContacts,
-    StoredDrive, StoredMail, StoredOAuth, StoredSubscriptions,
+    AsciiSlugger, DriveSettings, LocalAccounts, LogSettings, MailSettings, Policy, SharedSettings,
+    SharedSettingsError, StoredCalendar, StoredChanges, StoredContacts, StoredDrive, StoredMail,
+    StoredOAuth, StoredSubscriptions, Uploads, UploadsError,
 };
 use tower_service::Service as _;
 use tracing::level_filters::LevelFilter;
@@ -79,7 +79,7 @@ enum StartError {
     #[error(transparent)]
     Migrate(#[from] MigrateError),
     #[error(transparent)]
-    Drive(#[from] DriveStoreError),
+    Uploads(#[from] UploadsError),
 }
 
 #[derive(Debug)]
@@ -171,6 +171,7 @@ async fn assemble(env: &Env, context: Lifetime) -> Result<Arc<Gateway>, StartErr
         sql.migrate(&COMPONENTS, platform.now()).await?;
         let _ = MIGRATED.set(());
     }
+    let uploads = Uploads::new(blobs, &config.drive)?;
     Ok(Arc::new(Gateway {
         settings: config.settings.clone(),
         platform: platform.clone(),
@@ -186,16 +187,16 @@ async fn assemble(env: &Env, context: Lifetime) -> Result<Arc<Gateway>, StartErr
         changes: Arc::new(StoredChanges::new(sql.clone())),
         mail: Some(Arc::new(StoredMail::new(
             sql.clone(),
-            blobs.clone(),
+            uploads.clone(),
             platform.clone(),
             Arc::new(sender),
         ))),
         drive: Some(Arc::new(StoredDrive::new(
             sql.clone(),
-            blobs,
+            uploads,
             platform.clone(),
-            config.drive,
-        )?)),
+            config.drive.max_bytes,
+        ))),
         calendar: Some(Arc::new(StoredCalendar::new(sql.clone(), platform.clone()))),
         contacts: Some(Arc::new(StoredContacts::new(sql, platform))),
     }))
@@ -290,7 +291,7 @@ fn tidy(env: Env, context: ScheduleContext) -> SendFuture<impl Future<Output = (
             }
         };
         if let Err(error) = sweep(&gateway).await {
-            tracing::error!(error = %Chain(&error), "old trash was not all deleted");
+            tracing::error!(error = %Chain(&error), "old trash and uploads were not all deleted");
         }
     })
 }

@@ -19,9 +19,9 @@ use metis_gateway_contract::oauth::TokenHash;
 use metis_gateway_contract::platform::Platform;
 use metis_gateway_db::{Component, MigrateError, Sql};
 use metis_gateway_stores::{
-    AsciiSlugger, DriveSettings, DriveStoreError, LocalAccounts, LogSettings, MailSettings,
-    SharedSettings, SharedSettingsError, StoredCalendar, StoredChanges, StoredContacts,
-    StoredDrive, StoredMail, StoredOAuth, StoredSubscriptions,
+    AsciiSlugger, DriveSettings, LocalAccounts, LogSettings, MailSettings, SharedSettings,
+    SharedSettingsError, StoredCalendar, StoredChanges, StoredContacts, StoredDrive, StoredMail,
+    StoredOAuth, StoredSubscriptions, Uploads, UploadsError,
 };
 use tokio::net::TcpListener;
 use tracing::level_filters::LevelFilter;
@@ -77,7 +77,7 @@ enum StartError {
     #[error(transparent)]
     Migrate(#[from] MigrateError),
     #[error(transparent)]
-    Drive(#[from] DriveStoreError),
+    Uploads(#[from] UploadsError),
     #[error("the gateway cannot listen: {0}")]
     Listen(#[source] std::io::Error),
     #[error("the gateway stopped serving: {0}")]
@@ -111,7 +111,7 @@ async fn shutdown() {
 async fn tidy(gateway: Arc<Gateway>) {
     loop {
         if let Err(error) = sweep(&gateway).await {
-            tracing::error!(error = %Chain(&error), "old trash was not all deleted");
+            tracing::error!(error = %Chain(&error), "old trash and uploads were not all deleted");
         }
         tokio::time::sleep(DAY).await;
     }
@@ -151,6 +151,7 @@ async fn run(vars: HashMap<String, String>) -> Result<(), StartError> {
     sql.migrate(&COMPONENTS, platform.now()).await?;
     tracing::info!("the database is ready");
 
+    let uploads = Uploads::new(blobs, &drive)?;
     let gateway = Arc::new(Gateway {
         settings,
         platform: platform.clone(),
@@ -166,16 +167,16 @@ async fn run(vars: HashMap<String, String>) -> Result<(), StartError> {
         changes: Arc::new(StoredChanges::new(sql.clone())),
         mail: Some(Arc::new(StoredMail::new(
             sql.clone(),
-            blobs.clone(),
+            uploads.clone(),
             platform.clone(),
             Arc::new(ResendSender::new(resend.clone())),
         ))),
         drive: Some(Arc::new(StoredDrive::new(
             sql.clone(),
-            blobs,
+            uploads,
             platform.clone(),
-            drive,
-        )?)),
+            drive.max_bytes,
+        ))),
         calendar: Some(Arc::new(StoredCalendar::new(sql.clone(), platform.clone()))),
         contacts: Some(Arc::new(StoredContacts::new(sql, platform))),
     });
@@ -184,10 +185,7 @@ async fn run(vars: HashMap<String, String>) -> Result<(), StartError> {
     let every = Duration::try_from(own.poll_every.0).unwrap_or(Duration::from_secs(300));
     tracing::info!(seconds = every.as_secs(), "the catch-up poll is running");
     tokio::spawn(inbound.clone().poll(every));
-    if gateway.settings.empty_trash_days.is_set() {
-        tracing::info!("old trash and spam are deleted once a day");
-        tokio::spawn(tidy(gateway.clone()));
-    }
+    tokio::spawn(tidy(gateway.clone()));
     let router = build_router(gateway);
     let router = if let Some(secret) = own.webhook_secret {
         router.merge(inbound.router(secret))

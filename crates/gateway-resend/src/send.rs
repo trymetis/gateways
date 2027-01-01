@@ -18,6 +18,7 @@ const PASSED_HEADERS: [&str; 5] = [
     "list-unsubscribe",
     "list-unsubscribe-post",
 ];
+const LARGEST_MESSAGE: u64 = 40_000_000;
 const ACCOUNT_TAG: &str = "account";
 const REFUSING_STATUSES: [u16; 3] = [400, 403, 422];
 
@@ -122,6 +123,10 @@ fn email(mail: &ParsedMail, account: &AccountId) -> CreateEmailBaseOptions {
 
 #[async_trait]
 impl Sender for ResendSender {
+    fn largest_message(&self) -> u64 {
+        LARGEST_MESSAGE
+    }
+
     async fn send(&self, account: &AccountId, raw: &Bytes) -> Result<Receipt, SendError> {
         let mail =
             parse_mail(raw).map_err(|error| BackendError::new(SendFailure::Unparsed(error)))?;

@@ -1,22 +1,19 @@
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 use axum::Json;
 use axum::body::Body as HttpBody;
 use axum::extract::State;
-use axum::http::header::CONTENT_LENGTH;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
-use futures_util::StreamExt;
 use jiff::Timestamp;
-use metis_gateway_contract::body::{Body, BodyError};
 use metis_gateway_contract::change::{Change, ItemChange, LocatedKind};
 use metis_gateway_contract::drive::{
-    DownloadTarget, Drive, DriveTerm, Entry, EntryName, EntryUpdate, NewUpload, Quota, Upload,
+    DownloadTarget, Drive, DriveTerm, Entry, EntryName, EntryUpdate, NewUpload, Quota,
 };
 use metis_gateway_contract::id::{AccountId, EntryId, UploadId};
 use metis_gateway_contract::page::{Cursor, Limit};
 use metis_gateway_contract::search::parse_search;
+use metis_gateway_contract::upload::Upload;
 use serde::Deserialize;
 use utoipa::{IntoParams, ToSchema};
 
@@ -26,6 +23,7 @@ use crate::extract::{JsonBody, OptionalBody, Params, Segments};
 use crate::gateway::Gateway;
 use crate::mail::{SearchRequest, streamed};
 use crate::notify;
+use crate::upload;
 use crate::wire::{PageParams, list};
 
 list!(EntryList, Entry);
@@ -447,41 +445,9 @@ pub async fn put_part(
     headers: HeaderMap,
     body: HttpBody,
 ) -> Result<StatusCode, ApiError> {
-    let limit = u64::try_from(gateway.settings.max_body_bytes).unwrap_or(u64::MAX);
-    let declared = headers
-        .get(CONTENT_LENGTH)
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.parse::<u64>().ok());
-    if declared.is_some_and(|length| length > limit) {
-        return Err(ApiError::too_large(
-            "the part is larger than the gateway accepts",
-        ));
-    }
-    let mut seen = 0_u64;
-    let exceeded = Arc::new(AtomicBool::new(false));
-    let over = Arc::clone(&exceeded);
-    let stream: Body = Box::pin(
-        body.into_data_stream()
-            .map(move |chunk| {
-                let chunk = chunk.map_err(BodyError::new)?;
-                seen = seen.saturating_add(u64::try_from(chunk.len()).unwrap_or(u64::MAX));
-                if seen > limit {
-                    over.store(true, Ordering::Relaxed);
-                    Err(BodyError::new(
-                        "the part is larger than the gateway accepts",
-                    ))
-                } else {
-                    Ok(chunk)
-                }
-            })
-            .boxed(),
-    );
-    let written = store.write_part(&account, &id, number, stream).await;
-    if exceeded.load(Ordering::Relaxed) {
-        return Err(ApiError::too_large(
-            "the part is larger than the gateway accepts",
-        ));
-    }
+    let part = upload::part(&gateway, &headers, body)?;
+    let written = store.write_part(&account, &id, number, part.body).await;
+    part.exceeded.check()?;
     written?;
     Ok(StatusCode::NO_CONTENT)
 }

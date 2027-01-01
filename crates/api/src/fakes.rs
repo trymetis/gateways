@@ -27,7 +27,7 @@ use metis_gateway_contract::contacts::{
 };
 use metis_gateway_contract::drive::{
     DownloadTarget, Drive, DriveError, DriveTerm, Entry, EntryKind, EntryName, EntryUpdate,
-    NewUpload, Quota, RestoredEntry, Transfer, UpdatedEntry, Upload,
+    NewUpload, Quota, RestoredEntry, Transfer, UpdatedEntry,
 };
 use metis_gateway_contract::edit::Edit;
 use metis_gateway_contract::id::{
@@ -36,8 +36,8 @@ use metis_gateway_contract::id::{
 };
 use metis_gateway_contract::mail::{
     DeletedMarker, Flags, Folder, HeaderName, Mail, MailError, MailTerm, Message, MessageFolder,
-    MessageHeader, MessageIds, MessageSummary, Placement, Sent, StoredAttachment, Thread,
-    ThreadSummary, parse_mail,
+    MessageHeader, MessageIds, MessageSummary, NewAttachmentUpload, Placement, Sent,
+    StoredAttachment, Thread, ThreadSummary, UploadedAttachment, parse_mail,
 };
 use metis_gateway_contract::meta::Resource;
 use metis_gateway_contract::name::ShortName;
@@ -54,12 +54,14 @@ use metis_gateway_contract::slug::{Slug, SlugError, Slugger};
 use metis_gateway_contract::subscription::{
     Subscription, SubscriptionError, SubscriptionStore, SubscriptionTarget,
 };
+use metis_gateway_contract::upload::{Upload, UploadTarget};
 
 use crate::gateway::Gateway;
 use crate::settings::{EmptyTrashDays, Settings, SigningKeys, TokenKey};
 use crate::token;
 
 pub const DOMAIN: &str = "quillfeather.org";
+pub const LARGEST_ATTACHMENT: u64 = 4096;
 pub const PUBLIC_URL: &str = "https://gw.quillfeather.org";
 pub const ADMIN_KEY: &str = "mgk_kiln-ledger-admin";
 pub const SEED: [u8; 32] = [
@@ -1093,6 +1095,25 @@ struct MailState {
     sent: Vec<Bytes>,
     next: u32,
     refuse: Option<String>,
+    uploads: Vec<FakeUpload>,
+}
+
+#[derive(Debug)]
+struct FakeUpload {
+    account: AccountId,
+    id: UploadId,
+    declared: NewAttachmentUpload,
+    bytes: Vec<u8>,
+    completed: bool,
+    used_at: Timestamp,
+}
+
+impl MailState {
+    fn upload(&mut self, account: &AccountId, id: &UploadId) -> Option<&mut FakeUpload> {
+        self.uploads
+            .iter_mut()
+            .find(|found| &found.account == account && &found.id == id)
+    }
 }
 
 #[derive(Debug, Default)]
@@ -1613,6 +1634,119 @@ impl Mail for FakeMail {
         _delivery: metis_gateway_contract::mail::Delivery,
     ) -> Result<Option<MessageId>, MailError> {
         self.find_by_provider_id(account, provider_id).await
+    }
+
+    async fn start_upload(
+        &self,
+        account: &AccountId,
+        declared: NewAttachmentUpload,
+    ) -> Result<Upload, MailError> {
+        if declared.size > LARGEST_ATTACHMENT {
+            return Err(MailError::AttachmentTooLarge);
+        }
+        self.with(|state| {
+            let upload: UploadId = id(&format!("upload-{}", state.uploads.len() + 1));
+            let part_size = declared.size;
+            state.uploads.push(FakeUpload {
+                account: account.clone(),
+                id: upload.clone(),
+                declared,
+                bytes: Vec::new(),
+                completed: false,
+                used_at: at("2026-03-04T12:00:00Z"),
+            });
+            Ok(Upload {
+                id: upload,
+                part_size,
+                target: UploadTarget::Relay { part_count: 1 },
+            })
+        })
+    }
+
+    async fn write_part(
+        &self,
+        account: &AccountId,
+        upload: &UploadId,
+        _number: u32,
+        mut body: Body,
+    ) -> Result<(), MailError> {
+        let mut written = Vec::new();
+        while let Some(chunk) = body.next().await {
+            written.extend_from_slice(&chunk.map_err(BackendError::new)?);
+        }
+        self.with(|state| {
+            let found = state
+                .upload(account, upload)
+                .filter(|found| !found.completed)
+                .ok_or(MailError::UploadNotFound)?;
+            found.bytes = written;
+            Ok(())
+        })
+    }
+
+    async fn complete_upload(
+        &self,
+        account: &AccountId,
+        upload: &UploadId,
+    ) -> Result<(), MailError> {
+        self.with(|state| {
+            let found = state
+                .upload(account, upload)
+                .ok_or(MailError::UploadNotFound)?;
+            if u64::try_from(found.bytes.len()).unwrap() != found.declared.size {
+                return Err(MailError::UploadIncomplete);
+            }
+            found.completed = true;
+            Ok(())
+        })
+    }
+
+    async fn uploaded(
+        &self,
+        account: &AccountId,
+        upload: &UploadId,
+    ) -> Result<UploadedAttachment, MailError> {
+        self.with(|state| {
+            let found = state
+                .upload(account, upload)
+                .ok_or(MailError::UploadNotFound)?;
+            if !found.completed {
+                return Err(MailError::UploadIncomplete);
+            }
+            Ok(UploadedAttachment {
+                filename: found.declared.filename.clone(),
+                blob: Blob {
+                    media_type: found.declared.media_type.clone(),
+                    size: Some(found.declared.size),
+                    body: body_of(Bytes::from(found.bytes.clone())),
+                },
+            })
+        })
+    }
+
+    async fn delete_upload(&self, account: &AccountId, upload: &UploadId) -> Result<(), MailError> {
+        self.with(|state| {
+            state
+                .upload(account, upload)
+                .ok_or(MailError::UploadNotFound)?;
+            state
+                .uploads
+                .retain(|found| &found.account != account || &found.id != upload);
+            Ok(())
+        })
+    }
+
+    async fn delete_uploads_before(
+        &self,
+        account: &AccountId,
+        before: Timestamp,
+    ) -> Result<(), MailError> {
+        self.with(|state| {
+            state
+                .uploads
+                .retain(|found| &found.account != account || found.used_at >= before);
+        });
+        Ok(())
     }
 
     async fn used(&self, account: &AccountId) -> Result<u64, MailError> {

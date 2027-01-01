@@ -20,9 +20,9 @@ use metis_gateway_contract::oauth::TokenHash;
 use metis_gateway_contract::platform::Platform;
 use metis_gateway_db::{Component, MigrateError, Sql};
 use metis_gateway_stores::{
-    AsciiSlugger, DriveSettings, DriveStoreError, LocalAccounts, LogSettings, MailSettings,
-    SharedSettings, SharedSettingsError, StoredCalendar, StoredChanges, StoredContacts,
-    StoredDrive, StoredMail, StoredOAuth, StoredSubscriptions,
+    AsciiSlugger, DriveSettings, LocalAccounts, LogSettings, MailSettings, SharedSettings,
+    SharedSettingsError, StoredCalendar, StoredChanges, StoredContacts, StoredDrive, StoredMail,
+    StoredOAuth, StoredSubscriptions, Uploads, UploadsError,
 };
 use tracing::level_filters::LevelFilter;
 
@@ -74,7 +74,7 @@ enum StartError {
     #[error(transparent)]
     Migrate(#[from] MigrateError),
     #[error(transparent)]
-    Drive(#[from] DriveStoreError),
+    Uploads(#[from] UploadsError),
     #[error("SES_INBOUND_BUCKET is required when files are not in S3")]
     NoInboundBucket,
     #[error("AWS_REGION is not set")]
@@ -124,6 +124,7 @@ async fn run(vars: HashMap<String, String>) -> Result<(), StartError> {
     sql.ready(&COMPONENTS, platform.now()).await?;
     tracing::info!("the database is ready");
 
+    let uploads = Uploads::new(blobs, &drive)?;
     let gateway = Arc::new(Gateway {
         settings,
         platform: platform.clone(),
@@ -139,7 +140,7 @@ async fn run(vars: HashMap<String, String>) -> Result<(), StartError> {
         changes: Arc::new(StoredChanges::new(sql.clone())),
         mail: Some(Arc::new(StoredMail::new(
             sql.clone(),
-            blobs.clone(),
+            uploads.clone(),
             platform.clone(),
             Arc::new(SesSender::new(
                 aws_sdk_sesv2::Client::new(&aws),
@@ -149,10 +150,10 @@ async fn run(vars: HashMap<String, String>) -> Result<(), StartError> {
         ))),
         drive: Some(Arc::new(StoredDrive::new(
             sql.clone(),
-            blobs,
+            uploads,
             platform.clone(),
-            drive,
-        )?)),
+            drive.max_bytes,
+        ))),
         calendar: Some(Arc::new(StoredCalendar::new(sql.clone(), platform.clone()))),
         contacts: Some(Arc::new(StoredContacts::new(sql.clone(), platform.clone()))),
     });

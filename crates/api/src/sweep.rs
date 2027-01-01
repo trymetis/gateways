@@ -12,11 +12,13 @@ use crate::error::ApiError;
 use crate::gateway::Gateway;
 use crate::notify;
 
+const UNUSED_UPLOAD_KEPT: SignedDuration = SignedDuration::from_hours(24);
+
 #[derive(Debug, thiserror::Error)]
 pub enum SweepError {
     #[error("the accounts cannot be listed")]
     Accounts(#[from] AccountsError),
-    #[error("the trash of {0} accounts could not be emptied")]
+    #[error("the old trash and uploads of {0} accounts could not be deleted")]
     Unfinished(usize),
 }
 
@@ -61,9 +63,13 @@ async fn empty_mail(
 async fn empty(
     gateway: &Arc<Gateway>,
     account: &AccountId,
+    unused_since: Timestamp,
     mail_before: Option<Timestamp>,
     drive_before: Option<Timestamp>,
 ) -> Result<(), AccountSweepError> {
+    if let Some(mail) = &gateway.mail {
+        mail.delete_uploads_before(account, unused_since).await?;
+    }
     if let (Some(mail), Some(before)) = (&gateway.mail, mail_before) {
         let messages = empty_mail(gateway, mail.as_ref(), account, before).await?;
         tracing::debug!(account = %account, messages, "an account's old trash and spam were deleted");
@@ -82,18 +88,19 @@ fn before(now: Timestamp, days: NonZeroU16) -> Timestamp {
 
 pub async fn sweep(gateway: &Arc<Gateway>) -> Result<(), SweepError> {
     let days = gateway.settings.empty_trash_days;
-    if !days.is_set() {
-        return Ok(());
-    }
     let now = gateway.platform.now();
+    let unused_since = now
+        .saturating_sub(UNUSED_UPLOAD_KEPT)
+        .unwrap_or(Timestamp::MIN);
     let mail_before = days.mail.map(|days| before(now, days));
     let drive_before = days.drive.map(|days| before(now, days));
     let accounts = gateway.accounts.list().await?;
     let mut failed = 0;
     for account in accounts.into_iter().filter(|account| !account.deleted) {
         let account = account.identity.id;
-        if let Err(error) = empty(gateway, &account, mail_before, drive_before).await {
-            tracing::error!(account = %account, ?error, "an account's old trash could not be deleted");
+        if let Err(error) = empty(gateway, &account, unused_since, mail_before, drive_before).await
+        {
+            tracing::error!(account = %account, ?error, "an account's old trash and uploads could not be deleted");
             failed += 1;
         }
     }

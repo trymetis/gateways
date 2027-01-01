@@ -26,6 +26,8 @@ const REFUSING_CODES: [&str; 6] = [
     "E_CONTENT_TOO_LARGE",
 ];
 
+const LARGEST_MESSAGE: u64 = 25 * 1024 * 1024;
+
 #[derive(Debug, thiserror::Error)]
 pub enum SendFailure {
     #[error("the message cannot be read")]
@@ -145,6 +147,10 @@ fn failure(error: worker::Error) -> SendError {
 
 #[async_trait]
 impl Sender for WorkerSender {
+    fn largest_message(&self) -> u64 {
+        LARGEST_MESSAGE
+    }
+
     async fn send(&self, _account: &AccountId, raw: &Bytes) -> Result<Receipt, SendError> {
         let mail =
             parse_mail(raw).map_err(|error| BackendError::new(SendFailure::Unparsed(error)))?;

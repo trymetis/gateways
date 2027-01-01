@@ -1,5 +1,6 @@
 mod compose;
 mod ingest;
+pub mod uploads;
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -20,7 +21,7 @@ use metis_gateway_contract::backend::Chain;
 use metis_gateway_contract::body::{Blob, Body, MediaType};
 use metis_gateway_contract::calendar::TimeZoneName;
 use metis_gateway_contract::change::{Change, ItemChange, LocatedKind};
-use metis_gateway_contract::id::{AccountId, AttachmentId, MessageId, ThreadId};
+use metis_gateway_contract::id::{AccountId, AttachmentId, MessageId, ThreadId, UploadId};
 use metis_gateway_contract::mail::{
     Flags, Folder, HeaderName, Mail, MailError, MailTerm, Message, MessageFolder, MessageIdHeader,
     MessageIds, MessageSummary, Placement, Sent, Thread, ThreadSummary,
@@ -649,6 +650,9 @@ pub enum AttachmentInput {
         message: MessageId,
         attachment: AttachmentId,
     },
+    Upload {
+        upload: UploadId,
+    },
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, ToSchema)]
@@ -749,6 +753,14 @@ async fn attachment_of(
                 bytes: collect(blob.body).await?,
             })
         }
+        AttachmentInput::Upload { upload } => {
+            let uploaded = store.uploaded(account, &upload).await?;
+            Ok(Attachment {
+                filename: uploaded.filename,
+                media_type: uploaded.blob.media_type,
+                bytes: collect(uploaded.blob.body).await?,
+            })
+        }
     }
 }
 
@@ -843,6 +855,8 @@ pub struct DraftSaved {
     responses(
         (status = 201, description = "The draft is saved", body = DraftSaved),
         (status = 400, description = "A value is refused", body = ErrorBody),
+        (status = 404, description = "An attachment names a file that is not there", body = ErrorBody),
+        (status = 409, description = "An attachment names an upload that is not completed", body = ErrorBody),
     ),
     security(("account" = [])),
     tag = "mail"
@@ -884,7 +898,8 @@ async fn is_draft(store: &dyn Mail, account: &AccountId, id: &MessageId) -> Resu
     request_body = Draft,
     responses(
         (status = 200, description = "The draft is replaced", body = DraftSaved),
-        (status = 404, description = "No draft has that id", body = ErrorBody),
+        (status = 404, description = "No draft has that id, or an attachment names a file that is not there", body = ErrorBody),
+        (status = 409, description = "An attachment names an upload that is not completed", body = ErrorBody),
     ),
     security(("account" = [])),
     tag = "mail"
@@ -1010,6 +1025,8 @@ pub async fn send_draft(
     responses(
         (status = 200, description = "Sent; id is null when the Sent copy could not be stored", body = Sent),
         (status = 400, description = "A value is refused", body = ErrorBody),
+        (status = 404, description = "An attachment names a file that is not there", body = ErrorBody),
+        (status = 409, description = "An attachment names an upload that is not completed", body = ErrorBody),
         (status = 422, description = "The mail provider refused the message, and would again; the error says why", body = ErrorBody),
     ),
     security(("account" = [])),

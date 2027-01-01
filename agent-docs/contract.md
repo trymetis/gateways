@@ -100,6 +100,10 @@ Every route, with its fields and its credential, is in `spec/openapi.json`; this
 ### Mail: sending and receiving
 
 - **A message is sent from the account's own address and needs a recipient.** A draft carries its reply headers as text, and becomes the Sent copy under the same id.
+- **An attachment is the file itself, one in a stored message, or an upload.** An upload takes a file no single request could hold, and lets a draft be saved often without sending its files again.
+  - It is started, sent and completed as a drive's upload is, by link or `relay`, and its bucket needs the same CORS rule.
+  - Any number of drafts and sends may name it, and each keeps its own copy. One unused for a day is deleted, so an undone send still finds its files.
+  - One that could not fit in a message the provider takes answers `413` when it starts, before its bytes are sent.
 - **A message that was sent but could not be stored answers `200` with `{ "id": null }`**, because an error would make the client send it again.
 - **Mail arrives only for accounts that exist.** Mail to `name+anything` arrives for `name`, which an account's name cannot imitate because it holds no `+`.
 - **The same message arriving twice is stored once**, matched by its Message-ID and by the provider's id. The Sent copy does not count, so mail to oneself is in both folders.
@@ -115,7 +119,7 @@ Every route, with its fields and its credential, is in `spec/openapi.json`; this
 - **A thread is keyed by the first Message-ID in `References`, else `In-Reply-To`, else its own.**
 - **A conversation leaves Trash and Spam out of its count and preview**, and opening it answers every message with its folder.
   - A message deleted for good leaves `{ date, deletedAt }` and nothing else about it, until the conversation has no message left. A draft leaves nothing.
-- **`MAIL_EMPTY_TRASH_DAYS` deletes for good, once a day, what has been in Trash or Spam that long**, counted from when it was put there. Without it nothing is deleted by itself.
+- **`MAIL_EMPTY_TRASH_DAYS` deletes permanently, once a day, what has been in Trash or Spam that long**, counted from when it was put there. Without it nothing is deleted by itself.
 
 ### Drive
 

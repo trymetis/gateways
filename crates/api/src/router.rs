@@ -194,6 +194,22 @@ fn mail_routes() -> Router<MailState> {
         )
         .route("/v2/mail/drafts/{id}/send", post(mail::send_draft))
         .route("/v2/mail/send", post(mail::send))
+        .route(
+            "/v2/mail/uploads",
+            post(mail::uploads::start_attachment_upload),
+        )
+        .route(
+            "/v2/mail/uploads/{id}",
+            delete(mail::uploads::delete_attachment_upload),
+        )
+        .route(
+            "/v2/mail/uploads/{id}/parts/{n}",
+            put(mail::uploads::put_attachment_part),
+        )
+        .route(
+            "/v2/mail/uploads/{id}/complete",
+            post(mail::uploads::complete_attachment_upload),
+        )
         .route("/v2/mail/changes", get(changes::mail_changes))
 }
 

@@ -5,26 +5,30 @@ use async_trait::async_trait;
 use bytes::{Bytes, BytesMut};
 use futures_util::StreamExt;
 use jiff::Timestamp;
-use metis_gateway_blob::{BlobKey, BlobStore};
+use metis_gateway_blob::{BlobKey, BlobStore, PartsId};
 use metis_gateway_contract::address::EmailAddress;
 use metis_gateway_contract::backend::{BackendError, Chain};
 use metis_gateway_contract::body::{Blob, Body, BodyError, MediaType};
-use metis_gateway_contract::id::{AccountId, AttachmentId, MessageId, ThreadId};
+use metis_gateway_contract::id::{AccountId, AttachmentId, MessageId, ThreadId, UploadId};
 use metis_gateway_contract::mail::{
     Delivery, Flags, Folder, HeaderName, Mail, MailError, MailTerm, Message, MessageFolder,
-    MessageHeader, MessageIdHeader, MessageIds, MessageSummary, ParseError, ParsedMail, Placement,
-    Sent, Thread, ThreadSummary, offset, parse_mail,
+    MessageHeader, MessageIdHeader, MessageIds, MessageSummary, NewAttachmentUpload, ParseError,
+    ParsedMail, Placement, Sent, Thread, ThreadSummary, UploadedAttachment, offset, parse_mail,
 };
 use metis_gateway_contract::page::{Cursor, Limit, Page};
 use metis_gateway_contract::platform::Platform;
 use metis_gateway_contract::search::SearchQuery;
-use metis_gateway_db::{DeletedMessage, NewMail, Sql};
+use metis_gateway_contract::upload::Upload;
+use metis_gateway_db::{AttachmentUpload, DeletedMessage, NewMail, Sql, UnfinishedUpload};
 
 use crate::ids;
+use crate::uploads::{Parts, PartsError, Uploads};
 
 const RAW_MEDIA_TYPE: &str = "message/rfc822";
 const MESSAGE_ID: &str = "message-id";
 const BLIND_COPY: &str = "bcc";
+const ENCODED_LINE_HOLDS: u64 = 57;
+const ENCODED_LINE: u64 = 78;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Receipt {
@@ -42,6 +46,7 @@ pub enum SendError {
 
 #[async_trait]
 pub trait Sender: Send + Sync {
+    fn largest_message(&self) -> u64;
     async fn send(&self, account: &AccountId, raw: &Bytes) -> Result<Receipt, SendError>;
 }
 
@@ -79,6 +84,31 @@ impl From<MailStoreError> for MailError {
     fn from(error: MailStoreError) -> Self {
         Self::Backend(BackendError::new(error))
     }
+}
+
+impl From<PartsError> for MailError {
+    fn from(error: PartsError) -> Self {
+        match error {
+            PartsError::Incomplete => Self::UploadIncomplete,
+            PartsError::Size { expected, written } => Self::PartSize { expected, written },
+            PartsError::Backend(error) => Self::Backend(error),
+        }
+    }
+}
+
+const fn encoded(size: u64) -> u64 {
+    size.div_ceil(ENCODED_LINE_HOLDS)
+        .saturating_mul(ENCODED_LINE)
+}
+
+fn parts_of(upload: &AttachmentUpload) -> Result<Parts, BackendError> {
+    Ok(Parts {
+        key: BlobKey::try_from(upload.blob_key.clone()).map_err(BackendError::new)?,
+        id: PartsId::new(upload.parts_id.clone()),
+        size: upload.size,
+        part_size: upload.part_size,
+        count: upload.part_count,
+    })
 }
 
 fn body(bytes: Bytes) -> Body {
@@ -130,6 +160,7 @@ fn parsed(raw: &Bytes) -> Result<ParsedMail, MailError> {
 pub struct StoredMail {
     sql: Sql,
     blobs: Arc<dyn BlobStore>,
+    uploads: Uploads,
     platform: Arc<dyn Platform>,
     sender: Arc<dyn Sender>,
 }
@@ -138,16 +169,31 @@ impl StoredMail {
     #[must_use]
     pub fn new(
         sql: Sql,
-        blobs: Arc<dyn BlobStore>,
+        uploads: Uploads,
         platform: Arc<dyn Platform>,
         sender: Arc<dyn Sender>,
     ) -> Self {
         Self {
             sql,
-            blobs,
+            blobs: uploads.blobs(),
+            uploads,
             platform,
             sender,
         }
+    }
+
+    async fn end_uploads(&self, ended: Vec<UnfinishedUpload>) -> Result<(), MailError> {
+        let mut keys = Vec::with_capacity(ended.len());
+        for upload in ended {
+            let key = BlobKey::try_from(upload.blob_key).map_err(BackendError::new)?;
+            self.blobs
+                .abort_parts(&key, &PartsId::new(upload.parts_id))
+                .await
+                .map_err(BackendError::new)?;
+            keys.push(key);
+        }
+        self.blobs.delete(&keys).await.map_err(BackendError::new)?;
+        Ok(())
     }
 
     async fn put(&self, account: &AccountId, raw: &Bytes) -> Result<BlobKey, MailError> {
@@ -553,6 +599,135 @@ impl Mail for StoredMail {
         })
     }
 
+    async fn start_upload(
+        &self,
+        account: &AccountId,
+        upload: NewAttachmentUpload,
+    ) -> Result<Upload, MailError> {
+        if encoded(upload.size) > self.sender.largest_message() {
+            return Err(MailError::AttachmentTooLarge);
+        }
+        let platform = self.platform.as_ref();
+        let now = platform.now();
+        let id = UploadId::try_from(ids::uuid(platform)?).map_err(BackendError::new)?;
+        let key = BlobKey::message(account, &ids::uuid(platform)?);
+        let (parts, target) = self.uploads.start(key, upload.size, now).await?;
+        let stored = AttachmentUpload {
+            filename: upload.filename,
+            media_type: upload.media_type,
+            size: upload.size,
+            blob_key: parts.key.as_str().to_owned(),
+            parts_id: parts.id.as_str().to_owned(),
+            part_size: parts.part_size,
+            part_count: parts.count,
+            completed: false,
+        };
+        let started = self
+            .sql
+            .mail()
+            .start_upload(account, &id, &stored, now)
+            .await;
+        if let Err(error) = started {
+            self.blobs
+                .abort_parts(&parts.key, &parts.id)
+                .await
+                .map_err(BackendError::new)?;
+            return Err(error);
+        }
+        tracing::debug!(account = %account, upload = %id, bytes = stored.size, parts = parts.count, "an attachment upload was started");
+        Ok(Upload {
+            id,
+            part_size: parts.part_size,
+            target,
+        })
+    }
+
+    async fn write_part(
+        &self,
+        account: &AccountId,
+        upload: &UploadId,
+        number: u32,
+        body: Body,
+    ) -> Result<(), MailError> {
+        let stored = self.sql.mail().upload(account, upload).await?;
+        if stored.completed {
+            return Err(MailError::UploadNotFound);
+        }
+        let etag = self
+            .uploads
+            .write(&parts_of(&stored)?, number, body)
+            .await?;
+        self.sql
+            .mail()
+            .record_part(account, upload, number, &etag)
+            .await
+    }
+
+    async fn complete_upload(
+        &self,
+        account: &AccountId,
+        upload: &UploadId,
+    ) -> Result<(), MailError> {
+        let stored = self.sql.mail().upload(account, upload).await?;
+        let now = self.platform.now();
+        let recorded = self.sql.mail().recorded_parts(account, upload).await?;
+        self.uploads
+            .finish(&parts_of(&stored)?, recorded, now)
+            .await?;
+        let completed = self.sql.mail().complete_upload(account, upload, now).await;
+        if matches!(completed, Err(MailError::UploadNotFound)) {
+            self.end_uploads(vec![UnfinishedUpload {
+                blob_key: stored.blob_key,
+                parts_id: stored.parts_id,
+            }])
+            .await?;
+        }
+        completed?;
+        tracing::debug!(account = %account, upload = %upload, "an attachment was uploaded");
+        Ok(())
+    }
+
+    async fn uploaded(
+        &self,
+        account: &AccountId,
+        upload: &UploadId,
+    ) -> Result<UploadedAttachment, MailError> {
+        let stored = self.sql.mail().upload(account, upload).await?;
+        if !stored.completed {
+            return Err(MailError::UploadIncomplete);
+        }
+        let now = self.platform.now();
+        self.sql.mail().use_upload(account, upload, now).await?;
+        let key = BlobKey::try_from(stored.blob_key).map_err(BackendError::new)?;
+        let found = self.blobs.get(&key).await.map_err(BackendError::new)?;
+        Ok(UploadedAttachment {
+            filename: stored.filename,
+            blob: Blob {
+                media_type: stored.media_type,
+                size: Some(found.size),
+                body: found.body,
+            },
+        })
+    }
+
+    async fn delete_upload(&self, account: &AccountId, upload: &UploadId) -> Result<(), MailError> {
+        let ended = self.sql.mail().delete_upload(account, upload).await?;
+        self.end_uploads(ended).await
+    }
+
+    async fn delete_uploads_before(
+        &self,
+        account: &AccountId,
+        before: Timestamp,
+    ) -> Result<(), MailError> {
+        let ended = self
+            .sql
+            .mail()
+            .delete_uploads_before(account, before)
+            .await?;
+        self.end_uploads(ended).await
+    }
+
     async fn add_delivered_to(
         &self,
         account: &AccountId,
@@ -579,6 +754,8 @@ impl Mail for StoredMail {
     }
 
     async fn purge(&self, account: &AccountId) -> Result<(), MailError> {
+        let uploads = self.sql.mail().purge_uploads(account).await?;
+        self.end_uploads(uploads).await?;
         let keys = self.sql.mail().purge(account).await?;
         self.forget(keys).await
     }

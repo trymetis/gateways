@@ -26,6 +26,7 @@ mod settings;
 mod subscription;
 mod sweep;
 mod token;
+mod upload;
 mod wire;
 
 pub use error::{ApiError, ErrorBody};

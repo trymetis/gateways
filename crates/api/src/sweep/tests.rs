@@ -2,11 +2,11 @@ use bytes::Bytes;
 use futures_executor::block_on;
 use jiff::SignedDuration;
 use metis_gateway_contract::drive::Drive;
-use metis_gateway_contract::mail::{Folder, Placement};
+use metis_gateway_contract::mail::{Folder, NewAttachmentUpload, Placement};
 use metis_gateway_contract::page::Limit;
 
 use super::*;
-use crate::fakes::{Fakes, at, gateway, id};
+use crate::fakes::{Fakes, at, body_of, gateway, id};
 use crate::settings::EmptyTrashDays;
 
 const RAW: &[u8] = b"From: odile@lanternworks.net\r\nSubject: Kiln schedule\r\n\r\nNoon.\r\n";
@@ -130,4 +130,30 @@ fn mail_and_the_drive_each_keep_their_own_days() {
         left.push((fakes.mail.count(&ana), fakes.drive.unfinished().len()));
     }
     assert_eq!(left, [(0, 1), (1, 0), (1, 0)]);
+}
+
+#[test]
+fn an_upload_unused_for_a_day_is_deleted_whatever_the_settings_are() {
+    let (gateway, fakes) = keeping(None, None);
+    let ana = fakes.accounts.add("ana.rivas", None, None);
+    let note = NewAttachmentUpload {
+        filename: id("clay.txt"),
+        media_type: id("text/plain"),
+        size: 5,
+    };
+    let upload = block_on(fakes.mail.start_upload(&ana, note)).unwrap().id;
+    let deleted = || {
+        block_on(
+            fakes
+                .mail
+                .write_part(&ana, &upload, 1, body_of(Bytes::new())),
+        )
+        .is_err()
+    };
+    fakes.platform.advance(SignedDuration::from_hours(24));
+    block_on(sweep(&gateway)).unwrap();
+    let after_a_day = deleted();
+    fakes.platform.advance(SignedDuration::from_secs(1));
+    block_on(sweep(&gateway)).unwrap();
+    assert_eq!((after_a_day, deleted()), (false, true));
 }

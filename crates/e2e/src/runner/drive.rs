@@ -6,12 +6,13 @@ use super::check::{Failure, Report, equal, holds};
 use super::context::Context;
 use super::http::{Answer, Body};
 use super::setup::Account;
-use super::view;
+use super::{upload, view};
 
 const CONTENT: &[u8] = b"cone 6 firing log: 1222C reached at 14:05, held 15 minutes\n";
 const FILLABLE: u64 = 1_000_000;
 const MEDIA_TYPE: &str = "text/plain";
 const TIME_ZONE: &str = "UTC";
+const UPLOADS: &str = "/v2/drive/uploads";
 
 async fn begin(
     account: &Account,
@@ -22,7 +23,7 @@ async fn begin(
     account
         .api
         .post(
-            "/v2/drive/uploads",
+            UPLOADS,
             &json!({
                 "name": name,
                 "size": bytes.len(),
@@ -51,55 +52,14 @@ async fn fill(
     started: &Value,
     bytes: &[u8],
 ) -> Result<(), Failure> {
-    let id = view::string(started, "/id")?;
-    let target = started
-        .get("target")
-        .cloned()
-        .ok_or_else(|| Failure::new("the upload has no target"))?;
-    match view::string(&target, "/kind")?.as_str() {
-        "parts" => {
-            let link = target
-                .pointer("/parts/0/url")
-                .and_then(Value::as_str)
-                .ok_or_else(|| Failure::new("the upload has no part link"))?;
-            let response = context
-                .world
-                .api
-                .client()
-                .put(link)
-                .body(bytes.to_vec())
-                .send()
-                .await
-                .map_err(|error| Failure::new(format!("the part link failed: {error}")))?;
-            holds(
-                "the part link takes the file",
-                response.status().is_success(),
-            )
-        }
-        "relay" => account
-            .api
-            .send(
-                Method::PUT,
-                &format!("/v2/drive/uploads/{id}/parts/1"),
-                Body::Bytes(bytes.to_vec(), "application/octet-stream".to_owned()),
-                &[],
-            )
-            .await?
-            .expect(StatusCode::NO_CONTENT)
-            .map(|_| ()),
-        other => Err(Failure::new(format!(
-            "the upload target {other} is unknown"
-        ))),
-    }
+    upload::fill(context, account, UPLOADS, started, bytes).await
 }
 
 async fn finish(account: &Account, started: &Value) -> Result<Answer, Failure> {
-    let id = view::string(started, "/id")?;
-    let path = format!("/v2/drive/uploads/{id}/complete");
-    account.api.send(Method::POST, &path, Body::None, &[]).await
+    upload::finish(account, UPLOADS, started).await
 }
 
-async fn upload(
+async fn uploaded(
     context: &Context,
     account: &Account,
     name: &str,
@@ -170,7 +130,7 @@ async fn saved(account: &Account, id: &str, answer: &Response) -> Result<(), Fai
 async fn transferred(context: &Context, expected: Transfer) -> Result<(), Failure> {
     let ana = &context.world.accounts[0];
     let shelf = folder(ana, &format!("Clay samples {}", context.world.run)).await?;
-    let file = upload(context, ana, "clay.txt", &shelf).await?;
+    let file = uploaded(context, ana, "clay.txt", &shelf).await?;
     let id = view::string(&file, "/id")?;
     let download: Value = ana
         .api
@@ -226,7 +186,7 @@ async fn interrupted(context: &Context) -> Result<(), Failure> {
     let shelf = folder(ana, &format!("Shelf plans {run}")).await?;
     let first = started(ana, "shelf.txt", &shelf, CONTENT).await?;
     fill(context, ana, &first, CONTENT).await?;
-    upload(context, ana, "shelf.txt", &shelf).await?;
+    uploaded(context, ana, "shelf.txt", &shelf).await?;
     let file: Value = finish(ana, &first)
         .await?
         .expect(StatusCode::CREATED)?
@@ -319,7 +279,7 @@ async fn files(context: &Context) -> Result<(), Failure> {
     let run = &context.world.run;
     let folder_id = folder(ana, &format!("Firing logs {run}")).await?;
     let before = used(ana).await?;
-    let file = upload(context, ana, &format!("cone6-{run}.txt"), &folder_id).await?;
+    let file = uploaded(context, ana, &format!("cone6-{run}.txt"), &folder_id).await?;
     let file_id = view::string(&file, "/id")?;
     equal("the stored size", &file["size"], &json!(CONTENT.len()))?;
     let after = before + u64::try_from(CONTENT.len()).unwrap_or(u64::MAX);
@@ -425,7 +385,7 @@ async fn trash_names(account: &Account) -> Result<Vec<Value>, Failure> {
 async fn trash(context: &Context) -> Result<(), Failure> {
     let ana = &context.world.accounts[0];
     let kiln = folder(ana, &format!("Kiln {}", context.world.run)).await?;
-    let file = upload(context, ana, "glaze.txt", &kiln).await?;
+    let file = uploaded(context, ana, "glaze.txt", &kiln).await?;
     let file = view::string(&file, "/id")?;
     let after = used(ana).await?;
     let act = async |id: &str, action: &str| {

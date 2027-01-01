@@ -190,9 +190,13 @@ impl From<ChangeLogError> for ApiError {
 impl From<MailError> for ApiError {
     fn from(error: MailError) -> Self {
         match error {
-            MailError::NotFound | MailError::AttachmentNotFound => Self::not_found(error),
+            MailError::NotFound | MailError::AttachmentNotFound | MailError::UploadNotFound => {
+                Self::not_found(error)
+            }
+            MailError::UploadIncomplete => Self::conflict(error),
+            MailError::AttachmentTooLarge => Self::too_large(error),
             MailError::Rejected(_) => Self::unprocessable(error),
-            MailError::Unparsed { .. } => Self::bad_request(error),
+            MailError::Unparsed { .. } | MailError::PartSize { .. } => Self::bad_request(error),
             MailError::Backend(_) => Self::unavailable(&error),
         }
     }

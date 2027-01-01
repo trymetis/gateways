@@ -1,8 +1,15 @@
-use metis_gateway_contract::change::{Change, ItemChange, LocatedKind};
-use metis_gateway_contract::mail::Folder;
-use serde_json::json;
+use std::sync::Arc;
 
-use crate::fakes::{ACCOUNT_TOKEN, Fakes, at, call, gateway, id, json_request, signed_in_account};
+use axum::body::Body;
+use axum::http::Request;
+use metis_gateway_contract::change::{Change, ItemChange, LocatedKind};
+use metis_gateway_contract::mail::{Folder, parse_mail};
+use serde_json::{Value, json};
+
+use crate::fakes::{
+    ACCOUNT_TOKEN, Answer, Fakes, at, call, gateway, id, json_request, signed_in_account,
+};
+use crate::gateway::Gateway;
 
 const ARRIVED: &[u8] = b"From: Odile Marchetti <odile@lanternworks.net>\r\n\
 To: Ana Rivas <ana.rivas@quillfeather.org>\r\n\
@@ -562,4 +569,119 @@ fn a_lookup_of_no_ids_or_too_many_is_refused() {
             .as_u16()
     });
     assert_eq!(statuses, [400, 400]);
+}
+
+fn uploading(gateway: &Arc<Gateway>, size: u64) -> Answer {
+    let declared = json!({
+        "filename": "Forno às 9h.txt",
+        "mediaType": "text/plain",
+        "size": size,
+    });
+    call(
+        gateway,
+        json_request(
+            "POST",
+            "/v2/mail/uploads",
+            Some(ACCOUNT_TOKEN),
+            Some(&declared),
+        ),
+    )
+}
+
+fn upload_request(method: &str, path: &str, bytes: &'static [u8]) -> Request<Body> {
+    Request::builder()
+        .method(method)
+        .uri(format!("/v2/mail/uploads/{path}"))
+        .header("authorization", format!("Bearer {ACCOUNT_TOKEN}"))
+        .body(Body::from(bytes))
+        .unwrap()
+}
+
+fn with_upload(upload: &str) -> Value {
+    let mut draft = draft();
+    draft["attachments"] = json!([{ "upload": upload }]);
+    draft
+}
+
+#[test]
+fn an_uploaded_file_goes_out_with_every_message_that_names_it() {
+    let (gateway, fakes, _) = setup();
+    let started = uploading(&gateway, 5);
+    let upload = started.json()["id"].as_str().unwrap().to_owned();
+    let sent = call(
+        &gateway,
+        upload_request("PUT", &format!("{upload}/parts/1"), b"glaze"),
+    );
+    let completed = call(
+        &gateway,
+        upload_request("POST", &format!("{upload}/complete"), b""),
+    );
+    let message = with_upload(&upload);
+    for path in ["/v2/mail/drafts", "/v2/mail/send"] {
+        let answer = call(
+            &gateway,
+            json_request("POST", path, Some(ACCOUNT_TOKEN), Some(&message)),
+        );
+        assert!(answer.status.is_success(), "{path}");
+    }
+    let raw = parse_mail(fakes.mail.sent().last().unwrap()).unwrap();
+    assert_eq!(
+        [started.status, sent.status, completed.status].map(|status| status.as_u16()),
+        [201, 204, 204]
+    );
+    assert_eq!(
+        (
+            raw.attachments[0].filename.as_ref().unwrap().as_str(),
+            raw.attachments[0].media_type.as_str(),
+            &raw.attachments[0].bytes[..],
+        ),
+        ("Forno às 9h.txt", "text/plain", &b"glaze"[..])
+    );
+}
+
+#[test]
+fn a_message_naming_an_upload_without_its_bytes_is_not_sent() {
+    let (gateway, fakes, _) = setup();
+    let upload = uploading(&gateway, 5).json()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let send = |upload: &str| {
+        let message = with_upload(upload);
+        call(
+            &gateway,
+            json_request("POST", "/v2/mail/send", Some(ACCOUNT_TOKEN), Some(&message)),
+        )
+        .status
+        .as_u16()
+    };
+    assert_eq!((send(&upload), send("upload-nobody-started")), (409, 404));
+    assert_eq!(fakes.mail.sent().len(), 0);
+}
+
+#[test]
+fn a_file_too_large_to_be_mailed_answers_413_before_its_bytes_are_sent() {
+    let (gateway, _, _) = setup();
+    assert_eq!(
+        (
+            uploading(&gateway, 4096).status.as_u16(),
+            uploading(&gateway, 4097).status.as_u16()
+        ),
+        (201, 413)
+    );
+}
+
+#[test]
+fn a_deleted_upload_is_gone() {
+    let (gateway, _, _) = setup();
+    let upload = uploading(&gateway, 5).json()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let delete = || {
+        call(&gateway, upload_request("DELETE", &upload, b""))
+            .status
+            .as_u16()
+    };
+    assert_eq!((delete(), delete()), (204, 404));
 }

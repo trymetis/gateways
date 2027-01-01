@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use super::check::{Failure, Report, equal, eventually, holds};
 use super::context::Context;
 use super::setup::Account;
-use super::view;
+use super::{upload, view};
 use crate::control::{Attachment, EventKind, Inbound, Verdict};
 
 const NOTE: &[u8] = b"Firing starts at noon; bring the celadon test tiles.\n";
@@ -16,6 +16,7 @@ const RECIPE_NAME: &str = "celadon.bin";
 const RECIPE_TYPE: &str = "application/octet-stream";
 const OUTSIDE: &str = "odile@lanternworks.test";
 const TIME_ZONE: &str = "UTC";
+const UPLOADS: &str = "/v2/mail/uploads";
 
 fn subject(context: &Context, topic: &str) -> String {
     format!("{topic} {}", context.world.run)
@@ -785,6 +786,79 @@ async fn sent_outside(context: &Context) -> Result<(), Failure> {
     )
 }
 
+async fn uploaded_first(context: &Context) -> Result<(), Failure> {
+    let ana = &context.world.accounts[0];
+    let topic = subject(context, "Glaze recipe, uploaded");
+    let declared = json!({
+        "filename": RECIPE_NAME,
+        "mediaType": RECIPE_TYPE,
+        "size": RECIPE.len(),
+    });
+    let started: Value = ana
+        .api
+        .post(UPLOADS, &declared)
+        .await?
+        .expect(StatusCode::CREATED)?
+        .json()?;
+    let id = view::string(&started, "/id")?;
+    let message = json!({
+        "to": [{ "address": OUTSIDE, "name": "Odile Marchetti" }],
+        "subject": topic,
+        "text": "The recipe is attached.",
+        "attachments": [{ "upload": id }],
+    });
+    ana.api
+        .post("/v2/mail/send", &message)
+        .await?
+        .expect(StatusCode::CONFLICT)?;
+    upload::fill(context, ana, UPLOADS, &started, RECIPE).await?;
+    upload::finish(ana, UPLOADS, &started)
+        .await?
+        .expect(StatusCode::NO_CONTENT)?;
+    let draft: Value = ana
+        .api
+        .post("/v2/mail/drafts", &message)
+        .await?
+        .expect(StatusCode::CREATED)?
+        .json()?;
+    let draft = format!("/v2/mail/drafts/{}", view::string(&draft, "/id")?);
+    ana.api
+        .put(&draft, &message)
+        .await?
+        .expect(StatusCode::OK)?;
+    ana.api
+        .delete(&format!("{UPLOADS}/{id}"))
+        .await?
+        .expect(StatusCode::NO_CONTENT)?;
+    ana.api
+        .post(&format!("{draft}/send"), &json!({}))
+        .await?
+        .expect(StatusCode::OK)?;
+    let copy = context.message(&ana.api, "sent", &topic).await?;
+    equal(
+        "the Sent copy's uploaded attachment",
+        &attached(ana, &view::string(&copy, "/id")?, RECIPE_NAME).await?,
+        &RECIPE.to_vec(),
+    )?;
+    let Some(control) = &context.control else {
+        return Ok(());
+    };
+    let sent = eventually("the provider's copy", context.wait, || async {
+        let sent = control.sent().await?;
+        Ok(sent.into_iter().find(|sent| sent.subject == topic))
+    })
+    .await?;
+    equal(
+        "the uploaded attachment the provider was given",
+        &sent.attachments,
+        &vec![Attachment {
+            filename: RECIPE_NAME.to_owned(),
+            media_type: RECIPE_TYPE.to_owned(),
+            content: STANDARD.encode(RECIPE),
+        }],
+    )
+}
+
 fn inbound_with_recipe(to: &Account, topic: &str, message_id: &str) -> String {
     STANDARD.encode(format!(
         "From: Odile Marchetti <{OUTSIDE}>\r\n\
@@ -1012,6 +1086,10 @@ pub async fn run(context: &Context, report: &mut Report) {
     report.record(
         "mail: a draft is saved, updated and sent",
         drafts(context).await,
+    );
+    report.record(
+        "mail: a file is uploaded, then attached to a draft and sent",
+        uploaded_first(context).await,
     );
     report.record(
         "mail: a draft and a message are thrown away",

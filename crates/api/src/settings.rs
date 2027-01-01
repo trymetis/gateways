@@ -104,13 +104,6 @@ pub struct EmptyTrashDays {
     pub drive: Option<NonZeroU16>,
 }
 
-impl EmptyTrashDays {
-    #[must_use]
-    pub const fn is_set(self) -> bool {
-        self.mail.is_some() || self.drive.is_some()
-    }
-}
-
 #[derive(Debug, Clone)]
 pub struct Settings {
     pub gateway: &'static str,

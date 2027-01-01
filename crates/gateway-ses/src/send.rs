@@ -9,6 +9,7 @@ use metis_gateway_contract::id::AccountId;
 use metis_gateway_contract::mail::{MessageIdHeader, ParseError, ParsedMail, parse_mail};
 use metis_gateway_stores::{Receipt, SendError, Sender, without_blind_copies};
 
+const LARGEST_MESSAGE: u64 = 40_000_000;
 const ACCOUNT_TAG: &str = "account";
 const FIRST_REGION: &str = "us-east-1";
 
@@ -66,6 +67,10 @@ fn recipients(mail: &ParsedMail) -> Vec<String> {
 
 #[async_trait]
 impl Sender for SesSender {
+    fn largest_message(&self) -> u64 {
+        LARGEST_MESSAGE
+    }
+
     async fn send(&self, account: &AccountId, raw: &Bytes) -> Result<Receipt, SendError> {
         let mail = parse_mail(raw).map_err(|error| backend(SendFailure::Unparsed(error)))?;
         let message = RawMessage::builder()

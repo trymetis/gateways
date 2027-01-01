@@ -11,6 +11,7 @@ use crate::edit::Edit;
 use crate::id::{AccountId, EntryId, UploadId};
 use crate::page::{Cursor, Limit, Page};
 use crate::search::{SearchQuery, SearchText, search_rules};
+use crate::upload::Upload;
 
 pub const MAX_ENTRY_NAME_BYTES: usize = 255;
 const MAX_EXTENSION_BYTES: usize = 32;
@@ -127,26 +128,6 @@ pub enum DownloadTarget {
     Relay,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
-pub struct PresignedPart {
-    pub number: u32,
-    pub url: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum UploadTarget {
-    #[serde(rename_all = "camelCase")]
-    Parts {
-        parts: Vec<PresignedPart>,
-        expires_at: Timestamp,
-    },
-    #[serde(rename_all = "camelCase")]
-    Relay { part_count: u32 },
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 pub struct NewUpload {
@@ -155,15 +136,6 @@ pub struct NewUpload {
     pub size: u64,
     #[serde(rename = "contentType")]
     pub media_type: MediaType,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
-#[serde(rename_all = "camelCase")]
-pub struct Upload {
-    pub id: UploadId,
-    pub part_size: u64,
-    pub target: UploadTarget,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]

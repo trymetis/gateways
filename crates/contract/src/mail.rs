@@ -9,12 +9,13 @@ use strum::{EnumString, IntoStaticStr};
 
 use crate::address::{EmailAddress, HeaderText, Mailbox};
 use crate::backend::BackendError;
-use crate::body::{Blob, MediaType};
+use crate::body::{Blob, Body, MediaType};
 use crate::bounded::Bounded;
 use crate::checked::checked_string;
-use crate::id::{AccountId, AttachmentId, MessageId, ThreadId};
+use crate::id::{AccountId, AttachmentId, MessageId, ThreadId, UploadId};
 use crate::page::{Cursor, Limit, Page};
 use crate::search::{SearchQuery, SearchText, search_rules};
+use crate::upload::Upload;
 
 mod parse;
 
@@ -330,12 +331,35 @@ search_rules! {
     "before" => date Before,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct NewAttachmentUpload {
+    pub filename: HeaderText,
+    pub media_type: MediaType,
+    pub size: u64,
+}
+
+#[derive(Debug)]
+pub struct UploadedAttachment {
+    pub filename: HeaderText,
+    pub blob: Blob,
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum MailError {
     #[error("no message has that id")]
     NotFound,
     #[error("no attachment has that id")]
     AttachmentNotFound,
+    #[error("no upload has that id")]
+    UploadNotFound,
+    #[error("the upload is missing parts, or they do not match what was declared")]
+    UploadIncomplete,
+    #[error("the part holds {written} bytes where {expected} were declared")]
+    PartSize { expected: u64, written: u64 },
+    #[error("the file does not fit in a message the mail provider takes")]
+    AttachmentTooLarge,
     #[error("the mail provider refused the message: {0}")]
     Rejected(String),
     #[error("the message could not be read: {reason}")]
@@ -455,6 +479,34 @@ pub trait Mail: Send + Sync {
         id: &MessageId,
         attachment: &AttachmentId,
     ) -> Result<Blob, MailError>;
+    async fn start_upload(
+        &self,
+        account: &AccountId,
+        upload: NewAttachmentUpload,
+    ) -> Result<Upload, MailError>;
+    async fn write_part(
+        &self,
+        account: &AccountId,
+        upload: &UploadId,
+        number: u32,
+        body: Body,
+    ) -> Result<(), MailError>;
+    async fn complete_upload(
+        &self,
+        account: &AccountId,
+        upload: &UploadId,
+    ) -> Result<(), MailError>;
+    async fn uploaded(
+        &self,
+        account: &AccountId,
+        upload: &UploadId,
+    ) -> Result<UploadedAttachment, MailError>;
+    async fn delete_upload(&self, account: &AccountId, upload: &UploadId) -> Result<(), MailError>;
+    async fn delete_uploads_before(
+        &self,
+        account: &AccountId,
+        before: Timestamp,
+    ) -> Result<(), MailError>;
     async fn add_delivered_to(
         &self,
         account: &AccountId,

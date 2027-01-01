@@ -1,8 +1,10 @@
+use metis_gateway_blob::BlobError;
 use metis_gateway_contract::mail::{DeletedMarker, DeliveryStatus};
 use metis_gateway_contract::search::parse_search;
 use metis_gateway_db::{Database, Statement};
 
 use super::*;
+use crate::settings::DriveSettings;
 use crate::test_store::{NOW, TestStore, account, id};
 
 const BUILT: &[u8] = b"From: Ana Rivas <ana.rivas@quillfeather.org>\r\n\
@@ -58,6 +60,10 @@ struct Post;
 
 #[async_trait]
 impl Sender for Post {
+    fn largest_message(&self) -> u64 {
+        7800
+    }
+
     async fn send(&self, _: &AccountId, _: &Bytes) -> Result<Receipt, SendError> {
         Ok(Receipt {
             provider_id: "send-7".to_owned(),
@@ -66,10 +72,15 @@ impl Sender for Post {
     }
 }
 
+fn uploads(blobs: Arc<dyn BlobStore>) -> Uploads {
+    let settings = DriveSettings::from_vars(&std::collections::HashMap::new()).unwrap();
+    Uploads::new(blobs, &settings).unwrap()
+}
+
 fn mail(test_store: &TestStore, blobs: Arc<dyn BlobStore>) -> StoredMail {
     StoredMail::new(
         test_store.sql.clone(),
-        blobs,
+        uploads(blobs),
         test_store.platform.clone(),
         Arc::new(Post),
     )
@@ -195,7 +206,7 @@ async fn joined_to_one_that_landed_first(test_store: &TestStore, as_a_draft: boo
     );
     let racing = StoredMail::new(
         test_store.interrupted(&landing),
-        test_store.blobs.clone(),
+        uploads(test_store.blobs.clone()),
         test_store.platform.clone(),
         Arc::new(Post),
     );
@@ -766,7 +777,7 @@ async fn a_message_taken_out_as_the_trash_is_emptied_is_kept_whole() {
             "UPDATE messages SET folder = 'inbox' WHERE id = '{}'",
             stored[0]
         )),
-        test_store.blobs.clone(),
+        uploads(test_store.blobs.clone()),
         test_store.platform.clone(),
         Arc::new(Post),
     );
@@ -820,4 +831,144 @@ async fn the_space_mail_takes_follows_what_one_account_keeps() {
         ),
         (0, 202, 221, 0, 202)
     );
+}
+
+fn note(size: u64) -> NewAttachmentUpload {
+    NewAttachmentUpload {
+        filename: id("Forno às 9h.txt"),
+        media_type: id("text/plain"),
+        size,
+    }
+}
+
+async fn uploaded(mail: &StoredMail) -> UploadId {
+    let upload = mail.start_upload(&account(), note(5)).await.unwrap();
+    mail.write_part(
+        &account(),
+        &upload.id,
+        1,
+        body(Bytes::from_static(b"glaze")),
+    )
+    .await
+    .unwrap();
+    mail.complete_upload(&account(), &upload.id).await.unwrap();
+    upload.id
+}
+
+async fn kept(test_store: &TestStore) -> (i64, i64) {
+    (
+        test_store.rows("mail_uploads").await,
+        test_store.rows("mail_upload_parts").await,
+    )
+}
+
+#[tokio::test]
+async fn an_uploaded_attachment_is_read_again_and_again_under_its_name_and_type() {
+    let test_store = TestStore::open().await;
+    let mail = mail(&test_store, test_store.blobs.clone());
+    let upload = uploaded(&mail).await;
+    for _ in 0..2 {
+        let found = mail.uploaded(&account(), &upload).await.unwrap();
+        assert_eq!(found.filename.as_str(), "Forno às 9h.txt");
+        assert_eq!(found.blob.media_type.as_str(), "text/plain");
+        assert_eq!(&collect(found.blob.body).await.unwrap()[..], b"glaze");
+    }
+}
+
+#[tokio::test]
+async fn an_upload_is_attached_only_once_its_bytes_are_there() {
+    let test_store = TestStore::open().await;
+    let mail = mail(&test_store, test_store.blobs.clone());
+    let upload = mail.start_upload(&account(), note(5)).await.unwrap().id;
+    let early = mail.complete_upload(&account(), &upload).await;
+    let unfinished = mail.uploaded(&account(), &upload).await;
+    assert!(matches!(early, Err(MailError::UploadIncomplete)));
+    assert!(matches!(unfinished, Err(MailError::UploadIncomplete)));
+}
+
+#[tokio::test]
+async fn nothing_more_is_sent_to_a_completed_upload() {
+    let test_store = TestStore::open().await;
+    let mail = mail(&test_store, test_store.blobs.clone());
+    let upload = uploaded(&mail).await;
+    let late = mail
+        .write_part(&account(), &upload, 1, body(Bytes::from_static(b"stain")))
+        .await;
+    mail.complete_upload(&account(), &upload).await.unwrap();
+    let found = mail.uploaded(&account(), &upload).await.unwrap();
+    assert!(matches!(late, Err(MailError::UploadNotFound)));
+    assert_eq!(&collect(found.blob.body).await.unwrap()[..], b"glaze");
+}
+
+#[tokio::test]
+async fn an_attachment_that_cannot_fit_in_a_message_is_refused_before_it_is_sent() {
+    let test_store = TestStore::open().await;
+    let mail = mail(&test_store, test_store.blobs.clone());
+    assert!(mail.start_upload(&account(), note(5700)).await.is_ok());
+    assert!(matches!(
+        mail.start_upload(&account(), note(5701)).await,
+        Err(MailError::AttachmentTooLarge)
+    ));
+}
+
+#[tokio::test]
+async fn another_accounts_upload_is_not_found() {
+    let test_store = TestStore::open().await;
+    let mail = mail(&test_store, test_store.blobs.clone());
+    let upload = uploaded(&mail).await;
+    let other = id("account-of-bo");
+    assert!(matches!(
+        mail.uploaded(&other, &upload).await,
+        Err(MailError::UploadNotFound)
+    ));
+    assert!(matches!(
+        mail.delete_upload(&other, &upload).await,
+        Err(MailError::UploadNotFound)
+    ));
+}
+
+#[tokio::test]
+async fn uploads_unused_since_the_given_time_are_deleted_with_their_bytes() {
+    let test_store = TestStore::open().await;
+    let mail = mail(&test_store, test_store.blobs.clone());
+    uploaded(&mail).await;
+    mail.start_upload(&account(), note(9)).await.unwrap();
+    let key = stored_key(&test_store).await;
+    mail.delete_uploads_before(&account(), NOW.parse().unwrap())
+        .await
+        .unwrap();
+    let before = kept(&test_store).await;
+    let after = "2026-03-04T12:00:01Z".parse().unwrap();
+    mail.delete_uploads_before(&account(), after).await.unwrap();
+    assert_eq!((before, kept(&test_store).await), ((2, 1), (0, 0)));
+    assert!(matches!(
+        test_store.blobs.get(&key).await,
+        Err(BlobError::NotFound)
+    ));
+}
+
+#[tokio::test]
+async fn erasing_an_accounts_mail_erases_its_uploads() {
+    let test_store = TestStore::open().await;
+    let mail = mail(&test_store, test_store.blobs.clone());
+    uploaded(&mail).await;
+    let key = stored_key(&test_store).await;
+    mail.purge(&account()).await.unwrap();
+    assert_eq!(kept(&test_store).await, (0, 0));
+    assert!(matches!(
+        test_store.blobs.get(&key).await,
+        Err(BlobError::NotFound)
+    ));
+}
+
+async fn stored_key(test_store: &TestStore) -> BlobKey {
+    let rows = test_store
+        .database
+        .query(Statement::new(
+            "SELECT blob_key FROM mail_uploads WHERE completed = 1",
+            Vec::new(),
+        ))
+        .await
+        .unwrap();
+    BlobKey::try_from(rows[0].text(0).unwrap()).unwrap()
 }

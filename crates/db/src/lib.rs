@@ -24,7 +24,7 @@ pub use changes::SqlChangeLog;
 pub use contacts::SqlContacts;
 pub use database::{Database, DatabaseError, Row, Statement, Value};
 pub use drive::{DeletedEntry, FileRef, Freed, NewFile, SqlDrive, StoredUpload, UnfinishedUpload};
-pub use mail::{DeletedMessage, NewMail, SqlMail};
+pub use mail::{AttachmentUpload, DeletedMessage, NewMail, SqlMail};
 pub use migrate::{Component, MigrateError};
 pub use oauth::SqlOAuth;
 pub use search::{Condition, Field, Keyset, Search, Target};

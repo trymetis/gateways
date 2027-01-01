@@ -4241,6 +4241,26 @@
                 }
               }
             }
+          },
+          "404": {
+            "description": "An attachment names a file that is not there",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "An attachment names an upload that is not completed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -4289,7 +4309,17 @@
             }
           },
           "404": {
-            "description": "No draft has that id",
+            "description": "No draft has that id, or an attachment names a file that is not there",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "An attachment names an upload that is not completed",
             "content": {
               "application/json": {
                 "schema": {
@@ -5018,6 +5048,26 @@
               }
             }
           },
+          "404": {
+            "description": "An attachment names a file that is not there",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "An attachment names an upload that is not completed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
           "422": {
             "description": "The mail provider refused the message, and would again; the error says why",
             "content": {
@@ -5158,6 +5208,234 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/UnreadView"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "account": []
+          }
+        ]
+      }
+    },
+    "/v2/mail/uploads": {
+      "post": {
+        "tags": [
+          "mail"
+        ],
+        "operationId": "start_attachment_upload",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewAttachmentUpload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Where to send the file's bytes; once completed, drafts and sends name it as an attachment until a day after its last use",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Upload"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A value is refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The file does not fit in a message the mail provider takes",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "account": []
+          }
+        ]
+      }
+    },
+    "/v2/mail/uploads/{id}": {
+      "delete": {
+        "tags": [
+          "mail"
+        ],
+        "operationId": "delete_attachment_upload",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The upload's id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The upload and what was sent of it are deleted; messages it was attached to keep their copy"
+          },
+          "404": {
+            "description": "No upload has that id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "account": []
+          }
+        ]
+      }
+    },
+    "/v2/mail/uploads/{id}/complete": {
+      "post": {
+        "tags": [
+          "mail"
+        ],
+        "operationId": "complete_attachment_upload",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The upload's id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The file can be attached"
+          },
+          "404": {
+            "description": "No upload has that id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A part is missing, or the parts are not the declared size; the upload stays open",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "account": []
+          }
+        ]
+      }
+    },
+    "/v2/mail/uploads/{id}/parts/{n}": {
+      "put": {
+        "tags": [
+          "mail"
+        ],
+        "operationId": "put_attachment_part",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The upload's id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "n",
+            "in": "path",
+            "description": "The part's number, from 1",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                }
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "The part is stored"
+          },
+          "400": {
+            "description": "The part is not the declared size",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No upload has that id, or it was completed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The part is too large",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
                 }
               }
             }
@@ -5540,6 +5818,17 @@
                 "type": "string"
               },
               "message": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "upload"
+            ],
+            "properties": {
+              "upload": {
                 "type": "string"
               }
             }
@@ -7680,6 +7969,27 @@
         "properties": {
           "name": {
             "type": "string"
+          }
+        }
+      },
+      "NewAttachmentUpload": {
+        "type": "object",
+        "required": [
+          "filename",
+          "mediaType",
+          "size"
+        ],
+        "properties": {
+          "filename": {
+            "type": "string"
+          },
+          "mediaType": {
+            "type": "string"
+          },
+          "size": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
           }
         }
       },

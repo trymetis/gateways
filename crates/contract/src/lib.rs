@@ -19,4 +19,5 @@ pub mod platform;
 pub mod search;
 pub mod slug;
 pub mod subscription;
+pub mod upload;
 pub mod web;

@@ -217,3 +217,39 @@ SELECT raw_key FROM messages WHERE account = $1
 
 -- name: purge
 DELETE FROM messages WHERE account = $1
+
+-- name: insert_upload
+INSERT INTO mail_uploads (account, id, filename, media_type, size, blob_key, parts_id,
+    part_size, part_count, used_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+
+-- name: upload
+SELECT filename, media_type, size, blob_key, parts_id, part_size, part_count, completed
+FROM mail_uploads WHERE account = $1 AND id = $2
+
+-- name: record_part
+INSERT INTO mail_upload_parts (account, upload, number, etag)
+VALUES ($1, $2, $3, $4)
+ON CONFLICT (account, upload, number) DO UPDATE SET etag = excluded.etag
+
+-- name: parts
+SELECT number, etag FROM mail_upload_parts
+WHERE account = $1 AND upload = $2 ORDER BY number
+
+-- name: complete_upload
+UPDATE mail_uploads SET completed = 1, used_at = $3 WHERE account = $1 AND id = $2
+
+-- name: use_upload
+UPDATE mail_uploads SET used_at = $3 WHERE account = $1 AND id = $2
+
+-- name: delete_upload
+DELETE FROM mail_uploads WHERE account = $1 AND id = $2
+RETURNING blob_key, parts_id
+
+-- name: delete_uploads_before
+DELETE FROM mail_uploads WHERE account = $1 AND used_at < $2
+RETURNING blob_key, parts_id
+
+-- name: purge_uploads
+DELETE FROM mail_uploads WHERE account = $1
+RETURNING blob_key, parts_id

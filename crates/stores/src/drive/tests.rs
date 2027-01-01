@@ -1,185 +1,26 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use bytes::Bytes;
-use futures_executor::block_on;
 use jiff::{SignedDuration, Timestamp};
 use metis_gateway_blob::{
     BlobError, BlobKey, BlobStore, CompletedPart, Limits, PartsId, Saved, SentPart, Stored,
 };
-use metis_gateway_contract::backend::BackendError;
 use metis_gateway_contract::body::Body;
 use metis_gateway_contract::drive::{
-    DownloadTarget, Drive, DriveError, Entry, EntryUpdate, NewUpload, Transfer, Upload,
-    UploadTarget,
+    DownloadTarget, Drive, DriveError, Entry, EntryUpdate, NewUpload,
 };
 use metis_gateway_contract::edit::Edit;
-use metis_gateway_contract::id::{AccountId, EntryId};
+use metis_gateway_contract::id::EntryId;
 use metis_gateway_contract::page::Limit;
 use metis_gateway_contract::platform::Platform;
 use metis_gateway_contract::search::parse_search;
+use metis_gateway_contract::upload::{Upload, UploadTarget};
 use metis_gateway_db::Sql;
 
-use super::{DriveStoreError, StoredDrive, arrived, transfer};
+use super::StoredDrive;
 use crate::settings::DriveSettings;
 use crate::test_store::{TestStore, account, body, id};
-
-#[derive(Clone, Copy)]
-enum Held {
-    Bytes(u64),
-    Nothing,
-    Unreachable,
-}
-
-#[async_trait]
-impl BlobStore for Held {
-    fn can_presign(&self) -> bool {
-        true
-    }
-
-    fn limits(&self) -> Limits {
-        unimplemented!()
-    }
-
-    async fn put(&self, _: &BlobKey, _: Body, _: u64) -> Result<(), BlobError> {
-        unimplemented!()
-    }
-
-    async fn get(&self, _: &BlobKey) -> Result<Stored, BlobError> {
-        match *self {
-            Self::Bytes(size) => Ok(Stored {
-                body: Box::pin(futures_util::stream::iter([Ok(Bytes::from_static(
-                    b"glaze",
-                ))])),
-                size,
-            }),
-            Self::Nothing => Err(BlobError::NotFound),
-            Self::Unreachable => Err(BlobError::Backend(BackendError::new("the bucket is away"))),
-        }
-    }
-
-    async fn delete(&self, _: &[BlobKey]) -> Result<(), BlobError> {
-        unimplemented!()
-    }
-
-    async fn start_parts(&self, _: &BlobKey) -> Result<PartsId, BlobError> {
-        unimplemented!()
-    }
-
-    async fn put_part(
-        &self,
-        _: &BlobKey,
-        _: &PartsId,
-        _: u32,
-        _: Body,
-        _: u64,
-    ) -> Result<String, BlobError> {
-        unimplemented!()
-    }
-
-    async fn sent_parts(
-        &self,
-        _: &BlobKey,
-        _: &PartsId,
-        _: Timestamp,
-    ) -> Result<Vec<SentPart>, BlobError> {
-        unimplemented!()
-    }
-
-    async fn complete_parts(
-        &self,
-        _: &BlobKey,
-        _: &PartsId,
-        _: &[CompletedPart],
-    ) -> Result<(), BlobError> {
-        unimplemented!()
-    }
-
-    async fn abort_parts(&self, _: &BlobKey, _: &PartsId) -> Result<(), BlobError> {
-        unimplemented!()
-    }
-
-    fn presign_get(
-        &self,
-        _: &BlobKey,
-        _: &Saved,
-        _: Timestamp,
-        _: Timestamp,
-    ) -> Result<String, BlobError> {
-        unimplemented!()
-    }
-
-    fn presign_part(
-        &self,
-        _: &BlobKey,
-        _: &PartsId,
-        _: u32,
-        _: Timestamp,
-        _: Timestamp,
-    ) -> Result<String, BlobError> {
-        unimplemented!()
-    }
-}
-
-fn arrival(held: Held) -> Result<(), DriveError> {
-    let account = AccountId::try_from("account-odile".to_owned()).unwrap();
-    block_on(arrived(&held, &BlobKey::file(&account, "file-4"), 5))
-}
-
-#[test]
-fn an_upload_whose_file_arrived_whole_is_accepted() {
-    assert!(arrival(Held::Bytes(5)).is_ok());
-}
-
-#[test]
-fn an_upload_whose_file_never_arrived_is_incomplete() {
-    assert!(matches!(
-        arrival(Held::Nothing),
-        Err(DriveError::UploadIncomplete)
-    ));
-}
-
-#[test]
-fn an_upload_of_another_size_than_declared_is_incomplete() {
-    assert!(matches!(
-        arrival(Held::Bytes(9)),
-        Err(DriveError::UploadIncomplete)
-    ));
-}
-
-#[test]
-fn an_unreachable_store_is_a_failure_rather_than_an_incomplete_upload() {
-    assert!(matches!(
-        arrival(Held::Unreachable),
-        Err(DriveError::Backend(_))
-    ));
-}
-
-#[test]
-fn an_unset_transfer_hands_out_links_when_the_store_presigns() {
-    assert_eq!(transfer(None, true).unwrap(), Transfer::Links);
-}
-
-#[test]
-fn an_unset_transfer_relays_when_the_store_cannot_presign() {
-    assert_eq!(transfer(None, false).unwrap(), Transfer::Relay);
-}
-
-#[test]
-fn relay_can_be_forced_on_a_store_that_presigns() {
-    assert_eq!(
-        transfer(Some(Transfer::Relay), true).unwrap(),
-        Transfer::Relay
-    );
-}
-
-#[test]
-fn links_are_refused_on_a_store_that_cannot_presign() {
-    assert!(matches!(
-        transfer(Some(Transfer::Links), false),
-        Err(DriveStoreError::NoLinks)
-    ));
-}
+use crate::uploads::Uploads;
 
 fn drive(test_store: &TestStore) -> StoredDrive {
     limited(test_store, None)
@@ -189,17 +30,13 @@ fn limited(test_store: &TestStore, max_bytes: Option<u64>) -> StoredDrive {
     over(test_store.sql.clone(), test_store, max_bytes)
 }
 
+fn settings() -> DriveSettings {
+    DriveSettings::from_vars(&std::collections::HashMap::new()).unwrap()
+}
+
 fn over(sql: Sql, test_store: &TestStore, max_bytes: Option<u64>) -> StoredDrive {
-    StoredDrive::new(
-        sql,
-        test_store.blobs.clone(),
-        test_store.platform.clone(),
-        DriveSettings {
-            max_bytes,
-            ..DriveSettings::from_vars(&std::collections::HashMap::new()).unwrap()
-        },
-    )
-    .unwrap()
+    let uploads = Uploads::new(test_store.blobs.clone(), &settings()).unwrap();
+    StoredDrive::new(sql, uploads, test_store.platform.clone(), max_bytes)
 }
 
 async fn started(drive: &StoredDrive, parent: Option<&str>) -> Upload {
@@ -988,16 +825,17 @@ impl BlobStore for Linked {
 async fn parts_sent_by_link_are_found_when_the_upload_is_completed() {
     let test_store = TestStore::open().await;
     let blobs: Arc<dyn BlobStore> = Arc::new(Linked(test_store.blobs.clone()));
+    let small = DriveSettings {
+        part_size: 3,
+        ..settings()
+    };
+    let uploads = Uploads::new(blobs.clone(), &small).unwrap();
     let drive = StoredDrive::new(
         test_store.sql.clone(),
-        blobs.clone(),
+        uploads,
         test_store.platform.clone(),
-        DriveSettings {
-            part_size: 3,
-            ..DriveSettings::from_vars(&std::collections::HashMap::new()).unwrap()
-        },
-    )
-    .unwrap();
+        None,
+    );
     let upload = NewUpload {
         parent: None,
         name: id("firing-log.txt"),

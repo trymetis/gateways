@@ -1,3 +1,5 @@
+mod uploads;
+
 use std::collections::HashMap;
 
 use jiff::Timestamp;
@@ -18,6 +20,8 @@ use crate::encode::{mailbox_text, mailboxes_text, name};
 use crate::search;
 use crate::sql::{Sql, count, json_list, size};
 use crate::statements::After;
+
+pub use self::uploads::AttachmentUpload;
 
 pub const MAX_IDS_PAGE: i64 = 1000;
 

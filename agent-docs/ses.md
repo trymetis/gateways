@@ -33,7 +33,7 @@ How a gateway is assembled is in [architecture.md](architecture.md), its storage
 - **`FromEmailAddress` is the bare address**, so an IAM policy on `ses:FromAddress` matches it.
 - **`SES_INBOUND_BUCKET` defaults to `S3_BUCKET`, and is required under `blob-local`**, because SES writes mail only to S3. The receipt rule's prefix equals `SES_INBOUND_PREFIX`.
 - **A message whose spam, virus or DMARC verdict is `FAIL` goes to Spam.**
-- **Emptying old trash and unfinished uploads needs an AWS schedule that invokes the function daily.** Without one `MAIL_EMPTY_TRASH_DAYS` and `DRIVE_EMPTY_TRASH_DAYS` do nothing. What a cut-short run leaves, the next one takes.
+- **Emptying old trash and deleting old uploads needs an AWS schedule that invokes the function daily.** Without one `MAIL_EMPTY_TRASH_DAYS` and `DRIVE_EMPTY_TRASH_DAYS` do nothing, and attachments uploaded but never used stay. What a cut-short run leaves, the next one takes.
 - **Log lines carry no colour or time**, because CloudWatch stamps each one, and are JSON when Lambda's log format is.
 - **HTTP is read through `LambdaRequest`, which `lambda_http` hides from its docs**, so an upgrade can move it.
 

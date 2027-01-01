@@ -2,7 +2,7 @@ use super::{Migration, Statements};
 use crate::migrate::Component;
 use crate::{postgres, sqlite, turso};
 
-const LISTED: [(&str, Component); 13] = [
+const LISTED: [(&str, Component); 14] = [
     ("0000_accounts", Component::Accounts),
     ("0001_oauth", Component::OAuth),
     ("0002_subscriptions", Component::Subscriptions),
@@ -16,6 +16,7 @@ const LISTED: [(&str, Component); 13] = [
     ("0010_calendar_search", Component::Calendar),
     ("0011_contacts_search", Component::Contacts),
     ("0012_account_tokens", Component::OAuth),
+    ("0013_mail_uploads", Component::Mail),
 ];
 
 fn migration(dialect: &Statements, id: &str) -> Migration {

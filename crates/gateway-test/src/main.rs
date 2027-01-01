@@ -27,9 +27,9 @@ use metis_gateway_db::{Component, MigrateError, Sql};
 use metis_gateway_db_sqlite::{SqliteDatabase, SqliteError};
 use metis_gateway_hasher_argon2::Argon2Hasher;
 use metis_gateway_stores::{
-    AsciiSlugger, DriveSettings, DriveStoreError, LocalAccounts, LogSettings, MailSettings,
-    SharedSettings, SharedSettingsError, StoredCalendar, StoredChanges, StoredContacts,
-    StoredDrive, StoredMail, StoredOAuth, StoredSubscriptions,
+    AsciiSlugger, DriveSettings, LocalAccounts, LogSettings, MailSettings, SharedSettings,
+    SharedSettingsError, StoredCalendar, StoredChanges, StoredContacts, StoredDrive, StoredMail,
+    StoredOAuth, StoredSubscriptions, Uploads, UploadsError,
 };
 use tokio::net::TcpListener;
 use tracing::level_filters::LevelFilter;
@@ -70,7 +70,7 @@ enum StartError {
     #[error(transparent)]
     Migrate(#[from] MigrateError),
     #[error(transparent)]
-    Drive(#[from] DriveStoreError),
+    Uploads(#[from] UploadsError),
     #[error("the gateway cannot listen")]
     Listen(#[source] std::io::Error),
     #[error("the gateway stopped serving")]
@@ -134,6 +134,7 @@ async fn assemble(
     );
     let blobs = Arc::new(linked.clone());
     sql.migrate(&COMPONENTS, platform.now()).await?;
+    let uploads = Uploads::new(blobs, &drive)?;
     let gateway = Arc::new(Gateway {
         settings,
         platform: platform.clone(),
@@ -149,16 +150,16 @@ async fn assemble(
         changes: Arc::new(StoredChanges::new(sql.clone())),
         mail: Some(Arc::new(StoredMail::new(
             sql.clone(),
-            blobs.clone(),
+            uploads.clone(),
             platform.clone(),
             Arc::new(post),
         ))),
         drive: Some(Arc::new(StoredDrive::new(
             sql.clone(),
-            blobs,
+            uploads,
             platform.clone(),
-            drive,
-        )?)),
+            drive.max_bytes,
+        ))),
         calendar: Some(Arc::new(StoredCalendar::new(sql.clone(), platform.clone()))),
         contacts: Some(Arc::new(StoredContacts::new(sql, platform))),
     });
@@ -168,7 +169,7 @@ async fn assemble(
 async fn tidy(gateway: Arc<Gateway>) {
     loop {
         if let Err(error) = sweep(&gateway).await {
-            tracing::error!(error = %Chain(&error), "old trash was not all deleted");
+            tracing::error!(error = %Chain(&error), "old trash and uploads were not all deleted");
         }
         tokio::time::sleep(DAY).await;
     }
@@ -205,9 +206,7 @@ async fn run(vars: HashMap<String, String>) -> Result<(), StartError> {
     let (post, parcels) = Post::new();
     let (gateway, blobs) = assemble(&vars, &folder.0, post.clone()).await?;
     tokio::spawn(post.clone().run(Arc::clone(&gateway), parcels));
-    if gateway.settings.empty_trash_days.is_set() {
-        tokio::spawn(tidy(Arc::clone(&gateway)));
-    }
+    tokio::spawn(tidy(Arc::clone(&gateway)));
     let listener = TcpListener::bind(own.listen)
         .await
         .map_err(StartError::Listen)?;

@@ -12,7 +12,7 @@ use crate::fakes::{
 use crate::openapi::ApiDoc;
 use crate::settings::EmptyTrashDays;
 
-const ROUTES: [(&str, &str); 115] = [
+const ROUTES: [(&str, &str); 119] = [
     ("get", "/v2/health"),
     ("get", "/v2/capabilities"),
     ("get", "/.well-known/oauth-authorization-server"),
@@ -73,6 +73,10 @@ const ROUTES: [(&str, &str); 115] = [
     ("delete", "/v2/mail/drafts/{id}"),
     ("post", "/v2/mail/drafts/{id}/send"),
     ("post", "/v2/mail/send"),
+    ("post", "/v2/mail/uploads"),
+    ("delete", "/v2/mail/uploads/{id}"),
+    ("put", "/v2/mail/uploads/{id}/parts/{n}"),
+    ("post", "/v2/mail/uploads/{id}/complete"),
     ("get", "/v2/mail/changes"),
     ("get", "/v2/drive/entries"),
     ("get", "/v2/drive/entries/{id}"),
@@ -245,7 +249,7 @@ fn every_resource_route_refuses_a_request_without_a_token() {
             answers.len(),
             answers.iter().filter(|(_, status)| *status != 401).count()
         ),
-        (75, 0),
+        (79, 0),
         "{answers:?}"
     );
 }

@@ -55,6 +55,8 @@ The `/v2` contract is in [contract.md](contract.md), storage in [db.md](db.md), 
 - **`stores` writes a message's bytes to a fresh blob key and removes the old blob only after the database commits**, so a failed write never leaves a row describing other bytes. When that removal fails, the blob stays until a purge.
 - **`Accounts::sign_in` takes the password, not a hash**, so a gateway can implement it over LDAP or PAM; `LocalAccounts` is the implementation with its own passwords.
 - **Failed sign-ins count against the account**, because `sign_in` gets no client address. An unknown name still costs one hash, so the time taken does not tell whether a name exists.
+- **`Uploads` moves the bytes of the drive's uploads and of mail's** (`crates/stores/src/uploads.rs`), and each keeps its own rows, because a drive upload ends in an entry and a mail one is read by many messages. The `DRIVE_*` transfer settings hold for both.
+- **A `Sender` says the largest message its provider takes**, encoded attachments included, so a file that could never be sent is refused before it is uploaded.
 - **`Drive::transfer()` is a method and not a const**, because a const makes `Drive` unusable as `dyn`. A blob store that can presign hands out links, any other relays, and `DRIVE_TRANSFER` overrides the choice.
 - **A resource is its own sub-router with its store unwrapped** (`crates/api/src/router.rs`), and one layer checks the token's scope, so a handler never meets a missing store and never checks a scope.
 

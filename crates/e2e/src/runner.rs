@@ -10,6 +10,7 @@ pub mod mail;
 pub mod receiver;
 pub mod setup;
 pub mod subscriptions;
+pub mod upload;
 pub mod view;
 
 use std::time::Duration;
