@@ -159,7 +159,8 @@ impl Gateway {
             .run(&[&line[..], &["--no-webhook"]].concat())
             .await?;
         equal("the webhooks left", &webhooks(resend).await?, &json!([]))?;
-        self.cli.run(&["account", "create", POLLED]).await?;
+        let addressed = self.cli.with([(cli::URL, URL)]);
+        addressed.run(&["account", "create", POLLED]).await?;
         let raw = format!(
             "From: Clay Supplier <clay@lanternworks.test>\r\nTo: {POLLED}@{DOMAIN}\r\n\
              Message-ID: <stoneware-7@lanternworks.test>\r\nSubject: Stoneware\r\n\r\nTwo bags.\r\n"
@@ -179,7 +180,7 @@ impl Gateway {
         let unread = "the mail the gateway asked Resend for";
         self.start(&answer).await?;
         eventually(unread, wait, || async {
-            let usage = self.cli.run(&["account", "usage", POLLED]).await?;
+            let usage = addressed.run(&["account", "usage", POLLED]).await?;
             Ok(usage["usage"]["mail"].as_u64().filter(|bytes| *bytes > 0))
         })
         .await?;
