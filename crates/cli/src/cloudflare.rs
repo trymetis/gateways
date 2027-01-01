@@ -230,8 +230,8 @@ impl Site {
         }
         self.apply(plan.plan).await?;
         print_progress("Received mail goes to the gateway");
-        let records = self.api.routing_records(zone).await?;
-        Ok(records.into_iter().map(answered).collect())
+        let wanted = self.api.routing_records(zone).await?;
+        put_records(&self.api, zone, wanted.into_iter().map(answered)).await
     }
 
     async fn apply(&self, plan: routing::Plan) -> Result<(), CliError> {

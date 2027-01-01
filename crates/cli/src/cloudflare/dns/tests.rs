@@ -94,6 +94,14 @@ fn mail_that_goes_elsewhere_is_left_alone() {
 }
 
 #[test]
+fn a_mail_server_in_place_beside_another_services_is_not_settled() {
+    let ours = wanted("MX", "route1.mx.cloudflare.net.");
+    let [standing] = found("MX", "route1.mx.cloudflare.net");
+    let [theirs] = found("MX", "mx.lanternworks.net");
+    assert_eq!(stands(&ours, &[standing, theirs]), Standing::Clashing);
+}
+
+#[test]
 fn a_second_mail_server_of_the_same_set_is_added_beside_the_first() {
     let set = [
         wanted("MX", "route1.mx.cloudflare.net"),

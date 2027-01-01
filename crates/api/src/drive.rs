@@ -239,7 +239,7 @@ pub async fn cancel_upload(
     path = "/v2/drive/entries/{id}",
     params(("id" = String, Path, description = "The entry's id")),
     responses(
-        (status = 204, description = "The entry is deleted for good, whether or not it was in the trash"),
+        (status = 204, description = "The entry is deleted permanently, whether or not it was in the trash"),
         (status = 404, description = "No entry has that id", body = ErrorBody),
     ),
     security(("account" = [])),
@@ -351,7 +351,7 @@ pub async fn list_trash(
 #[utoipa::path(
     delete,
     path = "/v2/drive/trash",
-    responses((status = 204, description = "Everything in the trash is deleted for good")),
+    responses((status = 204, description = "Everything in the trash is deleted permanently")),
     security(("account" = [])),
     tag = "drive"
 )]

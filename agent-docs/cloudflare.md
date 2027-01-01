@@ -28,7 +28,7 @@ How a gateway is assembled and the Worker's `Send` rule are in [architecture.md]
 - **Passwords are PBKDF2-SHA256 at 100,000 iterations, the most Workers allow**, because Web Crypto has no Argon2. The stored hash names its count, so a later count still verifies it.
 - **The binding gives a sent message its own Message-ID, and the Sent copy is stored under it**, so replies thread. Reply-To keeps only its first address.
 - **Only the headers in `PASSED_HEADERS` are passed on**, because Cloudflare refuses the whole message for one it writes itself, `Message-ID` included, or one off [its list](https://developers.cloudflare.com/email-service/reference/headers/).
-- **A failed send is told apart by the error's `code`**, which its message does not repeat. A suppressed recipient and the codes in `REFUSING_CODES` answer `502`, the rest `503`.
+- **A failed send is told apart by the error's `code`**, which its message does not repeat. A suppressed recipient and the codes in `REFUSING_CODES` answer `422`, the rest `503`.
 - **A message goes to Spam when its first `Authentication-Results` header is Email Routing's and says `dmarc=fail`.** Email Routing puts its own on top, so one the sender wrote never counts. A failure under a `reject` policy never reaches the Worker.
 - **With a routing rule per address, mail to `name+tag` needs Email Routing's subaddressing setting**; a catch-all rule needs nothing.
 - **A panic ends the isolate and every request on it**, because the release profile aborts.

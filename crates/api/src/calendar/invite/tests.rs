@@ -246,7 +246,7 @@ fn an_event_whose_invitation_is_refused_is_not_kept() {
         "attendees": [{ "email": "odile@lanternworks.net" }],
     });
     let answer = desk.call("POST", "", Some(&body));
-    assert_eq!(answer.status, StatusCode::BAD_GATEWAY);
+    assert_eq!(answer.status, StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(desk.fakes.calendar.all(), []);
 }
 

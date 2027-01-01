@@ -1662,8 +1662,8 @@
               }
             }
           },
-          "502": {
-            "description": "The mail provider refused the email to a guest or the organizer, and nothing changed",
+          "422": {
+            "description": "The mail provider refused the email to a guest or the organizer, and would again; nothing changed, and the error says why",
             "content": {
               "application/json": {
                 "schema": {
@@ -1840,8 +1840,8 @@
               }
             }
           },
-          "502": {
-            "description": "The mail provider refused the email to a guest or the organizer, and nothing changed",
+          "422": {
+            "description": "The mail provider refused the email to a guest or the organizer, and would again; nothing changed, and the error says why",
             "content": {
               "application/json": {
                 "schema": {
@@ -1914,8 +1914,8 @@
               }
             }
           },
-          "502": {
-            "description": "The mail provider refused the email to a guest or the organizer, and nothing changed",
+          "422": {
+            "description": "The mail provider refused the email to a guest or the organizer, and would again; nothing changed, and the error says why",
             "content": {
               "application/json": {
                 "schema": {
@@ -1983,8 +1983,8 @@
               }
             }
           },
-          "502": {
-            "description": "The mail provider refused the email to a guest or the organizer, and nothing changed",
+          "422": {
+            "description": "The mail provider refused the email to a guest or the organizer, and would again; nothing changed, and the error says why",
             "content": {
               "application/json": {
                 "schema": {
@@ -3363,7 +3363,7 @@
         ],
         "responses": {
           "204": {
-            "description": "The entry is deleted for good, whether or not it was in the trash"
+            "description": "The entry is deleted permanently, whether or not it was in the trash"
           },
           "404": {
             "description": "No entry has that id",
@@ -3886,7 +3886,7 @@
         "operationId": "empty_trash",
         "responses": {
           "204": {
-            "description": "Everything in the trash is deleted for good"
+            "description": "Everything in the trash is deleted permanently"
           }
         },
         "security": [
@@ -4381,8 +4381,8 @@
               }
             }
           },
-          "502": {
-            "description": "The mail provider refused the message",
+          "422": {
+            "description": "The mail provider refused the message, and would again; the error says why",
             "content": {
               "application/json": {
                 "schema": {
@@ -4505,7 +4505,7 @@
         },
         "responses": {
           "200": {
-            "description": "Each message moved to Trash, or deleted for good from Trash; the answer lists the ids no message has",
+            "description": "Each message moved to Trash, or deleted permanently from Trash; the answer lists the ids no message has",
             "content": {
               "application/json": {
                 "schema": {
@@ -4673,7 +4673,7 @@
         ],
         "responses": {
           "204": {
-            "description": "Moved to Trash, or deleted for good from Trash"
+            "description": "Moved to Trash, or deleted permanently from Trash"
           },
           "404": {
             "description": "No message has that id",
@@ -5018,8 +5018,8 @@
               }
             }
           },
-          "502": {
-            "description": "The mail provider refused the message",
+          "422": {
+            "description": "The mail provider refused the message, and would again; the error says why",
             "content": {
               "application/json": {
                 "schema": {
@@ -5108,7 +5108,7 @@
         ],
         "responses": {
           "200": {
-            "description": "The thread's messages, and a marker for each one deleted for good",
+            "description": "The thread's messages, and a marker for each one deleted permanently",
             "content": {
               "application/json": {
                 "schema": {

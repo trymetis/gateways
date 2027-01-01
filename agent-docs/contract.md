@@ -48,8 +48,8 @@ Every route, with its fields and its credential, is in `spec/openapi.json`; this
 | --- | --- |
 | `403` | the wrong kind of credential for the route, or no grant for the resource |
 | `412` | an `If-Match` that does not match |
+| `422` | the mail provider refused the message and would again, so the sentence is its reason |
 | `429` | sign-in or `/account/password` is held back after failed attempts |
-| `502` | the mail provider refused the message |
 | `503` | the storage or the mail provider cannot be reached |
 
 ### Search

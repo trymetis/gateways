@@ -277,7 +277,7 @@ fn forwarding_by_reference_copies_the_stored_attachment() {
 }
 
 #[test]
-fn a_refused_message_answers_502() {
+fn a_refused_message_answers_422_with_the_providers_reason() {
     let (gateway, fakes, _) = setup();
     fakes
         .mail
@@ -286,7 +286,13 @@ fn a_refused_message_answers_502() {
         &gateway,
         json_request("POST", "/v2/mail/send", Some(ACCOUNT_TOKEN), Some(&draft())),
     );
-    assert_eq!(answer.status.as_u16(), 502);
+    assert_eq!(
+        (answer.status.as_u16(), answer.json()),
+        (
+            422,
+            json!({"error": "The mail provider refused the message: the recipient domain refuses mail."})
+        )
+    );
 }
 
 #[test]

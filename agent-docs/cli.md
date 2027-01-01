@@ -43,7 +43,7 @@ The gateways are described in [resend.md](resend.md), [ses.md](ses.md) and [clou
 - **`status` names a newer release when GitHub has one.** When GitHub does not answer within 5 seconds it says so on standard error and shows the rest.
 - **`set` refuses a value the gateway would not start with**, by reading the settings through `stores`' own structs with the change made.
 - **`set`, `rotate` and `status` first take the gateway whose settings are in the environment**, then look on every account whose keys are set, Cloudflare before AWS.
-- **A DNS record is added unless one like it stands.** A second SPF record, or an MX record beside another provider's, is answered with `added` false for a person to settle.
+- **A DNS record is added unless one like it stands.** A second SPF record, or an MX record beside another provider's, its own already there included, is answered with `added` false for a person to settle.
   - For AWS and Resend that needs `CLOUDFLARE_API_TOKEN` and the domain in a zone there; otherwise every record is answered with `added` false.
   - Cloudflare asks for a long TXT record as one quoted string and lists it as several, so the two are compared joined and without quotes. A DNS crate refuses the first, which is over DNS's 255 characters a string.
 - **Something of the same name that belongs to another domain is refused**, never taken over.

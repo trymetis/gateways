@@ -384,7 +384,7 @@ async fn remove(
     path = "/v2/mail/messages/{id}",
     params(("id" = String, Path, description = "The message's id")),
     responses(
-        (status = 204, description = "Moved to Trash, or deleted for good from Trash"),
+        (status = 204, description = "Moved to Trash, or deleted permanently from Trash"),
         (status = 404, description = "No message has that id", body = ErrorBody),
     ),
     security(("account" = [])),
@@ -409,7 +409,7 @@ pub struct DeleteMany {
     post,
     path = "/v2/mail/messages/delete",
     request_body = DeleteMany,
-    responses((status = 200, description = "Each message moved to Trash, or deleted for good from Trash; the answer lists the ids no message has", body = MissingIds)),
+    responses((status = 200, description = "Each message moved to Trash, or deleted permanently from Trash; the answer lists the ids no message has", body = MissingIds)),
     security(("account" = [])),
     tag = "mail"
 )]
@@ -576,7 +576,7 @@ pub async fn list_threads(
     path = "/v2/mail/threads/{id}",
     params(("id" = String, Path, description = "The thread's id")),
     responses(
-        (status = 200, description = "The thread's messages, and a marker for each one deleted for good", body = ThreadView),
+        (status = 200, description = "The thread's messages, and a marker for each one deleted permanently", body = ThreadView),
         (status = 404, description = "No thread has that id", body = ErrorBody),
     ),
     security(("account" = [])),
@@ -975,7 +975,7 @@ async fn stored_draft(
     responses(
         (status = 200, description = "Sent; id is null when the Sent copy could not be stored", body = Sent),
         (status = 404, description = "No draft has that id", body = ErrorBody),
-        (status = 502, description = "The mail provider refused the message", body = ErrorBody),
+        (status = 422, description = "The mail provider refused the message, and would again; the error says why", body = ErrorBody),
     ),
     security(("account" = [])),
     tag = "mail"
@@ -1010,7 +1010,7 @@ pub async fn send_draft(
     responses(
         (status = 200, description = "Sent; id is null when the Sent copy could not be stored", body = Sent),
         (status = 400, description = "A value is refused", body = ErrorBody),
-        (status = 502, description = "The mail provider refused the message", body = ErrorBody),
+        (status = 422, description = "The mail provider refused the message, and would again; the error says why", body = ErrorBody),
     ),
     security(("account" = [])),
     tag = "mail"

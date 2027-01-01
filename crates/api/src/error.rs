@@ -87,8 +87,8 @@ impl ApiError {
         Self::new(StatusCode::TOO_MANY_REQUESTS, message)
     }
 
-    pub fn bad_gateway(message: impl Display) -> Self {
-        Self::new(StatusCode::BAD_GATEWAY, message)
+    pub fn unprocessable(message: impl Display) -> Self {
+        Self::new(StatusCode::UNPROCESSABLE_ENTITY, message)
     }
 
     pub fn unavailable(error: &(dyn Error + 'static)) -> Self {
@@ -117,10 +117,10 @@ impl Error for ApiError {}
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
-        if self.status.is_client_error() {
-            tracing::debug!(status = self.status.as_u16(), error = %self.message, "a request was refused");
-        } else if self.status == StatusCode::BAD_GATEWAY {
+        if self.status == StatusCode::UNPROCESSABLE_ENTITY {
             tracing::warn!(error = %self.message, "the mail provider refused a message");
+        } else if self.status.is_client_error() {
+            tracing::debug!(status = self.status.as_u16(), error = %self.message, "a request was refused");
         }
         (
             self.status,
@@ -191,7 +191,7 @@ impl From<MailError> for ApiError {
     fn from(error: MailError) -> Self {
         match error {
             MailError::NotFound | MailError::AttachmentNotFound => Self::not_found(error),
-            MailError::Rejected(_) => Self::bad_gateway(error),
+            MailError::Rejected(_) => Self::unprocessable(error),
             MailError::Unparsed { .. } => Self::bad_request(error),
             MailError::Backend(_) => Self::unavailable(&error),
         }

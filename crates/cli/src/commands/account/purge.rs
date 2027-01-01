@@ -17,7 +17,7 @@ impl PurgeArgs {
     pub async fn run(self, global: &GlobalArgs) -> Result<(), CliError> {
         let api = admin_api(global)?;
         confirm(
-            &format!("Erase the data of the account {} for good?", self.name),
+            &format!("Permanently erase the data of the account {}?", self.name),
             global,
         )?;
         api.purge(self.name.as_str()).await?;

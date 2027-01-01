@@ -27,9 +27,11 @@ pub fn standing(record: &DnsRecord, found: &[Record], wanted: &[DnsRecord]) -> S
     let same_kind =
         |kind| content.starts_with(kind) && found.iter().any(|found| found.starts_with(kind));
     let foreign = |found: &String| wanted.iter().all(|wanted| plain(&wanted.value) != *found);
-    if same_kind(POLICY) || found.contains(&content) {
+    if record.kind == MAIL && found.iter().any(foreign) {
+        Standing::Clashing
+    } else if same_kind(POLICY) || found.contains(&content) {
         Standing::Present
-    } else if same_kind(SENDERS) || (record.kind == MAIL && found.iter().any(foreign)) {
+    } else if same_kind(SENDERS) {
         Standing::Clashing
     } else {
         Standing::Absent

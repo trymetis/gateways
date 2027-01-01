@@ -24,7 +24,7 @@ fn each_store_failure_answers_its_own_status() {
             ApiError::from(CalendarError::Backend(BackendError::new("disk gone"))).status(),
         ],
         [
-            StatusCode::BAD_GATEWAY,
+            StatusCode::UNPROCESSABLE_ENTITY,
             StatusCode::PRECONDITION_FAILED,
             StatusCode::TOO_MANY_REQUESTS,
             StatusCode::PAYLOAD_TOO_LARGE,

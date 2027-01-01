@@ -156,7 +156,9 @@ pub fn print_added(json: bool, added: &Added) {
     }
     let missing: Vec<&DnsRecord> = added.dns.iter().filter(|record| !record.added).collect();
     if !missing.is_empty() {
-        print_line("\nThese DNS records are not in place:");
+        print_line(
+            "\nThese DNS records are missing, or another one at the same name is in their way:",
+        );
         print_table(&missing, ["type", "name", "value", "priority"]);
     }
     if let Some(run) = &added.run {

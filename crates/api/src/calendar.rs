@@ -428,7 +428,7 @@ async fn record(
         (status = 201, description = "The new event, its guests invited by email", body = EventView),
         (status = 400, description = "A value is refused", body = ErrorBody),
         (status = 404, description = "No group has that slug", body = ErrorBody),
-        (status = 502, description = "The mail provider refused the email to a guest or the organizer, and nothing changed", body = ErrorBody),
+        (status = 422, description = "The mail provider refused the email to a guest or the organizer, and would again; nothing changed, and the error says why", body = ErrorBody),
     ),
     security(("account" = [])),
     tag = "calendar"
@@ -625,7 +625,7 @@ pub async fn get_event(
         (status = 200, description = "The event after the change; an occurrence becomes an override, and guests of an own event hear of it by email", body = EventView),
         (status = 400, description = "A value is refused, or an occurrence is moved without its series", body = ErrorBody),
         (status = 404, description = "No event has that id, or no group has that slug", body = ErrorBody),
-        (status = 502, description = "The mail provider refused the email to a guest or the organizer, and nothing changed", body = ErrorBody),
+        (status = 422, description = "The mail provider refused the email to a guest or the organizer, and would again; nothing changed, and the error says why", body = ErrorBody),
     ),
     security(("account" = [])),
     tag = "calendar"
@@ -694,7 +694,7 @@ pub async fn patch_event(
     responses(
         (status = 204, description = "The event, or that one occurrence, is deleted; its guests, or the organizer of an invited one, hear of it by email"),
         (status = 404, description = "No event has that id", body = ErrorBody),
-        (status = 502, description = "The mail provider refused the email to a guest or the organizer, and nothing changed", body = ErrorBody),
+        (status = 422, description = "The mail provider refused the email to a guest or the organizer, and would again; nothing changed, and the error says why", body = ErrorBody),
     ),
     security(("account" = [])),
     tag = "calendar"
@@ -779,7 +779,7 @@ pub struct RespondRequest {
         (status = 204, description = "The answer is recorded and emailed to the organizer"),
         (status = 404, description = "No event has that id", body = ErrorBody),
         (status = 409, description = "The account is not invited", body = ErrorBody),
-        (status = 502, description = "The mail provider refused the email to a guest or the organizer, and nothing changed", body = ErrorBody),
+        (status = 422, description = "The mail provider refused the email to a guest or the organizer, and would again; nothing changed, and the error says why", body = ErrorBody),
     ),
     security(("account" = [])),
     tag = "calendar"

@@ -30,7 +30,7 @@ impl RemoveCommand {
 
 fn question(domain: &Domain, purge: bool) -> String {
     if purge {
-        format!("Remove the gateway of {domain} and erase all its mail and files for good?")
+        format!("Remove the gateway of {domain} and permanently erase all its mail and files?")
     } else {
         format!("Remove the gateway of {domain}, so it no longer sends or receives mail?")
     }

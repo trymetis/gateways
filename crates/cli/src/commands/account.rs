@@ -43,7 +43,7 @@ pub enum AccountCommand {
     Delete(delete::DeleteArgs),
     #[doc = "Bring a deleted account back"]
     Restore(restore::RestoreArgs),
-    #[doc = "Erase a deleted account's data for good"]
+    #[doc = "Permanently erase a deleted account's data"]
     Purge(purge::PurgeArgs),
 }
 
