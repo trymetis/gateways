@@ -22,6 +22,7 @@ How a gateway is assembled is in [architecture.md](architecture.md), its storage
 ## Rules
 
 - **A build links one database driver and one blob store, chosen by feature**, SQLite and a local directory by default. R2 is reached through `blob-s3`.
+- **Without `RESEND_WEBHOOK_SECRET` there is no webhook route, and the poll alone brings mail.** A sent message's delivery then stays `Sent`, because only the webhook reports it.
 - **A webhook is refused unless its Svix signature matches within five minutes**, which the gateway checks itself because the SDK does not. A failure to handle an event answers `500`, so Resend sends it again.
 - **A poll lists received mail at startup and every `RESEND_POLL_SECONDS`, so a missed webhook loses nothing.** A pass ends at the first page holding nothing new, or after ten.
 - **The raw message is downloaded only when an account here lacks it**, so mail for unknown addresses and repeated events cost one small read.

@@ -93,6 +93,14 @@ fn common() -> Router<Arc<Gateway>> {
             post(admin::sign_out_account),
         )
         .route(
+            "/v2/admin/accounts/{name}/tokens",
+            get(admin::list_account_tokens).post(admin::create_account_token),
+        )
+        .route(
+            "/v2/admin/accounts/{name}/tokens/{id}",
+            delete(admin::revoke_account_token),
+        )
+        .route(
             "/v2/admin/accounts/{name}/unlock",
             post(admin::unlock_account),
         )

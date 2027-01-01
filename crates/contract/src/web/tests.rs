@@ -1,14 +1,51 @@
 use super::*;
 
-type Https = WebUrl<HttpsOnly>;
+type Https = WebUrl<HttpsOrPrivateHttp>;
 type LoopbackAllowed = WebUrl<HttpsOrLoopbackHttp>;
 
 #[test]
-fn plain_http_is_refused_where_only_https_is_allowed() {
-    assert_eq!(
-        "http://localhost:3000/cb".parse::<Https>(),
-        Err(WebUrlError::Scheme)
-    );
+fn plain_http_is_accepted_within_a_private_network() {
+    for private in [
+        "http://gateway:8080",
+        "http://gateway.:8080",
+        "http://localhost:8080",
+        "http://k7q2glaze.lambda-url.us-east-1.localhost:4566",
+        "http://nas.local",
+        "http://mail.kiln.internal",
+        "http://studio.home.arpa",
+        "http://127.0.0.2",
+        "http://10.4.0.9",
+        "http://172.31.255.1",
+        "http://192.168.1.5:8080",
+        "http://100.64.0.1",
+        "http://100.127.255.254",
+        "http://[::1]:8080",
+        "http://[fd7a:115c:a1e0::5]",
+    ] {
+        assert!(private.parse::<Https>().is_ok(), "{private}");
+    }
+}
+
+#[test]
+fn plain_http_is_refused_to_an_address_anyone_can_reach() {
+    for public in [
+        "http://gateway.kilnworks.test",
+        "http://localhost.kilnworks.test",
+        "http://router.lan",
+        "http://172.32.0.1",
+        "http://100.63.255.255",
+        "http://100.128.0.1",
+        "http://169.254.169.254",
+        "http://8.8.8.8",
+        "http://[2001:db8::5]",
+        "http://[fe80::5]",
+    ] {
+        assert_eq!(
+            public.parse::<Https>(),
+            Err(WebUrlError::Scheme),
+            "{public}"
+        );
+    }
 }
 
 #[test]
@@ -77,20 +114,12 @@ fn a_url_longer_than_the_limit_is_refused() {
 }
 
 #[test]
-fn a_gateway_is_reached_over_plain_http_only_on_this_machine() {
-    for local in [
-        "http://localhost:8080",
-        "http://k7q2glaze.lambda-url.us-east-1.localhost:4566/",
-    ] {
-        assert!(local.parse::<GatewayUrl>().is_ok(), "{local}");
-    }
-    for elsewhere in [
-        "http://gateway.kilnworks.test",
-        "http://notlocalhost",
-        "http://localhost.kilnworks.test",
-    ] {
-        assert_eq!(elsewhere.parse::<GatewayUrl>(), Err(WebUrlError::Scheme));
-    }
+fn a_gateway_is_reached_over_plain_http_within_a_private_network_only() {
+    assert!("http://gateway:8080".parse::<GatewayUrl>().is_ok());
+    assert_eq!(
+        "http://gateway.kilnworks.test".parse::<GatewayUrl>(),
+        Err(WebUrlError::Scheme)
+    );
 }
 
 #[test]

@@ -26,6 +26,7 @@ fn check(value: String) -> Result<String, IdError> {
 }
 
 checked_string!(AccountId, IdError, check);
+checked_string!(AccountTokenId, IdError, check);
 checked_string!(MessageId, IdError, check);
 checked_string!(ThreadId, IdError, check);
 checked_string!(AttachmentId, IdError, check);

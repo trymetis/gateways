@@ -468,3 +468,60 @@ fn an_account_nobody_has_is_not_found() {
     .collect();
     assert_eq!(answers, [404; 7]);
 }
+
+#[test]
+fn an_account_token_is_shown_once_and_listed_by_name() {
+    let (gateway, _) = gateway();
+    admin(
+        &gateway,
+        "POST",
+        "/accounts",
+        Some(&json!({"name": "ines"})),
+    );
+    let created = admin(
+        &gateway,
+        "POST",
+        "/accounts/ines/tokens",
+        Some(&json!({"name": "Studio Metis"})),
+    );
+    let shown = created.json();
+    let listed = admin(&gateway, "GET", "/accounts/ines/tokens", None).json();
+    assert_eq!(created.status.as_u16(), 201);
+    assert!(shown["token"].as_str().unwrap().starts_with("mgt_"));
+    assert_eq!(
+        listed,
+        json!({
+            "items": [{
+                "id": shown["id"],
+                "name": "Studio Metis",
+                "createdAt": "2026-03-04T12:00:00Z",
+            }],
+            "next": null,
+        })
+    );
+}
+
+#[test]
+fn a_deleted_account_gets_no_token_and_loses_the_ones_it_had() {
+    let (gateway, _) = gateway();
+    admin(
+        &gateway,
+        "POST",
+        "/accounts",
+        Some(&json!({"name": "ines"})),
+    );
+    let create = || {
+        let name = json!({"name": "Studio Metis"});
+        admin(&gateway, "POST", "/accounts/ines/tokens", Some(&name))
+            .status
+            .as_u16()
+    };
+    let before = create();
+    admin(&gateway, "DELETE", "/accounts/ines", None);
+    let after = create();
+    let listed = admin(&gateway, "GET", "/accounts/ines/tokens", None).json();
+    assert_eq!(
+        (before, after, listed["items"].clone()),
+        (201, 404, json!([]))
+    );
+}

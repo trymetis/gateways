@@ -7,7 +7,7 @@ use super::check::{Failure, Report, equal, holds};
 use super::cli;
 use super::context::Context;
 use super::http::Body;
-use super::setup::{self, Account};
+use super::setup::{self, Account, World};
 use super::view;
 
 const NEW_PASSWORD: &str = "harbour-saffron-loom-2291";
@@ -514,6 +514,99 @@ async fn administered(context: &Context, account: &Account) -> Result<(), Failur
     .map(|_| ())
 }
 
+const TOKEN_EXCHANGE: &str = "urn:ietf:params:oauth:grant-type:token-exchange";
+const ACCESS_TOKEN: &str = "urn:ietf:params:oauth:token-type:access_token";
+
+fn exchange<'a>(world: &'a World, token: &'a str) -> [(&'a str, &'a str); 5] {
+    [
+        ("grant_type", TOKEN_EXCHANGE),
+        ("subject_token", token),
+        ("subject_token_type", ACCESS_TOKEN),
+        ("client_id", &world.client.id),
+        ("client_secret", &world.client.secret),
+    ]
+}
+
+async fn account_tokens_directly(world: &World, name: &str) -> Result<(), Failure> {
+    let path = format!("/v2/admin/accounts/{name}/tokens");
+    let created: Value = world
+        .admin
+        .post(&path, &json!({ "name": "Kiln Metis" }))
+        .await?
+        .expect(StatusCode::CREATED)?
+        .json()?;
+    let id = view::string(&created, "/id")?;
+    let listed: Value = world
+        .admin
+        .get(&path)
+        .await?
+        .expect(StatusCode::OK)?
+        .json()?;
+    holds(
+        "the token is listed",
+        view::find(&view::items(&listed)?, "id", &id).is_some(),
+    )?;
+    world
+        .admin
+        .delete(&format!("{path}/{id}"))
+        .await?
+        .expect(StatusCode::NO_CONTENT)
+        .map(|_| ())
+}
+
+async fn account_tokens(context: &Context) -> Result<(), Failure> {
+    let world = &context.world;
+    let cli = &world.cli;
+    let name = format!("hal.{}", world.run);
+    let created = cli.run(&["account", "create", &name]).await?;
+    let made = cli
+        .run(&["account", "token", "create", &name, "Studio Metis"])
+        .await?;
+    let presented = view::string(&made, "/token/token")?;
+    let token = setup::token(&world.api, &exchange(world, &presented)).await?;
+    equal(
+        "the scope an account token gives",
+        &token.scope,
+        &world.resources.join(" "),
+    )?;
+    let api = world.api.with_token(&token.access_token);
+    let account = Account {
+        id: view::string(&created, "/account/id")?,
+        email: format!("{name}@{}", world.domain),
+        name,
+        token,
+        api,
+    };
+    equal(
+        "the address the account token opens",
+        &own(&account, "/email").await?,
+        &account.email,
+    )?;
+    let listed = cli
+        .run(&["account", "token", "list", &account.name])
+        .await?;
+    equal(
+        "the tokens listed",
+        &json!([listed["tokens"][0]["id"], listed["tokens"][0]["name"]]),
+        &json!([made["token"]["id"], "Studio Metis"]),
+    )?;
+    let id = view::string(&made, "/token/id")?;
+    cli.run(&["account", "token", "revoke", &account.name, &id])
+        .await?;
+    account
+        .api
+        .get("/v2/account")
+        .await?
+        .expect(StatusCode::UNAUTHORIZED)?;
+    world
+        .api
+        .form("/oauth/token", &exchange(world, &presented))
+        .await?
+        .expect(StatusCode::BAD_REQUEST)?;
+    account_tokens_directly(world, &account.name).await?;
+    setup::remove(world, &account).await
+}
+
 async fn created_directly(context: &Context) -> Result<(), Failure> {
     let world = &context.world;
     let client = json!({ "name": format!("Kiln e2e {}", world.run) });
@@ -703,6 +796,10 @@ pub async fn run(context: &Context, report: &mut Report) {
     report.record(
         "accounts: the admin renames, measures, signs out and restores an account",
         administration(context).await,
+    );
+    report.record(
+        "accounts: an account token signs an app in without a browser until it is revoked",
+        account_tokens(context).await,
     );
     report.record(
         "accounts: the admin routes create and remove a client and an account",

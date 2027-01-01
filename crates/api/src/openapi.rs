@@ -29,7 +29,7 @@ impl Modify for Security {
     }
 }
 
-pub const SPEC_VERSION: &str = "2.0.0-rc.5";
+pub const SPEC_VERSION: &str = "2.0.0-rc.6";
 
 #[derive(Debug, OpenApi)]
 #[openapi(
@@ -66,6 +66,9 @@ pub const SPEC_VERSION: &str = "2.0.0-rc.5";
         admin::put_account_avatar,
         admin::delete_account_avatar,
         admin::sign_out_account,
+        admin::create_account_token,
+        admin::list_account_tokens,
+        admin::revoke_account_token,
         admin::unlock_account,
         admin::issue_link,
         admin::delete_account,

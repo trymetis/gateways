@@ -16,6 +16,7 @@ pub const REFRESH_PREFIX: &str = "mgr_";
 pub const CLIENT_TOKEN_PREFIX: &str = "mgc_";
 pub const CODE_PREFIX: &str = "mgo_";
 pub const CLIENT_SECRET_PREFIX: &str = "mgs_";
+pub const ACCOUNT_TOKEN_PREFIX: &str = "mgt_";
 pub const ADMIN_KEY_PREFIX: &str = "mgk_";
 pub const CALENDAR_LINK_PREFIX: &str = "mgl_";
 

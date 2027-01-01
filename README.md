@@ -34,7 +34,7 @@ You need a domain set up in Resend, [rustup](https://rustup.rs), and a C compile
    export GATEWAY_SIGNING_KEYS="$(openssl rand 32 | basenc --base64url | tr -d '=\n')"
    ```
 
-3. Set the rest and start it. It listens on port 8080 and expects HTTPS in front of it.
+3. Set the rest and start it. It listens on port 8080 and expects HTTPS in front of it, unless its address is on a private network, such as `http://gateway:8080`.
 
    ```bash
    export GATEWAY_DOMAIN=example.com GATEWAY_URL=https://gateway.example.com
@@ -43,7 +43,7 @@ You need a domain set up in Resend, [rustup](https://rustup.rs), and a C compile
    target/release/metis-gateway-resend
    ```
 
-4. In Resend, add a webhook to `https://gateway.example.com/resend/webhook` for received emails and delivery events.
+4. In Resend, add a webhook to `https://gateway.example.com/resend/webhook` for received emails and delivery events. Without one, leave `RESEND_WEBHOOK_SECRET` unset: the gateway then asks Resend for new mail itself, and does not learn whether sent mail was delivered.
 
 5. Create an account. The answer holds its recovery codes, which are shown once.
 
@@ -53,7 +53,7 @@ You need a domain set up in Resend, [rustup](https://rustup.rs), and a C compile
      -d '{ "name": "ana", "password": "a long password of your own" }'
    ```
 
-An app that connects to the gateway needs a client, created at `/v2/admin/clients` with the same key.
+An app that connects to the gateway needs a client, created at `/v2/admin/clients` with the same key. A person then signs in on the gateway's page, or gives the app an account token, created at `/v2/admin/accounts/<name>/tokens`.
 
 ## Development
 

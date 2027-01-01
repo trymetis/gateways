@@ -138,7 +138,8 @@ fn a_field_the_gateway_always_answers_is_required_even_when_it_is_null() {
         .collect();
     assert_eq!(
         left_out,
-        [("TokenResponse".to_owned(), "refresh_token".to_owned())]
+        ["issued_token_type", "refresh_token"]
+            .map(|field| ("TokenResponse".to_owned(), field.to_owned()))
     );
 }
 

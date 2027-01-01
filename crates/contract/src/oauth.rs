@@ -5,15 +5,16 @@ use std::str::FromStr;
 use async_trait::async_trait;
 use jiff::Timestamp;
 use strum::{EnumString, IntoStaticStr};
+use url::Host;
 
 use crate::address::{Domain, DomainError};
 use crate::backend::BackendError;
 use crate::checked::checked_string;
-use crate::id::{AccountId, ClientId, GrantId};
+use crate::id::{AccountId, AccountTokenId, ClientId, GrantId};
 use crate::meta::Resource;
-use crate::web::{HttpsOrLoopbackHttp, LOOPBACK_HOSTS, WebUrl};
+use crate::web::{HttpsOrLoopbackHttp, WebUrl, is_private};
 
-pub const MAX_CLIENT_NAME_CHARS: usize = 100;
+pub const MAX_LABEL_CHARS: usize = 100;
 pub const REFRESH_GRACE_SECONDS: i64 = 60;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -26,10 +27,10 @@ fn unknown_scope(value: &str) -> UnknownScope {
 
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 pub enum OAuthValueError {
-    #[error(
-        "a client name holds 1 to {MAX_CLIENT_NAME_CHARS} characters and no control characters"
-    )]
+    #[error("a client name holds 1 to {MAX_LABEL_CHARS} characters and no control characters")]
     ClientName,
+    #[error("a token name holds 1 to {MAX_LABEL_CHARS} characters and no control characters")]
+    AccountTokenName,
     #[error(transparent)]
     ClientDomain(#[from] DomainError),
     #[error("a scope list names at least one scope")]
@@ -38,31 +39,47 @@ pub enum OAuthValueError {
     Scope(#[from] UnknownScope),
 }
 
+fn is_label(value: &str) -> bool {
+    !value.is_empty()
+        && value.chars().count() <= MAX_LABEL_CHARS
+        && !value.chars().any(char::is_control)
+}
+
 fn check_client_name(value: String) -> Result<String, OAuthValueError> {
-    let mut chars = 0_usize;
-    for c in value.chars() {
-        if c.is_control() {
-            return Err(OAuthValueError::ClientName);
-        }
-        chars += 1;
+    if is_label(&value) {
+        Ok(value)
+    } else {
+        Err(OAuthValueError::ClientName)
     }
-    if chars == 0 || chars > MAX_CLIENT_NAME_CHARS {
-        return Err(OAuthValueError::ClientName);
-    }
-    Ok(value)
 }
 
 checked_string!(ClientName, OAuthValueError, check_client_name);
 
+fn check_account_token_name(value: String) -> Result<String, OAuthValueError> {
+    if is_label(&value) {
+        Ok(value)
+    } else {
+        Err(OAuthValueError::AccountTokenName)
+    }
+}
+
+checked_string!(AccountTokenName, OAuthValueError, check_account_token_name);
+
 pub type RedirectUri = WebUrl<HttpsOrLoopbackHttp>;
 
-fn normalize_client_domain(mut value: String) -> Result<String, OAuthValueError> {
-    if LOOPBACK_HOSTS
-        .iter()
-        .any(|loopback| value.eq_ignore_ascii_case(loopback))
-    {
-        value.make_ascii_lowercase();
-        return Ok(value);
+fn private_host(value: &str) -> Option<String> {
+    let host = Host::parse(value).ok()?;
+    let borrowed = match &host {
+        Host::Domain(domain) => Host::Domain(domain.as_str()),
+        Host::Ipv4(address) => Host::Ipv4(*address),
+        Host::Ipv6(address) => Host::Ipv6(*address),
+    };
+    is_private(&borrowed).then(|| host.to_string())
+}
+
+fn normalize_client_domain(value: String) -> Result<String, OAuthValueError> {
+    if let Some(host) = private_host(&value) {
+        return Ok(host);
     }
     let domain = Domain::try_from(value)?;
     Ok(domain.into())
@@ -214,9 +231,19 @@ pub struct AuthorizationCode {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AccountToken {
+    pub id: AccountTokenId,
+    pub account: AccountId,
+    pub name: AccountTokenName,
+    pub token: TokenHash,
+    pub created_at: Timestamp,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Grant {
     pub id: GrantId,
     pub authorization: Authorization,
+    pub account_token: Option<AccountTokenId>,
     pub created_at: Timestamp,
 }
 
@@ -262,6 +289,8 @@ pub enum OAuthStoreError {
     ClientExists,
     #[error("no grant has that id")]
     GrantNotFound,
+    #[error("the account has no token with that id")]
+    AccountTokenNotFound,
     #[error(transparent)]
     Backend(#[from] BackendError),
 }
@@ -283,6 +312,7 @@ pub trait OAuthStore: Send + Sync {
         &self,
         grant: &GrantId,
         scopes: ScopeSet,
+        account_token: Option<&AccountTokenId>,
         tokens: TokenPair,
     ) -> Result<(), OAuthStoreError>;
     async fn grant(
@@ -304,6 +334,20 @@ pub trait OAuthStore: Send + Sync {
         token: &TokenHash,
     ) -> Result<Option<ClientAccess>, OAuthStoreError>;
     async fn revoke_client_token(&self, token: &TokenHash) -> Result<(), OAuthStoreError>;
+    async fn create_account_token(&self, token: AccountToken) -> Result<(), OAuthStoreError>;
+    async fn account_tokens(
+        &self,
+        account: &AccountId,
+    ) -> Result<Vec<AccountToken>, OAuthStoreError>;
+    async fn account_token(
+        &self,
+        token: &TokenHash,
+    ) -> Result<Option<AccountToken>, OAuthStoreError>;
+    async fn revoke_account_token(
+        &self,
+        account: &AccountId,
+        id: &AccountTokenId,
+    ) -> Result<Vec<ClientId>, OAuthStoreError>;
     async fn revoke_grant(&self, grant: &GrantId) -> Result<(), OAuthStoreError>;
     async fn revoke_account(&self, account: &AccountId) -> Result<(), OAuthStoreError>;
 }

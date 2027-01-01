@@ -1,8 +1,8 @@
 use async_trait::async_trait;
 use jiff::Timestamp;
-use metis_gateway_contract::id::{AccountId, ClientId, GrantId};
+use metis_gateway_contract::id::{AccountId, AccountTokenId, ClientId, GrantId};
 use metis_gateway_contract::oauth::{
-    Access, AuthorizationCode, Client, ClientAccess, ClientToken, Grant, OAuthStore,
+    Access, AccountToken, AuthorizationCode, Client, ClientAccess, ClientToken, Grant, OAuthStore,
     OAuthStoreError, Refreshed, ScopeSet, TokenHash, TokenPair,
 };
 use metis_gateway_db::Sql;
@@ -60,9 +60,13 @@ impl OAuthStore for StoredOAuth {
         &self,
         grant: &GrantId,
         scopes: ScopeSet,
+        account_token: Option<&AccountTokenId>,
         tokens: TokenPair,
     ) -> Result<(), OAuthStoreError> {
-        self.sql.oauth().extend_grant(grant, scopes, tokens).await
+        self.sql
+            .oauth()
+            .extend_grant(grant, scopes, account_token, tokens)
+            .await
     }
 
     async fn grant(
@@ -103,6 +107,32 @@ impl OAuthStore for StoredOAuth {
 
     async fn revoke_client_token(&self, token: &TokenHash) -> Result<(), OAuthStoreError> {
         self.sql.oauth().revoke_client_token(token).await
+    }
+
+    async fn create_account_token(&self, token: AccountToken) -> Result<(), OAuthStoreError> {
+        self.sql.oauth().create_account_token(token).await
+    }
+
+    async fn account_tokens(
+        &self,
+        account: &AccountId,
+    ) -> Result<Vec<AccountToken>, OAuthStoreError> {
+        self.sql.oauth().account_tokens(account).await
+    }
+
+    async fn account_token(
+        &self,
+        token: &TokenHash,
+    ) -> Result<Option<AccountToken>, OAuthStoreError> {
+        self.sql.oauth().account_token(token).await
+    }
+
+    async fn revoke_account_token(
+        &self,
+        account: &AccountId,
+        id: &AccountTokenId,
+    ) -> Result<Vec<ClientId>, OAuthStoreError> {
+        self.sql.oauth().revoke_account_token(account, id).await
     }
 
     async fn revoke_grant(&self, grant: &GrantId) -> Result<(), OAuthStoreError> {

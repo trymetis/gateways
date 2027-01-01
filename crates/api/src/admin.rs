@@ -8,9 +8,11 @@ use metis_gateway_contract::account::{
     AccountName, AccountSummary, AccountsError, Avatar, DisplayName, Password,
 };
 use metis_gateway_contract::edit::Edit;
-use metis_gateway_contract::id::{AccountId, ClientId};
+use metis_gateway_contract::id::{AccountId, AccountTokenId, ClientId};
 use metis_gateway_contract::meta::Resource;
-use metis_gateway_contract::oauth::{Client, ClientDomain, ClientName, RedirectUri};
+use metis_gateway_contract::oauth::{
+    AccountToken, AccountTokenName, Client, ClientDomain, ClientName, RedirectUri,
+};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
@@ -19,7 +21,7 @@ use crate::error::{ApiError, ErrorBody};
 use crate::extract::{JsonBody, RawBody, Segments, parsed};
 use crate::gateway::Gateway;
 use crate::oauth::sign_out_apps;
-use crate::token::{self, CLIENT_SECRET_PREFIX};
+use crate::token::{self, ACCOUNT_TOKEN_PREFIX, CLIENT_SECRET_PREFIX};
 use crate::wire::list;
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -481,7 +483,7 @@ pub async fn delete_account_avatar(
     path = "/v2/admin/accounts/{name}/sign-out",
     params(("name" = String, Path, description = "The account name")),
     responses(
-        (status = 204, description = "Every connected app has lost its access, and its subscriptions are gone"),
+        (status = 204, description = "Every connected app has lost its access, and the account's tokens and subscriptions are gone"),
         (status = 404, description = "No account has that name", body = ErrorBody),
     ),
     security(("admin" = [])),
@@ -540,6 +542,140 @@ pub async fn restore_account(
     gateway.accounts.restore(&name).await?;
     tracing::info!(account = %name, "a deleted account was restored");
     Ok(Json(summary(&gateway, &name).await?))
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountTokenView {
+    pub id: AccountTokenId,
+    pub name: AccountTokenName,
+    pub created_at: Timestamp,
+}
+
+impl From<AccountToken> for AccountTokenView {
+    fn from(token: AccountToken) -> Self {
+        Self {
+            id: token.id,
+            name: token.name,
+            created_at: token.created_at,
+        }
+    }
+}
+
+list!(AccountTokenList, AccountTokenView);
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct NewAccountToken {
+    name: AccountTokenName,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct CreatedAccountToken {
+    pub id: AccountTokenId,
+    pub name: AccountTokenName,
+    pub token: String,
+}
+
+#[utoipa::path(
+    post,
+    path = "/v2/admin/accounts/{name}/tokens",
+    params(("name" = String, Path, description = "The account name")),
+    request_body = NewAccountToken,
+    responses(
+        (status = 201, description = "The token, shown once; a client exchanges it at the token endpoint for access to the whole account", body = CreatedAccountToken),
+        (status = 400, description = "The token's name is refused", body = ErrorBody),
+        (status = 404, description = "No account has that name, or it is deleted", body = ErrorBody),
+    ),
+    security(("admin" = [])),
+    tag = "admin"
+)]
+pub async fn create_account_token(
+    State(gateway): State<Arc<Gateway>>,
+    _admin: Admin,
+    Segments(name): Segments<AccountName>,
+    JsonBody(body): JsonBody<NewAccountToken>,
+) -> Result<(StatusCode, Json<CreatedAccountToken>), ApiError> {
+    let summary = summary(&gateway, &name).await?;
+    if summary.deleted {
+        return Err(AccountsError::NotFound.into());
+    }
+    let platform = gateway.platform.as_ref();
+    let id: AccountTokenId = parsed("token id", &token::new_id(platform)?)?;
+    let presented = token::random(platform, ACCOUNT_TOKEN_PREFIX)?;
+    gateway
+        .oauth
+        .create_account_token(AccountToken {
+            id: id.clone(),
+            account: summary.identity.id,
+            name: body.name.clone(),
+            token: token::hash(&presented),
+            created_at: platform.now(),
+        })
+        .await?;
+    tracing::info!(account = %name, token = %id, "an account token was created");
+    Ok((
+        StatusCode::CREATED,
+        Json(CreatedAccountToken {
+            id,
+            name: body.name,
+            token: presented,
+        }),
+    ))
+}
+
+#[utoipa::path(
+    get,
+    path = "/v2/admin/accounts/{name}/tokens",
+    params(("name" = String, Path, description = "The account name")),
+    responses(
+        (status = 200, description = "The names of the account's tokens, and never the tokens themselves", body = AccountTokenList),
+        (status = 404, description = "No account has that name", body = ErrorBody),
+    ),
+    security(("admin" = [])),
+    tag = "admin"
+)]
+pub async fn list_account_tokens(
+    State(gateway): State<Arc<Gateway>>,
+    _admin: Admin,
+    Segments(name): Segments<AccountName>,
+) -> Result<Json<AccountTokenList>, ApiError> {
+    let id = account_id(&gateway, &name).await?;
+    let tokens = gateway.oauth.account_tokens(&id).await?;
+    Ok(Json(AccountTokenList {
+        items: tokens.into_iter().map(AccountTokenView::from).collect(),
+        next: None,
+    }))
+}
+
+#[utoipa::path(
+    delete,
+    path = "/v2/admin/accounts/{name}/tokens/{id}",
+    params(
+        ("name" = String, Path, description = "The account name"),
+        ("id" = String, Path, description = "The token's id"),
+    ),
+    responses(
+        (status = 204, description = "The token is revoked; each app that last used it to sign in has lost its access and its subscriptions"),
+        (status = 404, description = "No account has that name, or it has no token with that id", body = ErrorBody),
+    ),
+    security(("admin" = [])),
+    tag = "admin"
+)]
+pub async fn revoke_account_token(
+    State(gateway): State<Arc<Gateway>>,
+    _admin: Admin,
+    Segments((name, id)): Segments<(AccountName, AccountTokenId)>,
+) -> Result<StatusCode, ApiError> {
+    let account = account_id(&gateway, &name).await?;
+    let clients = gateway.oauth.revoke_account_token(&account, &id).await?;
+    for client in &clients {
+        gateway
+            .subscriptions
+            .end_for_grant(client, &account)
+            .await?;
+    }
+    tracing::info!(account = %name, token = %id, apps = clients.len(), "an account token was revoked");
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[derive(Debug, Serialize, ToSchema)]

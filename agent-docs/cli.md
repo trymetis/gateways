@@ -23,6 +23,7 @@ The gateways are described in [resend.md](resend.md), [ses.md](ses.md) and [clou
 - **On Cloudflare** `add` makes the database and the bucket, uploads the Worker as the release's `wrangler.toml` describes it, and routes the domain's mail last, once the gateway answers.
 - **On AWS** `add` makes everything but the database: a bucket, a role, a function with a public address, a topic for delivery events, a daily job and a receipt rule.
 - **For Resend** `add` prepares the domain and the webhook and starts nothing. It answers `run`: the image, port, volume and settings to start the container with.
+  - `--webhook-url` gives the webhook an address of its own, such as a tunnel's to a private gateway, and `--no-webhook` leaves it out.
 
 ## Rules
 
@@ -65,6 +66,9 @@ The gateways are described in [resend.md](resend.md), [ses.md](ses.md) and [clou
 
 - **A container's settings live only in its environment, so `add`, `set` and `rotate` read them there and answer a whole new `run`**, which counts once the container starts again with it. A null `image` keeps the one it runs.
 - **When the webhook exists and the settings are not there, `add` asks before making new keys**, because new keys sign everyone out.
+- **An `http` address with no webhook address is refused**, because Resend cannot reach a private one and mail would only seem to be set up.
+- **The webhook's own address is kept as `RESEND_WEBHOOK_URL`, which the gateway does not read**, so a later `add` or `remove` finds the webhook. `add` deletes the one it replaces.
+- **Without a webhook nothing at Resend tells that a gateway exists**, so `add` without its settings makes new keys unasked.
 - **`client` is null**, because the gateway is not running yet; `client create` makes one once it is.
 - **Receiving is turned on with a request of our own**, because `resend-rs` cannot change a domain's capabilities.
 - **`remove` deletes the webhook only.** The container and its data are the person's, and something else may send from the domain.

@@ -122,3 +122,40 @@ fn a_renewal_extends_the_subscription_by_a_week() {
         (json!("2026-03-11T12:00:00Z"), json!("2026-03-12T12:00:00Z"))
     );
 }
+
+#[test]
+fn a_client_on_a_private_network_is_notified_over_plain_http() {
+    let (gateway, fakes) = gateway();
+    let (account, client) = signed_in_account(&fakes);
+    let patched = call(
+        &gateway,
+        json_request(
+            "PATCH",
+            &format!("/v2/admin/clients/{client}"),
+            Some(crate::fakes::ADMIN_KEY),
+            Some(&json!({"domain": "metis", "redirectUri": null})),
+        ),
+    );
+    let subscribed = |url: &str| {
+        let body = json!({
+            "account": account.to_string(),
+            "resource": "mail",
+            "scope": "inbox",
+            "url": url,
+        });
+        call(
+            &gateway,
+            json_request("POST", "/v2/subscriptions", Some(CLIENT_TOKEN), Some(&body)),
+        )
+        .status
+        .as_u16()
+    };
+    assert_eq!(
+        (
+            patched.status.as_u16(),
+            subscribed("http://metis:3000/api/inbound"),
+            subscribed("http://metis.lanternworks.net/api/inbound"),
+        ),
+        (200, 201, 400)
+    );
+}

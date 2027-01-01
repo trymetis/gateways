@@ -15,7 +15,7 @@ use metis_gateway_contract::account::{
     PasswordToken,
 };
 use metis_gateway_contract::backend::Chain;
-use metis_gateway_contract::id::{AccountId, ClientId};
+use metis_gateway_contract::id::{AccountId, AccountTokenId, ClientId};
 use metis_gateway_contract::oauth::{
     Access, Authorization as Granted, AuthorizationCode, Client, ClientAccess, ClientToken, Grant,
     RedirectUri, Refreshed, Scope, ScopeSet, TokenPair,
@@ -33,12 +33,16 @@ use crate::pages::{
 use crate::session::{self, Consent, ConsentClaim, SIGN_IN_COOKIE, SignIn, SignInClaim};
 use crate::settings::encode_x;
 use crate::token::{
-    self, ACCESS_LABEL, ACCESS_LIFETIME, ACCESS_PREFIX, CLIENT_TOKEN_LIFETIME, CLIENT_TOKEN_PREFIX,
-    CODE_LIFETIME, CODE_PREFIX, CONSENT_LIFETIME, REFRESH_LABEL, REFRESH_PREFIX, SIGN_IN_LIFETIME,
+    self, ACCESS_LABEL, ACCESS_LIFETIME, ACCESS_PREFIX, ACCOUNT_TOKEN_PREFIX,
+    CLIENT_TOKEN_LIFETIME, CLIENT_TOKEN_PREFIX, CODE_LIFETIME, CODE_PREFIX, CONSENT_LIFETIME,
+    REFRESH_LABEL, REFRESH_PREFIX, SIGN_IN_LIFETIME,
 };
 
 const WRONG_SIGN_IN: &str = "The account name or password is wrong.";
 const SELECT_ACCOUNT: &str = "select_account";
+const UNSERVED_SCOPES: &str = "The scopes name resources this gateway does not serve.";
+const TOKEN_EXCHANGE: &str = "urn:ietf:params:oauth:grant-type:token-exchange";
+const ACCESS_TOKEN_TYPE: &str = "urn:ietf:params:oauth:token-type:access_token";
 const EXPIRED_CONSENT: &str = "This sign-in has expired. Start again from the app.";
 
 #[derive(Debug, Default, Clone, Deserialize, IntoParams)]
@@ -211,22 +215,7 @@ async fn validate(gateway: &Gateway, params: &AuthorizeParams) -> Result<Authori
         .filter(|state| !state.is_empty())
         .ok_or_else(|| refuse("invalid_request", "The state parameter is required."))?;
     let scope = params.scope.clone().unwrap_or_default();
-    let scopes = scope
-        .parse::<ScopeSet>()
-        .ok()
-        .filter(|scopes| {
-            scopes.iter().all(|scope| {
-                scope
-                    .resource()
-                    .is_some_and(|resource| gateway.serves(resource))
-            })
-        })
-        .ok_or_else(|| {
-            refuse(
-                "invalid_scope",
-                "The scopes name resources this gateway does not serve.",
-            )
-        })?;
+    let scopes = served(gateway, &scope).ok_or_else(|| refuse("invalid_scope", UNSERVED_SCOPES))?;
     Ok(Authorize {
         client,
         redirect_uri: registered,
@@ -635,6 +624,8 @@ pub struct TokenForm {
     code: Option<String>,
     redirect_uri: Option<String>,
     refresh_token: Option<String>,
+    subject_token: Option<String>,
+    subject_token_type: Option<String>,
     scope: Option<String>,
     client_id: Option<String>,
     client_secret: Option<String>,
@@ -648,6 +639,31 @@ pub struct TokenResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     refresh_token: Option<String>,
     scope: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    issued_token_type: Option<&'static str>,
+}
+
+impl TokenResponse {
+    fn bearer(access: String, expires_in: i64, refresh: Option<String>, scopes: &ScopeSet) -> Self {
+        Self {
+            access_token: access,
+            token_type: "Bearer",
+            expires_in,
+            refresh_token: refresh,
+            scope: scopes.to_string(),
+            issued_token_type: None,
+        }
+    }
+}
+
+impl IntoResponse for TokenResponse {
+    fn into_response(self) -> Response {
+        let mut response = Json(self).into_response();
+        response
+            .headers_mut()
+            .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+        response
+    }
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -743,23 +759,18 @@ async fn authenticate(
     }
 }
 
-fn merged(left: &ScopeSet, right: &ScopeSet) -> ScopeSet {
-    ScopeSet::new(left.iter().chain(right.iter())).unwrap_or_else(|_| left.clone())
+fn served(gateway: &Gateway, asked: &str) -> Option<ScopeSet> {
+    asked.parse::<ScopeSet>().ok().filter(|scopes| {
+        scopes.iter().all(|scope| {
+            scope
+                .resource()
+                .is_some_and(|resource| gateway.serves(resource))
+        })
+    })
 }
 
-fn bearer(access: String, expires_in: i64, refresh: Option<String>, scopes: &ScopeSet) -> Response {
-    let mut response = Json(TokenResponse {
-        access_token: access,
-        token_type: "Bearer",
-        expires_in,
-        refresh_token: refresh,
-        scope: scopes.to_string(),
-    })
-    .into_response();
-    response
-        .headers_mut()
-        .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    response
+fn merged(left: &ScopeSet, right: &ScopeSet) -> ScopeSet {
+    ScopeSet::new(left.iter().chain(right.iter())).unwrap_or_else(|_| left.clone())
 }
 
 #[utoipa::path(
@@ -778,12 +789,13 @@ pub async fn token_endpoint(
     State(gateway): State<Arc<Gateway>>,
     headers: HeaderMap,
     Form(form): Form<TokenForm>,
-) -> Result<Response, OAuthError> {
+) -> Result<TokenResponse, OAuthError> {
     let client = authenticate(&gateway, &headers, &form).await?;
     match form.grant_type.as_deref() {
         Some("authorization_code") => exchange_code(&gateway, &client, &form).await,
         Some("refresh_token") => refresh(&gateway, &client, &form).await,
         Some("client_credentials") => client_credentials(&gateway, &client, &form).await,
+        Some(TOKEN_EXCHANGE) => exchange_account_token(&gateway, &client, &form).await,
         _ => Err(OAuthError::new(
             "unsupported_grant_type",
             "The grant type is not one this gateway serves.",
@@ -795,7 +807,7 @@ async fn exchange_code(
     gateway: &Gateway,
     client: &Client,
     form: &TokenForm,
-) -> Result<Response, OAuthError> {
+) -> Result<TokenResponse, OAuthError> {
     let refused = || OAuthError::new("invalid_grant", "The code is wrong, used or expired.");
     let presented = form.code.as_deref().unwrap_or_default();
     let code = gateway
@@ -811,31 +823,79 @@ async fn exchange_code(
     {
         return Err(refused());
     }
-    let access = token::random(gateway.platform.as_ref(), ACCESS_PREFIX).map_err(ApiError::from)?;
-    let refresh =
-        token::random(gateway.platform.as_ref(), REFRESH_PREFIX).map_err(ApiError::from)?;
+    let response = connect(gateway, code.authorization, None).await?;
+    tracing::debug!(client = %client.id, grant = "authorization_code", "tokens were issued");
+    Ok(response)
+}
+
+async fn exchange_account_token(
+    gateway: &Gateway,
+    client: &Client,
+    form: &TokenForm,
+) -> Result<TokenResponse, OAuthError> {
+    if form.subject_token_type.as_deref() != Some(ACCESS_TOKEN_TYPE) {
+        return Err(OAuthError::new(
+            "invalid_request",
+            format!("The subject token type must be {ACCESS_TOKEN_TYPE}."),
+        ));
+    }
+    let refused = || OAuthError::new("invalid_request", "The account token is wrong or revoked.");
+    let presented = form
+        .subject_token
+        .as_deref()
+        .filter(|presented| presented.starts_with(ACCOUNT_TOKEN_PREFIX))
+        .ok_or_else(refused)?;
+    let account_token = gateway
+        .oauth
+        .account_token(&token::hash(presented))
+        .await
+        .map_err(ApiError::from)?
+        .ok_or_else(refused)?;
+    let scopes = form.scope.as_deref().map_or_else(
+        || ScopeSet::new(gateway.resources().into_iter().map(Scope::from)).ok(),
+        |asked| served(gateway, asked),
+    );
+    let authorization = Granted {
+        client: client.id.clone(),
+        account: account_token.account,
+        scopes: scopes.ok_or_else(|| OAuthError::new("invalid_scope", UNSERVED_SCOPES))?,
+    };
+    let mut response = connect(gateway, authorization, Some(account_token.id)).await?;
+    response.issued_token_type = Some(ACCESS_TOKEN_TYPE);
+    tracing::info!(client = %client.id, grant = "token_exchange", "tokens were issued");
+    Ok(response)
+}
+
+async fn connect(
+    gateway: &Gateway,
+    authorization: Granted,
+    account_token: Option<AccountTokenId>,
+) -> Result<TokenResponse, OAuthError> {
+    let platform = gateway.platform.as_ref();
+    let now = platform.now();
+    let access = token::random(platform, ACCESS_PREFIX).map_err(ApiError::from)?;
+    let refresh = token::random(platform, REFRESH_PREFIX).map_err(ApiError::from)?;
     let tokens = TokenPair {
         access: token::hash(&access),
         access_expires_at: token::after(now, ACCESS_LIFETIME),
         refresh: token::hash(&refresh),
     };
-    let account = code.authorization.account.clone();
     let existing = gateway
         .oauth
-        .grant(&client.id, &account)
+        .grant(&authorization.client, &authorization.account)
         .await
         .map_err(ApiError::from)?;
     let scopes = if let Some(grant) = existing {
-        let scopes = merged(&grant.authorization.scopes, &code.authorization.scopes);
+        let scopes = merged(&grant.authorization.scopes, &authorization.scopes);
         gateway
             .oauth
-            .extend_grant(&grant.id, scopes.clone(), tokens)
+            .extend_grant(&grant.id, scopes.clone(), account_token.as_ref(), tokens)
             .await
             .map_err(ApiError::from)?;
         scopes
     } else {
-        let scopes = code.authorization.scopes.clone();
-        let id = token::new_id(gateway.platform.as_ref())
+        let scopes = authorization.scopes.clone();
+        let id = token::new_id(platform)
             .map_err(ApiError::from)?
             .parse()
             .map_err(|error| ApiError::invalid("grant id", error))?;
@@ -844,7 +904,8 @@ async fn exchange_code(
             .create_grant(
                 Grant {
                     id,
-                    authorization: code.authorization,
+                    authorization,
+                    account_token,
                     created_at: now,
                 },
                 tokens,
@@ -853,8 +914,7 @@ async fn exchange_code(
             .map_err(ApiError::from)?;
         scopes
     };
-    tracing::debug!(client = %client.id, grant = "authorization_code", "tokens were issued");
-    Ok(bearer(
+    Ok(TokenResponse::bearer(
         access,
         ACCESS_LIFETIME.as_secs(),
         Some(refresh),
@@ -866,7 +926,7 @@ async fn refresh(
     gateway: &Gateway,
     client: &Client,
     form: &TokenForm,
-) -> Result<Response, OAuthError> {
+) -> Result<TokenResponse, OAuthError> {
     let refused = || OAuthError::new("invalid_grant", "The refresh token is unknown or revoked.");
     let old = form
         .refresh_token
@@ -903,7 +963,7 @@ async fn refresh(
         return Err(refused());
     }
     tracing::debug!(client = %client.id, grant = "refresh_token", "tokens were issued");
-    Ok(bearer(
+    Ok(TokenResponse::bearer(
         access,
         granted.expires_at.duration_since(now).as_secs(),
         Some(refresh),
@@ -915,7 +975,7 @@ async fn client_credentials(
     gateway: &Gateway,
     client: &Client,
     form: &TokenForm,
-) -> Result<Response, OAuthError> {
+) -> Result<TokenResponse, OAuthError> {
     if form
         .scope
         .as_deref()
@@ -942,7 +1002,7 @@ async fn client_credentials(
     let scopes = ScopeSet::new([Scope::Subscriptions])
         .map_err(|error| OAuthError::from(ApiError::invalid("scope", error)))?;
     tracing::debug!(client = %client.id, grant = "client_credentials", "tokens were issued");
-    Ok(bearer(
+    Ok(TokenResponse::bearer(
         presented,
         CLIENT_TOKEN_LIFETIME.as_secs(),
         None,
@@ -1042,13 +1102,14 @@ async fn end_access(
 #[derive(Debug, Serialize, ToSchema)]
 pub struct Metadata {
     issuer: String,
+    #[schema(required = false)]
     authorization_endpoint: String,
     token_endpoint: String,
     revocation_endpoint: String,
     jwks_uri: String,
     scopes_supported: Vec<&'static str>,
     response_types_supported: [&'static str; 1],
-    grant_types_supported: [&'static str; 3],
+    grant_types_supported: [&'static str; 4],
     token_endpoint_auth_methods_supported: [&'static str; 2],
     revocation_endpoint_auth_methods_supported: [&'static str; 2],
 }
@@ -1077,7 +1138,12 @@ pub async fn metadata(State(gateway): State<Arc<Gateway>>) -> Json<Metadata> {
         jwks_uri: settings.url("/.well-known/jwks.json"),
         scopes_supported: scopes,
         response_types_supported: ["code"],
-        grant_types_supported: ["authorization_code", "refresh_token", "client_credentials"],
+        grant_types_supported: [
+            "authorization_code",
+            "refresh_token",
+            "client_credentials",
+            TOKEN_EXCHANGE,
+        ],
         token_endpoint_auth_methods_supported: AUTH_METHODS,
         revocation_endpoint_auth_methods_supported: AUTH_METHODS,
     })

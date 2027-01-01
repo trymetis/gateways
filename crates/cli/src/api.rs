@@ -104,6 +104,21 @@ pub struct PasswordLink {
     pub expires_at: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NewAccountToken {
+    pub id: String,
+    pub name: String,
+    pub token: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountToken {
+    pub id: String,
+    pub name: String,
+    pub created_at: String,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Usage {
     pub mail: Option<u64>,
@@ -275,6 +290,30 @@ impl AdminApi {
 
     pub async fn remove_avatar(&self, name: &str) -> Result<(), ApiError> {
         self.act(self.request(Method::DELETE, &["accounts", name, "avatar"])?)
+            .await
+    }
+
+    pub async fn create_account_token(
+        &self,
+        name: &str,
+        token: &Value,
+    ) -> Result<NewAccountToken, ApiError> {
+        self.read(
+            self.request(Method::POST, &["accounts", name, "tokens"])?
+                .json(token),
+        )
+        .await
+    }
+
+    pub async fn account_tokens(&self, name: &str) -> Result<Vec<AccountToken>, ApiError> {
+        let list: List<AccountToken> = self
+            .read(self.request(Method::GET, &["accounts", name, "tokens"])?)
+            .await?;
+        Ok(list.items)
+    }
+
+    pub async fn revoke_account_token(&self, name: &str, id: &str) -> Result<(), ApiError> {
+        self.act(self.request(Method::DELETE, &["accounts", name, "tokens", id])?)
             .await
     }
 

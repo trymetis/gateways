@@ -69,6 +69,12 @@ pub struct Inbound {
     gateway: Arc<Gateway>,
     resend: Arc<Resend>,
     http: Client,
+}
+
+#[derive(Clone, DebugCustom)]
+#[debug(name_only)]
+struct Hook {
+    inbound: Inbound,
     secret: WebhookSecret,
 }
 
@@ -173,24 +179,21 @@ fn spam(email: &InboundEmail) -> bool {
 }
 
 impl Inbound {
-    pub const fn new(
-        gateway: Arc<Gateway>,
-        resend: Arc<Resend>,
-        http: Client,
-        secret: WebhookSecret,
-    ) -> Self {
+    pub const fn new(gateway: Arc<Gateway>, resend: Arc<Resend>, http: Client) -> Self {
         Self {
             gateway,
             resend,
             http,
-            secret,
         }
     }
 
-    pub fn router(self) -> Router {
+    pub fn router(self, secret: WebhookSecret) -> Router {
         Router::new()
             .route(WEBHOOK_PATH, post(webhook))
-            .with_state(self)
+            .with_state(Hook {
+                inbound: self,
+                secret,
+            })
     }
 
     async fn handle(&self, event: Event) -> Result<(), InboundError> {
@@ -340,13 +343,9 @@ impl Inbound {
     }
 }
 
-async fn webhook(State(inbound): State<Inbound>, headers: HeaderMap, body: Bytes) -> StatusCode {
-    if let Err(error) = verify(
-        &inbound.secret,
-        &headers,
-        &body,
-        inbound.gateway.platform.now(),
-    ) {
+async fn webhook(State(hook): State<Hook>, headers: HeaderMap, body: Bytes) -> StatusCode {
+    let Hook { inbound, secret } = hook;
+    if let Err(error) = verify(&secret, &headers, &body, inbound.gateway.platform.now()) {
         tracing::warn!(error = %Chain(&error), "a webhook was refused");
         return StatusCode::UNAUTHORIZED;
     }

@@ -4,7 +4,9 @@ use metis_gateway_contract::oauth::OAuthStore;
 use metis_gateway_contract::subscription::{Subscription, SubscriptionTarget};
 use serde_json::json;
 
-use crate::fakes::{Answer, Fakes, at, call, client, form_request, gateway, id, json_request};
+use crate::fakes::{
+    ADMIN_KEY, Answer, Fakes, at, call, client, form_request, gateway, id, json_request,
+};
 
 const REDIRECT: &str = "https://metis.lanternworks.net/api/connect/gateway";
 const SECRET: &str = "mgs_lantern-secret";
@@ -820,6 +822,194 @@ fn client_token(gateway: &std::sync::Arc<crate::gateway::Gateway>) -> String {
         .to_owned()
 }
 
+const EXCHANGE: &str = "urn:ietf:params:oauth:grant-type:token-exchange";
+const ACCESS_TYPE: &str = "urn:ietf:params:oauth:token-type:access_token";
+
+fn account_token(gateway: &std::sync::Arc<crate::gateway::Gateway>) -> (String, String) {
+    let created = call(
+        gateway,
+        json_request(
+            "POST",
+            "/v2/admin/accounts/ana.rivas/tokens",
+            Some(ADMIN_KEY),
+            Some(&json!({"name": "Studio Metis"})),
+        ),
+    )
+    .json();
+    let text = |field: &str| created[field].as_str().unwrap().to_owned();
+    (text("id"), text("token"))
+}
+
+fn exchanged(
+    gateway: &std::sync::Arc<crate::gateway::Gateway>,
+    subject: &str,
+    more: &[(&str, &str)],
+) -> Answer {
+    let mut form = vec![
+        ("grant_type", EXCHANGE),
+        ("subject_token", subject),
+        ("client_id", "client-lantern"),
+        ("client_secret", SECRET),
+    ];
+    form.extend_from_slice(more);
+    call(gateway, form_request("/oauth/token", &form, None))
+}
+
+#[test]
+fn an_account_token_opens_the_whole_account_without_a_browser() {
+    let (gateway, _) = setup();
+    let (_, token) = account_token(&gateway);
+    let answer = exchanged(&gateway, &token, &[("subject_token_type", ACCESS_TYPE)]);
+    let tokens = answer.json();
+    let opened = call(
+        &gateway,
+        json_request(
+            "GET",
+            "/v2/account",
+            Some(tokens["access_token"].as_str().unwrap()),
+            None,
+        ),
+    );
+    assert_eq!(
+        (
+            tokens["scope"].clone(),
+            tokens["issued_token_type"].clone(),
+            tokens["token_type"].clone(),
+            tokens["expires_in"].clone(),
+            answer.header("cache-control"),
+            opened.json()["email"].clone(),
+        ),
+        (
+            json!("mail drive calendar contacts"),
+            json!(ACCESS_TYPE),
+            json!("Bearer"),
+            json!(900),
+            Some("no-store".to_owned()),
+            json!("ana.rivas@quillfeather.org"),
+        )
+    );
+    let renewed = refresh(&gateway, tokens["refresh_token"].as_str().unwrap());
+    assert_eq!(renewed.status.as_u16(), 200);
+}
+
+#[test]
+fn a_client_may_take_less_than_the_account_token_gives() {
+    let (gateway, _) = setup();
+    let (_, token) = account_token(&gateway);
+    let scoped = |scope: &str| {
+        exchanged(
+            &gateway,
+            &token,
+            &[("subject_token_type", ACCESS_TYPE), ("scope", scope)],
+        )
+        .json()
+    };
+    assert_eq!(scoped("subscriptions")["error"], "invalid_scope");
+    assert_eq!(scoped("calendar")["scope"], "calendar");
+}
+
+#[test]
+fn only_an_account_token_of_the_named_type_is_exchanged() {
+    let (gateway, _) = setup();
+    let (_, token) = account_token(&gateway);
+    let access =
+        exchanged(&gateway, &token, &[("subject_token_type", ACCESS_TYPE)]).json()["access_token"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+    let refusals = [
+        exchanged(&gateway, &token, &[]),
+        exchanged(&gateway, &access, &[("subject_token_type", ACCESS_TYPE)]),
+        exchanged(
+            &gateway,
+            "mgt_nobody-was-given-this",
+            &[("subject_token_type", ACCESS_TYPE)],
+        ),
+    ];
+    for refusal in refusals {
+        assert_eq!(
+            (refusal.status.as_u16(), refusal.json()["error"].clone()),
+            (400, json!("invalid_request"))
+        );
+    }
+}
+
+#[test]
+fn an_account_token_is_no_credential_for_the_account_itself() {
+    let (gateway, _) = setup();
+    let (_, token) = account_token(&gateway);
+    let answer = call(
+        &gateway,
+        json_request("GET", "/v2/account", Some(&token), None),
+    );
+    assert_eq!(answer.status.as_u16(), 401);
+}
+
+#[test]
+fn a_new_password_that_signs_out_apps_ends_the_account_tokens_too() {
+    let (gateway, _) = setup();
+    let (_, token) = account_token(&gateway);
+    set_password(&gateway, RIGHT_CODE, SIGN_OUT);
+    let answer = exchanged(&gateway, &token, &[("subject_token_type", ACCESS_TYPE)]);
+    assert_eq!(answer.json()["error"], "invalid_request");
+}
+
+#[test]
+fn revoking_an_account_token_disconnects_the_app_that_used_it() {
+    let (gateway, fakes) = setup();
+    let (id, token) = account_token(&gateway);
+    let access =
+        exchanged(&gateway, &token, &[("subject_token_type", ACCESS_TYPE)]).json()["access_token"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+    let watched = json!({
+        "account": "account-ana.rivas",
+        "resource": "mail",
+        "scope": "inbox",
+        "url": "https://metis.lanternworks.net/api/inbound",
+    });
+    let client_token = client_token(&gateway);
+    call(
+        &gateway,
+        json_request(
+            "POST",
+            "/v2/subscriptions",
+            Some(&client_token),
+            Some(&watched),
+        ),
+    );
+    let before = fakes.subscriptions.all().len();
+    let revoke = || {
+        call(
+            &gateway,
+            json_request(
+                "DELETE",
+                &format!("/v2/admin/accounts/ana.rivas/tokens/{id}"),
+                Some(ADMIN_KEY),
+                None,
+            ),
+        )
+        .status
+        .as_u16()
+    };
+    let (first, second) = (revoke(), revoke());
+    let opened = call(
+        &gateway,
+        json_request("GET", "/v2/account", Some(&access), None),
+    );
+    assert_eq!(
+        (
+            before,
+            first,
+            second,
+            opened.status.as_u16(),
+            fakes.subscriptions.all().len()
+        ),
+        (1, 204, 404, 401, 0)
+    );
+}
+
 #[test]
 fn the_metadata_lists_the_served_scopes_and_the_key_set() {
     let (gateway, _) = setup();
@@ -831,11 +1021,18 @@ fn the_metadata_lists_the_served_scopes_and_the_key_set() {
     assert_eq!(
         (
             metadata["scopes_supported"].clone(),
+            metadata["grant_types_supported"].clone(),
             metadata["jwks_uri"].clone(),
             metadata["issuer"].clone()
         ),
         (
             json!(["mail", "drive", "calendar", "contacts", "subscriptions"]),
+            json!([
+                "authorization_code",
+                "refresh_token",
+                "client_credentials",
+                "urn:ietf:params:oauth:grant-type:token-exchange",
+            ]),
             json!("https://gw.quillfeather.org/.well-known/jwks.json"),
             json!("https://gw.quillfeather.org"),
         )

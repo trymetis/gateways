@@ -7,7 +7,7 @@
       "name": "AGPL-3.0-or-later",
       "identifier": "AGPL-3.0-or-later"
     },
-    "version": "2.0.0-rc.5"
+    "version": "2.0.0-rc.6"
   },
   "paths": {
     "/.well-known/jwks.json": {
@@ -1020,10 +1020,168 @@
         ],
         "responses": {
           "204": {
-            "description": "Every connected app has lost its access, and its subscriptions are gone"
+            "description": "Every connected app has lost its access, and the account's tokens and subscriptions are gone"
           },
           "404": {
             "description": "No account has that name",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "admin": []
+          }
+        ]
+      }
+    },
+    "/v2/admin/accounts/{name}/tokens": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "operationId": "list_account_tokens",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "description": "The account name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The names of the account's tokens, and never the tokens themselves",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountTokenList"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No account has that name",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "admin": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "operationId": "create_account_token",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "description": "The account name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewAccountToken"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "The token, shown once; a client exchanges it at the token endpoint for access to the whole account",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreatedAccountToken"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The token's name is refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No account has that name, or it is deleted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "admin": []
+          }
+        ]
+      }
+    },
+    "/v2/admin/accounts/{name}/tokens/{id}": {
+      "delete": {
+        "tags": [
+          "admin"
+        ],
+        "operationId": "revoke_account_token",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "description": "The account name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The token's id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The token is revoked; each app that last used it to sign in has lost its access and its subscriptions"
+          },
+          "404": {
+            "description": "No account has that name, or it has no token with that id",
             "content": {
               "application/json": {
                 "schema": {
@@ -5273,6 +5431,47 @@
           }
         ]
       },
+      "AccountTokenList": {
+        "type": "object",
+        "required": [
+          "items",
+          "next"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AccountTokenView"
+            }
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "AccountTokenView": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "createdAt"
+        ],
+        "properties": {
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
       "AccountUsage": {
         "type": "object",
         "required": [
@@ -5906,6 +6105,25 @@
             "items": {
               "type": "string"
             }
+          }
+        }
+      },
+      "CreatedAccountToken": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "token"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "token": {
+            "type": "string"
           }
         }
       },
@@ -7316,7 +7534,6 @@
         "type": "object",
         "required": [
           "issuer",
-          "authorization_endpoint",
           "token_endpoint",
           "revocation_endpoint",
           "jwks_uri",
@@ -7452,6 +7669,17 @@
               "string",
               "null"
             ]
+          }
+        }
+      },
+      "NewAccountToken": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
           }
         }
       },
@@ -8265,6 +8493,18 @@
               "string",
               "null"
             ]
+          },
+          "subject_token": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "subject_token_type": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
@@ -8283,6 +8523,12 @@
           "expires_in": {
             "type": "integer",
             "format": "int64"
+          },
+          "issued_token_type": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "refresh_token": {
             "type": [

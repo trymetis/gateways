@@ -3,6 +3,8 @@ use utoipa_config::Config;
 const ALIASES: &[[&str; 2]] = &[
     ["AccountId", "String"],
     ["AccountName", "String"],
+    ["AccountTokenId", "String"],
+    ["AccountTokenName", "String"],
     ["AttachmentId", "String"],
     ["Birthday", "String"],
     ["ClientDomain", "String"],

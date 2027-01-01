@@ -3,6 +3,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
 use metis_gateway_contract::drive::Transfer;
 use reqwest::Client;
 use serde_json::{Value, json};
@@ -11,12 +13,24 @@ use super::process::{Server, finish};
 use super::{
     DOMAIN, HEALTH, STORAGE_LIMIT, STORAGE_LIMIT_BYTES, command, failed, fresh_folder, newer,
 };
+use crate::control::{INBOUND, Inbound, Verdict};
 use crate::local::resend::{self, Local};
-use crate::runner::check::{Failure, Report, equal};
+use crate::runner::check::{Failure, Report, equal, eventually};
 use crate::runner::cli::{self, Cli};
 use crate::runner::{self, Options, Target, view};
 
 const URL: &str = "http://localhost:8080";
+const ADD: [&str; 8] = [
+    "add",
+    "resend",
+    "--domain",
+    DOMAIN,
+    "--url",
+    URL,
+    "--webhook-url",
+    URL,
+];
+const POLLED: &str = "ines";
 const API_KEY: &str = "re_kiln_e2e_key";
 const CONTAINER: &str = "metis-gateways-e2e-resend";
 const DOCKERFILE: &str = "crates/gateway-resend/Dockerfile";
@@ -138,19 +152,54 @@ impl Gateway {
         equal("the signing keys published", &keys.len(), &2)
     }
 
+    async fn polled(&mut self, resend: &Local, wait: Duration) -> Result<(), Failure> {
+        let line = ["add", "resend", "--domain", DOMAIN, "--url", URL];
+        let answer = self
+            .cli
+            .run(&[&line[..], &["--no-webhook"]].concat())
+            .await?;
+        equal("the webhooks left", &webhooks(resend).await?, &json!([]))?;
+        self.cli.run(&["account", "create", POLLED]).await?;
+        let raw = format!(
+            "From: Clay Supplier <clay@lanternworks.test>\r\nTo: {POLLED}@{DOMAIN}\r\n\
+             Message-ID: <stoneware-7@lanternworks.test>\r\nSubject: Stoneware\r\n\r\nTwo bags.\r\n"
+        );
+        let arriving = Inbound {
+            raw: STANDARD.encode(raw),
+            from: "clay@lanternworks.test".to_owned(),
+            recipients: vec![format!("{POLLED}@{DOMAIN}")],
+            verdict: Verdict::Clean,
+        };
+        read(
+            Client::new()
+                .post(format!("{}{INBOUND}", resend.control))
+                .json(&arriving),
+        )
+        .await?;
+        let unread = "the mail the gateway asked Resend for";
+        self.start(&answer).await?;
+        eventually(unread, wait, || async {
+            let usage = self.cli.run(&["account", "usage", POLLED]).await?;
+            Ok(usage["usage"]["mail"].as_u64().filter(|bytes| *bytes > 0))
+        })
+        .await?;
+        let answer = self.cli.run(&ADD).await?;
+        self.start(&answer).await
+    }
+
     async fn removed(&self, resend: &Local) -> Result<(), Failure> {
         self.cli
             .run(&["remove", "resend", "--domain", DOMAIN, "--yes"])
             .await?;
-        let webhooks = Client::new()
-            .get(format!("{}/webhooks", resend.api))
-            .bearer_auth(API_KEY);
-        equal(
-            "the webhooks left",
-            &read(webhooks).await?["data"],
-            &json!([]),
-        )
+        equal("the webhooks left", &webhooks(resend).await?, &json!([]))
     }
+}
+
+async fn webhooks(resend: &Local) -> Result<Value, Failure> {
+    let request = Client::new()
+        .get(format!("{}/webhooks", resend.api))
+        .bearer_auth(API_KEY);
+    Ok(read(request).await?["data"].clone())
 }
 
 async fn read(request: reqwest::RequestBuilder) -> Result<Value, Failure> {
@@ -160,10 +209,9 @@ async fn read(request: reqwest::RequestBuilder) -> Result<Value, Failure> {
 }
 
 async fn unconfirmed(prepared: &Cli) -> Result<(), Failure> {
-    let line = ["add", "resend", "--domain", DOMAIN, "--url", URL];
     equal(
         "the answer without the gateway's settings",
-        &prepared.refused(&line).await?,
+        &prepared.refused(&ADD).await?,
         &"unconfirmed".to_owned(),
     )
 }
@@ -182,9 +230,7 @@ pub async fn run(
         ("RESEND_API_KEY", API_KEY),
         ("RESEND_BASE_URL", &resend.api),
     ]);
-    let added = prepared
-        .run(&["add", "resend", "--domain", DOMAIN, "--url", URL])
-        .await?;
+    let added = prepared.run(&ADD).await?;
     let admin_key = view::string(&added, "/adminKey")?;
     let image = view::string(&added, "/run/image")?;
     build(&image, binary, &folder)?;
@@ -230,6 +276,10 @@ pub async fn run(
     report.record(
         "command: a new signing key stands beside the last one",
         gateway.signing_key_rotated().await,
+    );
+    report.record(
+        "command: a gateway without a webhook asks Resend for its mail",
+        gateway.polled(&resend, options.wait).await,
     );
     report.record(
         "command: a removed gateway hears nothing from Resend",

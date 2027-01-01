@@ -14,7 +14,9 @@ pub enum WebUrlError {
     TooLong,
     #[error("a URL cannot be read")]
     Invalid,
-    #[error("a URL must use https, or http to this machine where allowed")]
+    #[error(
+        "a URL must use https; where http is allowed, it only reaches this machine or a private network"
+    )]
     Scheme,
     #[error("a URL must name a host")]
     NoHost,
@@ -26,8 +28,8 @@ pub enum WebUrlError {
     Path,
 }
 
-const LOCALHOST_SUFFIX: &str = ".localhost";
-pub(crate) const LOOPBACK_HOSTS: [&str; 3] = ["localhost", "127.0.0.1", "[::1]"];
+const LOCALHOST: &str = "localhost";
+const PRIVATE_SUFFIXES: [&str; 4] = [".localhost", ".local", ".internal", ".home.arpa"];
 
 pub trait UrlRule {
     const HOST_ALONE: bool = false;
@@ -36,11 +38,11 @@ pub trait UrlRule {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct HttpsOnly;
+pub struct HttpsOrPrivateHttp;
 
-impl UrlRule for HttpsOnly {
-    fn plain_http(_: &Host<&str>) -> bool {
-        false
+impl UrlRule for HttpsOrPrivateHttp {
+    fn plain_http(host: &Host<&str>) -> bool {
+        is_private(host)
     }
 }
 
@@ -60,8 +62,7 @@ impl UrlRule for GatewayHost {
     const HOST_ALONE: bool = true;
 
     fn plain_http(host: &Host<&str>) -> bool {
-        is_loopback(host)
-            || matches!(host, Host::Domain(domain) if domain.ends_with(LOCALHOST_SUFFIX))
+        is_private(host)
     }
 }
 
@@ -114,9 +115,27 @@ impl<R> fmt::Display for WebUrl<R> {
 
 fn is_loopback(host: &Host<&str>) -> bool {
     match host {
-        Host::Domain(domain) => domain.eq_ignore_ascii_case("localhost"),
+        Host::Domain(domain) => domain.eq_ignore_ascii_case(LOCALHOST),
         Host::Ipv4(address) => *address == Ipv4Addr::LOCALHOST,
         Host::Ipv6(address) => *address == Ipv6Addr::LOCALHOST,
+    }
+}
+
+const fn is_shared(address: Ipv4Addr) -> bool {
+    matches!(address.octets(), [100, 64..=127, _, _])
+}
+
+pub(crate) fn is_private(host: &Host<&str>) -> bool {
+    match host {
+        Host::Domain(domain) => {
+            let domain = domain.strip_suffix('.').unwrap_or(domain);
+            !domain.contains('.')
+                || PRIVATE_SUFFIXES
+                    .iter()
+                    .any(|suffix| domain.ends_with(suffix))
+        }
+        Host::Ipv4(address) => address.is_loopback() || address.is_private() || is_shared(*address),
+        Host::Ipv6(address) => address.is_loopback() || address.is_unique_local(),
     }
 }
 

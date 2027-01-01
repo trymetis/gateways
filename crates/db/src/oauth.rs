@@ -1,9 +1,9 @@
 use jiff::{SignedDuration, Timestamp};
-use metis_gateway_contract::id::{AccountId, ClientId, GrantId};
+use metis_gateway_contract::id::{AccountId, AccountTokenId, ClientId, GrantId};
 use metis_gateway_contract::oauth::{
-    Access, Authorization, AuthorizationCode, Client, ClientAccess, ClientDomain, ClientToken,
-    Grant, OAuthStoreError, REFRESH_GRACE_SECONDS, RedirectUri, Refreshed, ScopeSet, TokenHash,
-    TokenPair,
+    Access, AccountToken, Authorization, AuthorizationCode, Client, ClientAccess, ClientDomain,
+    ClientToken, Grant, OAuthStoreError, REFRESH_GRACE_SECONDS, RedirectUri, Refreshed, ScopeSet,
+    TokenHash, TokenPair,
 };
 
 use crate::database::{DatabaseError, Row, Statement, Value};
@@ -52,6 +52,17 @@ fn grant(row: &Row) -> Result<Grant, DatabaseError> {
             account: row.parsed(2)?,
             scopes: row.parsed(3)?,
         },
+        created_at: row.timestamp(4)?,
+        account_token: row.optional_parsed(5)?,
+    })
+}
+
+fn account_token(row: &Row) -> Result<AccountToken, DatabaseError> {
+    Ok(AccountToken {
+        id: row.parsed(0)?,
+        account: row.parsed(1)?,
+        name: row.parsed(2)?,
+        token: token_hash(row, 3)?,
         created_at: row.timestamp(4)?,
     })
 }
@@ -180,6 +191,7 @@ impl SqlOAuth<'_> {
                         Value::from(grant.authorization.account.as_str()),
                         Value::from(grant.authorization.scopes.to_string()),
                         Value::from(grant.created_at),
+                        Value::from(grant.account_token.as_ref().map(AccountTokenId::as_str)),
                     ],
                 ),
                 Statement::new(
@@ -203,6 +215,7 @@ impl SqlOAuth<'_> {
         &self,
         grant: &GrantId,
         widened: ScopeSet,
+        account_token: Option<&AccountTokenId>,
         tokens: TokenPair,
     ) -> Result<(), OAuthStoreError> {
         let statements = &self.sql.statements().oauth;
@@ -212,7 +225,11 @@ impl SqlOAuth<'_> {
             .batch(vec![
                 Statement::new(
                     statements.widen_grant,
-                    vec![id.clone(), Value::from(widened.to_string())],
+                    vec![
+                        id.clone(),
+                        Value::from(widened.to_string()),
+                        Value::from(account_token.map(AccountTokenId::as_str)),
+                    ],
                 ),
                 Statement::new(
                     statements.add_access_for_grant,
@@ -411,6 +428,74 @@ impl SqlOAuth<'_> {
         Ok(())
     }
 
+    pub async fn create_account_token(&self, token: AccountToken) -> Result<(), OAuthStoreError> {
+        self.sql
+            .execute(
+                self.sql.statements().oauth.create_account_token,
+                vec![
+                    Value::from(token.id.as_str()),
+                    Value::from(token.account.as_str()),
+                    Value::from(token.name.as_str()),
+                    Value::from(&token.token),
+                    Value::from(token.created_at),
+                ],
+            )
+            .await?;
+        Ok(())
+    }
+
+    pub async fn account_tokens(
+        &self,
+        account: &AccountId,
+    ) -> Result<Vec<AccountToken>, OAuthStoreError> {
+        let rows = self
+            .sql
+            .query(
+                self.sql.statements().oauth.account_tokens,
+                vec![Value::from(account.as_str())],
+            )
+            .await?;
+        Ok(rows.iter().map(account_token).collect::<Result<_, _>>()?)
+    }
+
+    pub async fn account_token(
+        &self,
+        token: &TokenHash,
+    ) -> Result<Option<AccountToken>, OAuthStoreError> {
+        let rows = self
+            .sql
+            .query(
+                self.sql.statements().oauth.account_token,
+                vec![Value::from(token)],
+            )
+            .await?;
+        Ok(rows.first().map(account_token).transpose()?)
+    }
+
+    pub async fn revoke_account_token(
+        &self,
+        account: &AccountId,
+        id: &AccountTokenId,
+    ) -> Result<Vec<ClientId>, OAuthStoreError> {
+        let statements = &self.sql.statements().oauth;
+        let params = vec![Value::from(account.as_str()), Value::from(id.as_str())];
+        let rows = self
+            .sql
+            .query(statements.account_token_clients, params.clone())
+            .await?;
+        let deleted = self
+            .sql
+            .execute(statements.revoke_account_token, params)
+            .await?;
+        if deleted == 0 {
+            return Err(OAuthStoreError::AccountTokenNotFound);
+        }
+        Ok(rows
+            .iter()
+            .map(|row| row.parsed(0))
+            .collect::<Result<_, _>>()?)
+    }
+
     pub async fn revoke_grant(&self, grant: &GrantId) -> Result<(), OAuthStoreError> {
         self.sql
             .execute(
@@ -428,6 +513,7 @@ impl SqlOAuth<'_> {
             .batch(
                 [
                     statements.revoke_account_codes,
+                    statements.revoke_account_tokens,
                     statements.revoke_account_grants,
                 ]
                 .into_iter()

@@ -7,11 +7,11 @@ use crate::mail::Folder;
 use crate::meta::Resource;
 use crate::page::{Cursor, Limit, Page};
 use crate::slug::Slug;
-use crate::web::{HttpsOnly, WebUrl};
+use crate::web::{HttpsOrPrivateHttp, WebUrl};
 
 pub const SUBSCRIPTION_DAYS: i64 = 7;
 
-pub type SubscriptionUrl = WebUrl<HttpsOnly>;
+pub type SubscriptionUrl = WebUrl<HttpsOrPrivateHttp>;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum SubscriptionTarget {

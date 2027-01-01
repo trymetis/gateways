@@ -9,7 +9,7 @@ use resend_rs::events::EmailEventType;
 use resend_rs::list_opts::ListOptions;
 use resend_rs::types::{
     CreateDomainOptions, CreateWebhookOptions, Domain as ResendDomain, DomainRecord,
-    UpdateWebhookOptions, VerifyDomainOptions, Webhook, WebhookStatus,
+    UpdateWebhookOptions, VerifyDomainOptions, Webhook as Registered, WebhookStatus,
 };
 use serde_json::json;
 
@@ -25,6 +25,8 @@ pub const PROVIDER: &str = "resend";
 const WEBHOOK_PATH: &str = "/resend/webhook";
 const API_KEY: &str = "RESEND_API_KEY";
 const WEBHOOK_SECRET: &str = "RESEND_WEBHOOK_SECRET";
+const WEBHOOK_URL: &str = "RESEND_WEBHOOK_URL";
+const PLAIN_HTTP: &str = "http:";
 const HEARD: [EmailEventType; 7] = [
     EmailEventType::EmailReceived,
     EmailEventType::EmailSent,
@@ -45,6 +47,10 @@ pub enum ResendError {
     },
     #[error("DRIVE_TRANSFER is links only where the files are in a bucket, named by S3_BUCKET")]
     NoLinks,
+    #[error(
+        "Resend cannot reach {0}; give its webhook another address with --webhook-url, or let the gateway ask for its mail with --no-webhook"
+    )]
+    Private(String),
 }
 
 impl ResendError {
@@ -52,6 +58,7 @@ impl ResendError {
         match self {
             Self::Refused { .. } => "resend",
             Self::NoLinks => "setting",
+            Self::Private(_) => "usage",
         }
     }
 }
@@ -73,7 +80,12 @@ pub struct Site {
     resend: Resend,
     api_key: Secret,
     base_url: String,
-    webhook: String,
+}
+
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct Webhook {
+    pub address: Option<String>,
+    pub secret: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -87,7 +99,45 @@ pub fn container(domain: &Domain) -> Option<Container> {
         .map(|environment| Container { environment })
 }
 
+fn trimmed(address: &str) -> &str {
+    address.trim_end_matches('/')
+}
+
+pub fn endpoint(address: &str) -> String {
+    format!("{}{WEBHOOK_PATH}", trimmed(address))
+}
+
+pub fn heard_at(
+    url: &GatewayUrl,
+    given: Option<&GatewayUrl>,
+    current: Option<&Container>,
+) -> Result<Option<String>, ResendError> {
+    if let Some(given) = given {
+        return Ok(Some(endpoint(given.as_str())));
+    }
+    if let Some(current) = current {
+        if !current.environment.contains_key(WEBHOOK_SECRET) {
+            return Ok(None);
+        }
+        if let Some(kept) = current.environment.get(WEBHOOK_URL) {
+            return Ok(Some(endpoint(kept)));
+        }
+    }
+    if url.as_str().starts_with(PLAIN_HTTP) {
+        return Err(ResendError::Private(trimmed(url.as_str()).to_owned()));
+    }
+    Ok(Some(endpoint(url.as_str())))
+}
+
 impl Container {
+    pub fn webhook(&self) -> Option<String> {
+        self.environment.get(WEBHOOK_SECRET)?;
+        self.environment
+            .get(WEBHOOK_URL)
+            .or_else(|| self.environment.get(setting::URL))
+            .map(|address| endpoint(address))
+    }
+
     pub fn url(&self) -> Option<String> {
         self.environment.get(setting::URL).cloned()
     }
@@ -123,17 +173,16 @@ impl Container {
 }
 
 impl Site {
-    pub fn open(url: &GatewayUrl) -> Result<Self, CliError> {
+    pub fn open() -> Result<Self, CliError> {
         let ResendSettings { api_key, base_url } = ResendSettings::from_vars(&env::variables())?;
         Ok(Self {
             resend: Resend::new(api_key.expose()),
             api_key,
             base_url,
-            webhook: format!("{}{WEBHOOK_PATH}", url.as_str().trim_end_matches('/')),
         })
     }
 
-    pub async fn webhook(&self) -> Result<Option<Webhook>, CliError> {
+    pub async fn webhook(&self, endpoint: &str) -> Result<Option<Registered>, CliError> {
         let webhooks = self
             .resend
             .webhooks
@@ -143,11 +192,16 @@ impl Site {
         Ok(webhooks
             .data
             .into_iter()
-            .find(|webhook| webhook.endpoint == self.webhook))
+            .find(|webhook| webhook.endpoint == endpoint))
     }
 
-    pub async fn listen(&self, current: Option<Webhook>) -> Result<Listening, CliError> {
-        let secret = if let Some(webhook) = current {
+    pub async fn listen(
+        &self,
+        endpoint: &str,
+        standing: Option<Registered>,
+        secret_known: bool,
+    ) -> Result<Option<String>, CliError> {
+        let secret = if let Some(webhook) = standing {
             let changes = UpdateWebhookOptions::default()
                 .with_events(HEARD)
                 .with_status(WebhookStatus::Enabled);
@@ -156,35 +210,9 @@ impl Site {
                 .update(&webhook.id, changes)
                 .await
                 .map_err(refused("update the webhook"))?;
-            Listening::Already(webhook)
-        } else {
-            let created = self
-                .resend
-                .webhooks
-                .create(CreateWebhookOptions::new(&self.webhook, HEARD))
-                .await
-                .map_err(refused("create the webhook"))?;
-            Listening::Now(created.signing_secret)
-        };
-        print_progress("Resend tells the gateway about mail");
-        Ok(secret)
-    }
-
-    pub async fn environment(
-        &self,
-        domain: &Domain,
-        url: &GatewayUrl,
-        current: Option<&Container>,
-        keys: Option<&NewKeys>,
-        listening: Listening,
-    ) -> Result<Environment, CliError> {
-        let mut environment =
-            current.map_or_else(Environment::new, |container| container.environment.clone());
-        environment.extend(environment::given(&env::variables()));
-        let secret = match listening {
-            Listening::Now(secret) => Some(secret),
-            Listening::Already(_) if environment.contains_key(WEBHOOK_SECRET) => None,
-            Listening::Already(webhook) => {
+            if secret_known {
+                None
+            } else {
                 let rotated = self
                     .resend
                     .webhooks
@@ -193,13 +221,48 @@ impl Site {
                     .map_err(refused("give the webhook a new secret"))?;
                 Some(rotated.signing_secret)
             }
+        } else {
+            let created = self
+                .resend
+                .webhooks
+                .create(CreateWebhookOptions::new(endpoint, HEARD))
+                .await
+                .map_err(refused("create the webhook"))?;
+            Some(created.signing_secret)
         };
-        let url = url.as_str().trim_end_matches('/');
+        print_progress("Resend tells the gateway about mail");
+        Ok(secret)
+    }
+
+    pub fn environment(
+        &self,
+        domain: &Domain,
+        url: &GatewayUrl,
+        current: Option<&Container>,
+        keys: Option<&NewKeys>,
+        webhook: Option<&Webhook>,
+    ) -> Environment {
+        let mut environment =
+            current.map_or_else(Environment::new, |container| container.environment.clone());
+        environment.extend(environment::given(&env::variables()));
+        if webhook.is_none() {
+            environment.remove(WEBHOOK_SECRET);
+            environment.remove(WEBHOOK_URL);
+        }
         for (name, value) in [
             (setting::DOMAIN, Some(domain.as_str())),
-            (setting::URL, Some(url)),
+            (setting::URL, Some(trimmed(url.as_str()))),
             (API_KEY, Some(self.api_key.expose())),
-            (WEBHOOK_SECRET, secret.as_deref()),
+            (
+                WEBHOOK_SECRET,
+                webhook.and_then(|webhook| webhook.secret.as_deref()),
+            ),
+            (
+                WEBHOOK_URL,
+                webhook
+                    .and_then(|webhook| webhook.address.as_deref())
+                    .map(trimmed),
+            ),
             (
                 setting::ADMIN_KEY,
                 keys.map(|keys| keys.admin_key_hash.as_str()),
@@ -214,7 +277,7 @@ impl Site {
                 environment.insert(name.to_owned(), value.to_owned());
             }
         }
-        Ok(environment)
+        environment
     }
 
     async fn receive(&self, domain: &str) -> Result<(), CliError> {
@@ -275,8 +338,8 @@ impl Site {
         Ok(())
     }
 
-    pub async fn stop(&self) -> Result<(), CliError> {
-        if let Some(webhook) = self.webhook().await? {
+    pub async fn stop(&self, endpoint: &str) -> Result<(), CliError> {
+        if let Some(webhook) = self.webhook(endpoint).await? {
             self.resend
                 .webhooks
                 .delete(&webhook.id)
@@ -285,12 +348,6 @@ impl Site {
         }
         Ok(())
     }
-}
-
-#[derive(Debug)]
-pub enum Listening {
-    Already(Webhook),
-    Now(String),
 }
 
 pub fn run(environment: Environment, release: &str) -> Result<Run, CliError> {

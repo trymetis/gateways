@@ -18,7 +18,7 @@ Every route, with its fields and its credential, is in `spec/openapi.json`; this
 - **Connecting an app.**
   1. The admin creates a client, by hand or with `metis-gateway client create` ([cli.md](cli.md)), and sets its domain, redirect address and push flag.
   2. The app takes a client token and reads `/v2/capabilities` to learn what the gateway serves.
-  3. A person signs in and consents on the gateway's page, and the app gets tokens for that account.
+  3. A person signs in and consents on the gateway's page, or gives the app an account token, and the app gets tokens for that account.
   4. The app calls the resources with the account's token, and subscribes to changes with its client token.
 - **Setting a password.** The admin gives a new account a first password, or a link where the person sets one. Each password comes with recovery codes, and one of them, or a new link, sets the next password.
 - **Following changes.** A subscription posts each change to the app. After a failure the next notification carries `missedSince`, and the app reads that resource's `changes?since=` to catch up.
@@ -63,11 +63,17 @@ Every route, with its fields and its credential, is in `spec/openapi.json`; this
 
 ### Clients and tokens
 
-- **The gateway is an OAuth authorization server at the root of its address**, because its pages post to fixed paths. The address is `https`, or `http` on `localhost`, a loopback address or a name under `.localhost`.
+- **The gateway is an OAuth authorization server at the root of its address**, because its pages post to fixed paths. The address is `https`, or `http` where only this machine or a private network can reach it.
+  - Private means loopback, the private address ranges with the shared one Tailscale uses, a name without a dot, and a name under `.localhost`, `.local`, `.internal` or `.home.arpa`. The name alone decides, and is never looked up.
+  - Over `http` beyond `localhost` a browser drops the sign-in cookie, so a person gives their password each time.
+- **A gateway offers at least one sign-in: its pages or account tokens.** Its OAuth metadata says which: `grant_types_supported` lists them, and a gateway without the pages leaves `authorization_endpoint` out and serves no `/oauth/authorize` or `/account/password`.
 - **A client is a name, a domain, one redirect address on that domain and a push flag.** Nobody can sign in for it until the redirect address is set, and an unknown client or address is refused before any page.
 - **`/oauth/authorize` requires `state`**, so a code from one sign-in cannot be planted in another.
 - **A grant is one account for one client.** Authorizing again adds the new scopes to it, and skips consent when it holds them already. `prompt=select_account` lets a person choose another account.
   - `login_hint` names the account an app expects, by address or name. When another one is signed in, the page asks for the hinted one's password. A person can still sign in as someone else, so the app checks which account came back.
+- **An account token stands in for a person's password at a browser**, so a gateway no browser reaches can connect an app. The admin creates it, and it opens the whole account until it is revoked.
+  - A client exchanges it at `/oauth/token` by RFC 8693, as an `access_token` in `subject_token`, for the tokens a sign-in gives. It opens no route itself, and no client can use it without a secret of its own.
+  - Revoking it ends each grant it was the last account token to sign in to, a later browser sign-in to that grant included. Signing an account out of its apps revokes all its tokens, or an app would sign in again.
 - **Access tokens are short-lived and refresh tokens never expire but are replaced on every use.**
   - For a short while the replaced one answers the same new pair, so two workers refreshing at once both succeed. After that, using it ends the grant.
   - The new pair is derived from the old token with the gateway's token key, so it can be answered twice while only hashes are stored.
@@ -162,7 +168,7 @@ Every route, with its fields and its credential, is in `spec/openapi.json`; this
 ### Subscriptions and notifications
 
 - **A subscription covers one scope of one account's resource**: a mail folder, a drive folder, a calendar group, or all contacts. It expires unless renewed.
-- **It needs the client's push flag, a live grant for that resource, and an `https` address on the client's domain**, and ends with the grant, the client or the account.
+- **It needs the client's push flag, a live grant for that resource, and an address on the client's domain, under the gateway address's rule for `http`**, and ends with the grant, the client or the account.
 - **A notification holds the changes one request made, up to 100**, because Lambda and the Worker cannot hold a batch across requests.
   - Each change says where the item is and where it was, so a move is told apart from an edit.
 - **It is signed with the gateway's Ed25519 key over `<timestamp>.<body>`**, published at `/.well-known/jwks.json`; a receiver refuses a timestamp more than 300 seconds off.

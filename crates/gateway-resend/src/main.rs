@@ -180,7 +180,7 @@ async fn run(vars: HashMap<String, String>) -> Result<(), StartError> {
         contacts: Some(Arc::new(StoredContacts::new(sql, platform))),
     });
 
-    let inbound = Inbound::new(gateway.clone(), resend, http, own.webhook_secret);
+    let inbound = Inbound::new(gateway.clone(), resend, http);
     let every = Duration::try_from(own.poll_every.0).unwrap_or(Duration::from_secs(300));
     tracing::info!(seconds = every.as_secs(), "the catch-up poll is running");
     tokio::spawn(inbound.clone().poll(every));
@@ -188,7 +188,13 @@ async fn run(vars: HashMap<String, String>) -> Result<(), StartError> {
         tracing::info!("old trash and spam are deleted once a day");
         tokio::spawn(tidy(gateway.clone()));
     }
-    let router = build_router(gateway).merge(inbound.router());
+    let router = build_router(gateway);
+    let router = if let Some(secret) = own.webhook_secret {
+        router.merge(inbound.router(secret))
+    } else {
+        tracing::info!("no webhook secret is set, so mail arrives by the poll alone");
+        router
+    };
     let listener = TcpListener::bind(own.listen)
         .await
         .map_err(StartError::Listen)?;

@@ -31,8 +31,8 @@ use metis_gateway_contract::drive::{
 };
 use metis_gateway_contract::edit::Edit;
 use metis_gateway_contract::id::{
-    AccountId, AttachmentId, ClientId, ContactId, EntryId, EventId, GrantId, GroupId, MessageId,
-    SubscriptionId, ThreadId, UploadId,
+    AccountId, AccountTokenId, AttachmentId, ClientId, ContactId, EntryId, EventId, GrantId,
+    GroupId, MessageId, SubscriptionId, ThreadId, UploadId,
 };
 use metis_gateway_contract::mail::{
     DeletedMarker, Flags, Folder, HeaderName, Mail, MailError, MailTerm, Message, MessageFolder,
@@ -42,7 +42,7 @@ use metis_gateway_contract::mail::{
 use metis_gateway_contract::meta::Resource;
 use metis_gateway_contract::name::ShortName;
 use metis_gateway_contract::oauth::{
-    Access, AuthorizationCode, Client, ClientAccess, ClientToken, Grant, OAuthStore,
+    Access, AccountToken, AuthorizationCode, Client, ClientAccess, ClientToken, Grant, OAuthStore,
     OAuthStoreError, REFRESH_GRACE_SECONDS, Refreshed, ScopeSet, TokenHash, TokenPair,
 };
 use metis_gateway_contract::page::{Cursor, Limit, Page};
@@ -473,6 +473,7 @@ struct OAuthState {
     access: Vec<(TokenHash, GrantId, Timestamp)>,
     refresh: Vec<RefreshRecord>,
     client_tokens: Vec<ClientToken>,
+    account_tokens: Vec<AccountToken>,
     unreachable: bool,
 }
 
@@ -535,6 +536,7 @@ impl FakeOAuth {
                     account: account.clone(),
                     scopes: scopes.parse().unwrap(),
                 },
+                account_token: None,
                 created_at: at("2026-03-01T00:00:00Z"),
             });
             state
@@ -645,6 +647,7 @@ impl OAuthStore for FakeOAuth {
         &self,
         grant: &GrantId,
         scopes: ScopeSet,
+        account_token: Option<&AccountTokenId>,
         tokens: TokenPair,
     ) -> Result<(), OAuthStoreError> {
         self.with(|state| {
@@ -654,6 +657,9 @@ impl OAuthStore for FakeOAuth {
                 .find(|candidate| &candidate.id == grant)
                 .ok_or(OAuthStoreError::GrantNotFound)?;
             found.authorization.scopes = scopes;
+            if let Some(account_token) = account_token {
+                found.account_token = Some(account_token.clone());
+            }
             state.store_pair(grant, &tokens);
             Ok(())
         })
@@ -755,6 +761,67 @@ impl OAuthStore for FakeOAuth {
         Ok(())
     }
 
+    async fn create_account_token(&self, token: AccountToken) -> Result<(), OAuthStoreError> {
+        self.with(|state| state.account_tokens.push(token));
+        Ok(())
+    }
+
+    async fn account_tokens(
+        &self,
+        account: &AccountId,
+    ) -> Result<Vec<AccountToken>, OAuthStoreError> {
+        Ok(self.with(|state| {
+            state
+                .account_tokens
+                .iter()
+                .filter(|token| &token.account == account)
+                .cloned()
+                .collect()
+        }))
+    }
+
+    async fn account_token(
+        &self,
+        token: &TokenHash,
+    ) -> Result<Option<AccountToken>, OAuthStoreError> {
+        Ok(self.with(|state| {
+            state
+                .account_tokens
+                .iter()
+                .find(|saved| &saved.token == token)
+                .cloned()
+        }))
+    }
+
+    async fn revoke_account_token(
+        &self,
+        account: &AccountId,
+        id: &AccountTokenId,
+    ) -> Result<Vec<ClientId>, OAuthStoreError> {
+        self.with(|state| {
+            let before = state.account_tokens.len();
+            state
+                .account_tokens
+                .retain(|token| &token.account != account || &token.id != id);
+            if state.account_tokens.len() == before {
+                return Err(OAuthStoreError::AccountTokenNotFound);
+            }
+            let ended: Vec<Grant> = state
+                .grants
+                .iter()
+                .filter(|grant| grant.account_token.as_ref() == Some(id))
+                .cloned()
+                .collect();
+            for grant in &ended {
+                state.drop_grant(&grant.id);
+            }
+            Ok(ended
+                .into_iter()
+                .map(|grant| grant.authorization.client)
+                .collect())
+        })
+    }
+
     async fn revoke_grant(&self, grant: &GrantId) -> Result<(), OAuthStoreError> {
         self.with(|state| state.drop_grant(grant));
         Ok(())
@@ -765,6 +832,9 @@ impl OAuthStore for FakeOAuth {
             return Err(BackendError::new(std::io::Error::other("the store is down")).into());
         }
         self.with(|state| {
+            state
+                .account_tokens
+                .retain(|token| &token.account != account);
             let gone: Vec<GrantId> = state
                 .grants
                 .iter()

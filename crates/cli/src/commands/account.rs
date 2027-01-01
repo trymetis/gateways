@@ -7,6 +7,7 @@ mod purge;
 mod rename;
 mod restore;
 mod sign_out;
+mod token;
 mod unlock;
 mod usage;
 
@@ -28,7 +29,10 @@ pub enum AccountCommand {
     Rename(rename::RenameArgs),
     #[doc = "Set an account's picture from an image file, or remove it"]
     Avatar(avatar::AvatarArgs),
-    #[doc = "Sign an account out of every app"]
+    #[doc = "Manage the tokens an app can sign in to an account with, in place of its password"]
+    #[command(subcommand)]
+    Token(token::TokenCommand),
+    #[doc = "Sign an account out of every app and revoke its tokens"]
     SignOut(sign_out::SignOutArgs),
     #[doc = "Forget an account's failed sign-ins, so it can sign in at once"]
     Unlock(unlock::UnlockArgs),
@@ -51,6 +55,7 @@ impl AccountCommand {
             Self::Link(command) => command.run(global).await,
             Self::Rename(command) => command.run(global).await,
             Self::Avatar(command) => command.run(global).await,
+            Self::Token(command) => command.run(global).await,
             Self::SignOut(command) => command.run(global).await,
             Self::Unlock(command) => command.run(global).await,
             Self::Usage(command) => command.run(global).await,

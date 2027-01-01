@@ -163,9 +163,9 @@ impl From<AvatarError> for ApiError {
 impl From<OAuthStoreError> for ApiError {
     fn from(error: OAuthStoreError) -> Self {
         match error {
-            OAuthStoreError::ClientNotFound | OAuthStoreError::GrantNotFound => {
-                Self::not_found(error)
-            }
+            OAuthStoreError::ClientNotFound
+            | OAuthStoreError::GrantNotFound
+            | OAuthStoreError::AccountTokenNotFound => Self::not_found(error),
             OAuthStoreError::ClientExists => Self::conflict(error),
             OAuthStoreError::Backend(_) => Self::unavailable(&error),
         }

@@ -48,7 +48,7 @@ The gateways are described in [resend.md](resend.md), [ses.md](ses.md) and [clou
 - **The storage limit is 1000 bytes**, so a real file fills the drive and meets the refusal past it.
 - **Each gateway the runner starts must send files the way its setup means to test**, by link or by relay, because the drive checks pass either way.
 - **An attachment is checked at each side of the provider and not around the loop**: the bytes the provider was given, and the bytes received from outside.
-- **Notifications go to `https://hooks.kilnworks.test`, because subscription addresses are `https` only.** The gateway trusts the test CA through the system's store; without `--receiver-listen` the check is skipped.
+- **Notifications go to `https://hooks.kilnworks.test`, because a public address takes `https` only.** The gateway trusts the test CA through the system's store; without `--receiver-listen` the check is skipped.
   - `crates/e2e/tls/generate.sh` keeps no CA key, so nobody can sign another site's certificate for a machine that trusts the CA.
 
 ### The stand-ins

@@ -30,19 +30,25 @@ fn a_client_name_with_a_newline_is_refused() {
 }
 
 #[test]
-fn a_loopback_host_is_a_client_domain() {
-    assert!("LocalHost".parse::<ClientDomain>().is_ok());
-    assert!("[::1]".parse::<ClientDomain>().is_ok());
+fn a_host_on_a_private_network_is_a_client_domain() {
+    for (given, kept) in [
+        ("LocalHost", "localhost"),
+        ("[::1]", "[::1]"),
+        ("metis", "metis"),
+        ("192.168.1.5", "192.168.1.5"),
+        ("[FD00::5]", "[fd00::5]"),
+    ] {
+        let domain: ClientDomain = given.parse().unwrap();
+        assert_eq!(domain.as_str(), kept);
+    }
 }
 
 #[test]
-fn a_single_label_other_than_localhost_is_not_a_client_domain() {
-    assert_eq!(
-        "intranet".parse::<ClientDomain>(),
-        Err(OAuthValueError::ClientDomain(DomainError::from(
-            email_address::Error::DomainTooFew
-        )))
-    );
+fn a_client_domain_admits_an_address_at_its_private_host() {
+    let domain: ClientDomain = "metis".parse().unwrap();
+    let inbound: crate::subscription::SubscriptionUrl =
+        "http://metis:3000/api/inbound".parse().unwrap();
+    assert!(domain.admits(&inbound.host()));
 }
 
 #[test]
