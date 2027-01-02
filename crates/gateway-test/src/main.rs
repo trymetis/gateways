@@ -134,7 +134,7 @@ async fn assemble(
     );
     let blobs = Arc::new(linked.clone());
     sql.migrate(&COMPONENTS, platform.now()).await?;
-    let uploads = Uploads::new(blobs, &drive)?;
+    let uploads = Uploads::new(blobs, &drive, settings.largest_body())?;
     let gateway = Arc::new(Gateway {
         settings,
         platform: platform.clone(),

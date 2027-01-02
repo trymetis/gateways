@@ -53,3 +53,11 @@ fn the_admin_key_is_never_sent_in_the_clear() {
         ErrorKind::ValueValidation
     );
 }
+
+#[test]
+fn a_region_is_taken_only_where_a_gateway_is_found_by_its_domain() {
+    assert_eq!(
+        refused(&["status", "--region", "eu-west-1"]),
+        ErrorKind::MissingRequiredArgument
+    );
+}

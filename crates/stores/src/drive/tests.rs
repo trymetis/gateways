@@ -35,7 +35,7 @@ fn settings() -> DriveSettings {
 }
 
 fn over(sql: Sql, test_store: &TestStore, max_bytes: Option<u64>) -> StoredDrive {
-    let uploads = Uploads::new(test_store.blobs.clone(), &settings()).unwrap();
+    let uploads = Uploads::new(test_store.blobs.clone(), &settings(), 33_554_432).unwrap();
     StoredDrive::new(sql, uploads, test_store.platform.clone(), max_bytes)
 }
 
@@ -829,7 +829,7 @@ async fn parts_sent_by_link_are_found_when_the_upload_is_completed() {
         part_size: 3,
         ..settings()
     };
-    let uploads = Uploads::new(blobs.clone(), &small).unwrap();
+    let uploads = Uploads::new(blobs.clone(), &small, 33_554_432).unwrap();
     let drive = StoredDrive::new(
         test_store.sql.clone(),
         uploads,

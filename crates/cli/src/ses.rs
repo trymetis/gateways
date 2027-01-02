@@ -4,6 +4,7 @@ mod policy;
 mod storage;
 
 use std::collections::HashMap;
+use std::fmt;
 use std::time::Duration;
 
 use aws_config::SdkConfig;
@@ -48,13 +49,39 @@ pub enum SesError {
     NoDatabase,
     #[error("AWS has no region; give it with --region or AWS_REGION")]
     NoRegion,
+    #[error(
+        "DRIVE_TRANSFER cannot be relay on AWS, because Lambda receives no part as large as S3 needs"
+    )]
+    NoRelay,
 }
 
 impl SesError {
     pub const fn code(&self) -> &'static str {
         match self {
             Self::Taken { .. } => "taken",
-            Self::NoDatabase | Self::NoRegion => "setting",
+            Self::NoDatabase | Self::NoRegion | Self::NoRelay => "setting",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Searched {
+    NoKeys,
+    NoRegion,
+    Region(String),
+}
+
+impl fmt::Display for Searched {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NoKeys => Ok(()),
+            Self::NoRegion => f.write_str(
+                "; AWS was not searched, because no region is set or given with --region",
+            ),
+            Self::Region(region) => write!(
+                f,
+                "; on AWS only the region {region} was searched, and --region names another"
+            ),
         }
     }
 }
@@ -108,12 +135,19 @@ impl Site {
         Self::of(aws::load(region).await, domain).await
     }
 
-    pub async fn find(domain: &Domain) -> Result<Option<Self>, CliError> {
+    pub async fn find(domain: &Domain) -> Result<Result<Self, Searched>, CliError> {
         let config = aws::load(None).await;
-        if config.region().is_none() || !aws::has_credentials(&config).await {
-            return Ok(None);
+        if config.region().is_none() {
+            return Ok(Err(Searched::NoRegion));
         }
-        Self::of(config, domain).await.map(Some)
+        if !aws::has_credentials(&config).await {
+            return Ok(Err(Searched::NoKeys));
+        }
+        Self::of(config, domain).await.map(Ok)
+    }
+
+    pub fn searched(&self) -> Searched {
+        Searched::Region(self.region.clone())
     }
 
     async fn of(config: SdkConfig, domain: &Domain) -> Result<Self, CliError> {
@@ -429,6 +463,9 @@ impl Site {
 
     pub async fn set(&self, function: &Function, change: &Change) -> Result<(), CliError> {
         change.check(function.settings.clone())?;
+        if change.asks_for_relay() {
+            return Err(SesError::NoRelay.into());
+        }
         let mut settings = function.settings.clone();
         match &change.value {
             Some(value) => settings.insert(change.name.clone(), value.clone()),

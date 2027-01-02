@@ -171,7 +171,7 @@ async fn assemble(env: &Env, context: Lifetime) -> Result<Arc<Gateway>, StartErr
         sql.migrate(&COMPONENTS, platform.now()).await?;
         let _ = MIGRATED.set(());
     }
-    let uploads = Uploads::new(blobs, &config.drive)?;
+    let uploads = Uploads::new(blobs, &config.drive, config.settings.largest_body())?;
     Ok(Arc::new(Gateway {
         settings: config.settings.clone(),
         platform: platform.clone(),

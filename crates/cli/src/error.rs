@@ -12,7 +12,7 @@ use crate::database::UnknownDatabase;
 use crate::output::print_json;
 use crate::release::ReleaseError;
 use crate::resend::ResendError;
-use crate::ses::{AwsError, SesError};
+use crate::ses::{AwsError, Searched, SesError};
 use crate::setting::ChangeError;
 
 #[derive(Debug, thiserror::Error)]
@@ -43,8 +43,8 @@ pub enum CliError {
     Resend(#[from] ResendError),
     #[error(transparent)]
     Database(#[from] UnknownDatabase),
-    #[error("no gateway of the domain {0} is on the accounts whose keys are set")]
-    NotDeployed(Domain),
+    #[error("no gateway of the domain {0} is on the accounts whose keys are set{1}")]
+    NotDeployed(Domain, Searched),
     #[error(transparent)]
     Release(#[from] ReleaseError),
     #[error(transparent)]
@@ -80,7 +80,7 @@ impl CliError {
             Self::Aws(_) => "aws",
             Self::Ses(error) => error.code(),
             Self::Resend(error) => error.code(),
-            Self::NotDeployed(_) => "not_deployed",
+            Self::NotDeployed(..) => "not_deployed",
             Self::Release(_) | Self::Bundle(_) => "release",
             Self::Random(_) => "random",
             Self::Unfinished(_) => "unfinished",

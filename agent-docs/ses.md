@@ -25,6 +25,7 @@ How a gateway is assembled is in [architecture.md](architecture.md), its storage
 - **A build links one database driver and one blob store, chosen by feature**, Postgres and S3 by default.
   - The SQLite, Turso and `blob-local` defaults sit under `/mnt/data`, because Lambda mounts EFS only under `/mnt/`.
 - **What Lambda supplies is not a setting**: the region and the role's keys come from its `AWS_*` variables.
+- **A relayed part holds at most 4.5 MB**, because Lambda takes 6 MB a request and a file's bytes reach it a third larger. S3 takes no part under 5 MiB, so with a bucket relay is refused and files go by link.
 - **Responses stream, so a large message or file passes Lambda's 6 MB limit**, and the function URL's invoke mode is `RESPONSE_STREAM`.
   - Function URLs stream only outside a VPC, so a function inside one, for RDS or EFS, gives streaming up.
 - **Deferred work is finished before the function returns**, because Lambda freezes it once it answers.

@@ -13,6 +13,9 @@ pub struct SetArgs {
     #[doc = "The gateway's mail domain"]
     #[arg(long)]
     domain: Domain,
+    #[doc = "The AWS region the gateway is in, to look there only"]
+    #[arg(long)]
+    region: Option<String>,
     #[doc = "The setting and its new value, such as `DRIVE_MAX_BYTES=1000000`; without a value it is cleared"]
     #[arg(value_name = "NAME=VALUE")]
     change: Change,
@@ -20,7 +23,7 @@ pub struct SetArgs {
 
 impl SetArgs {
     pub async fn run(self, global: &GlobalArgs) -> Result<(), CliError> {
-        let gateway = Deployed::find(&self.domain).await?;
+        let gateway = Deployed::find(&self.domain, self.region).await?;
         let run = gateway.set(&self.change).await?;
         let changed = Changed {
             admin_key: None,

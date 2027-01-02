@@ -18,6 +18,24 @@ fn an_error_reads_as_a_sentence_and_keeps_a_settings_name() {
 }
 
 #[test]
+fn a_gateway_not_found_names_where_on_aws_it_was_looked_for() {
+    let missing =
+        |searched| CliError::NotDeployed("kilnworks.test".parse().unwrap(), searched).text();
+    assert_eq!(
+        [
+            missing(Searched::NoKeys),
+            missing(Searched::NoRegion),
+            missing(Searched::Region("eu-west-1".to_owned())),
+        ],
+        [
+            "No gateway of the domain kilnworks.test is on the accounts whose keys are set.",
+            "No gateway of the domain kilnworks.test is on the accounts whose keys are set; AWS was not searched, because no region is set or given with --region.",
+            "No gateway of the domain kilnworks.test is on the accounts whose keys are set; on AWS only the region eu-west-1 was searched, and --region names another.",
+        ]
+    );
+}
+
+#[test]
 fn a_question_keeps_its_mark() {
     let unasked = CliError::Unconfirmed("Remove the gateway?".to_owned());
     assert_eq!(

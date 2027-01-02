@@ -21,13 +21,16 @@ pub struct RotateArgs {
     #[doc = "The gateway's mail domain"]
     #[arg(long)]
     domain: Domain,
+    #[doc = "The AWS region the gateway is in, to look there only"]
+    #[arg(long)]
+    region: Option<String>,
     #[doc = "The key to replace"]
     key: Key,
 }
 
 impl RotateArgs {
     pub async fn run(self, global: &GlobalArgs) -> Result<(), CliError> {
-        let gateway = Deployed::find(&self.domain).await?;
+        let gateway = Deployed::find(&self.domain, self.region).await?;
         let (text, changed) = match self.key {
             Key::AdminKey => {
                 let key = keys::admin_key()?;

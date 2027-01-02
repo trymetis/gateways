@@ -20,6 +20,9 @@ pub struct StatusArgs {
     #[doc = "The gateway's mail domain, to find it on your Cloudflare or AWS account instead of by address"]
     #[arg(long, conflicts_with = "url")]
     domain: Option<Domain>,
+    #[doc = "The AWS region the gateway is in, to look there only"]
+    #[arg(long, requires = "domain")]
+    region: Option<String>,
 }
 
 async fn newer(gateway: &Status) -> Option<Version> {
@@ -38,7 +41,7 @@ impl StatusArgs {
     pub async fn run(self, global: &GlobalArgs) -> Result<(), CliError> {
         let api = match &self.domain {
             Some(domain) => {
-                let url = Deployed::find(domain).await?.url();
+                let url = Deployed::find(domain, self.region).await?.url();
                 let url = url.and_then(|url| url.parse().ok());
                 admin_api_at(&url.ok_or(CliError::NoAddress)?)?
             }

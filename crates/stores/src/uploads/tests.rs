@@ -162,3 +162,51 @@ fn links_are_refused_on_a_store_that_cannot_presign() {
         Err(UploadsError::NoLinks)
     ));
 }
+
+const BUCKET: Limits = Limits {
+    min_part: 5_242_880,
+    max_parts: 10_000,
+};
+const FOLDER: Limits = Limits {
+    min_part: 1,
+    max_parts: 10_000,
+};
+const LAMBDA: u64 = 4_500_000;
+
+#[test]
+fn a_relayed_file_is_cut_into_parts_the_gateway_can_receive() {
+    let largest = largest_part(Transfer::Relay, LAMBDA, FOLDER).unwrap();
+    assert_eq!(
+        divided(28_000_000, 16_777_216, largest, FOLDER).unwrap(),
+        (4_500_000, 7)
+    );
+}
+
+#[test]
+fn a_file_sent_by_link_is_cut_as_set_whatever_the_gateway_can_receive() {
+    let largest = largest_part(Transfer::Links, LAMBDA, BUCKET).unwrap();
+    assert_eq!(
+        divided(28_000_000, 16_777_216, largest, BUCKET).unwrap(),
+        (16_777_216, 2)
+    );
+}
+
+#[test]
+fn relay_is_refused_where_the_store_takes_no_part_the_gateway_can_receive() {
+    assert!(matches!(
+        largest_part(Transfer::Relay, LAMBDA, BUCKET),
+        Err(UploadsError::NoRelay {
+            smallest: 5_242_880,
+            largest: 4_500_000
+        })
+    ));
+}
+
+#[test]
+fn a_file_of_more_relayed_parts_than_the_store_counts_is_refused() {
+    assert!(divided(45_000_000_000, 1, LAMBDA, FOLDER).is_ok());
+    assert!(matches!(
+        divided(45_000_000_001, 1, LAMBDA, FOLDER),
+        Err(UploadsError::PartCount(10_001))
+    ));
+}

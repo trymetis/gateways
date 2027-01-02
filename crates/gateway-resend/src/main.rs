@@ -151,7 +151,7 @@ async fn run(vars: HashMap<String, String>) -> Result<(), StartError> {
     sql.migrate(&COMPONENTS, platform.now()).await?;
     tracing::info!("the database is ready");
 
-    let uploads = Uploads::new(blobs, &drive)?;
+    let uploads = Uploads::new(blobs, &drive, settings.largest_body())?;
     let gateway = Arc::new(Gateway {
         settings,
         platform: platform.clone(),

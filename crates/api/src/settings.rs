@@ -119,6 +119,11 @@ pub struct Settings {
 
 impl Settings {
     #[must_use]
+    pub fn largest_body(&self) -> u64 {
+        u64::try_from(self.max_body_bytes).unwrap_or(u64::MAX)
+    }
+
+    #[must_use]
     pub fn url(&self, path: &str) -> String {
         format!("{}{path}", self.public_url.as_str().trim_end_matches('/'))
     }

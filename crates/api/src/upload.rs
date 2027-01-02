@@ -30,7 +30,7 @@ impl Exceeded {
 }
 
 pub fn part(gateway: &Gateway, headers: &HeaderMap, body: HttpBody) -> Result<Part, ApiError> {
-    let limit = u64::try_from(gateway.settings.max_body_bytes).unwrap_or(u64::MAX);
+    let limit = gateway.settings.largest_body();
     let declared = headers
         .get(CONTENT_LENGTH)
         .and_then(|value| value.to_str().ok())

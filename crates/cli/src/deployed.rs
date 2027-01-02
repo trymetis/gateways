@@ -13,7 +13,11 @@ pub enum Deployed {
 }
 
 impl Deployed {
-    pub async fn find(domain: &Domain) -> Result<Self, CliError> {
+    pub async fn find(domain: &Domain, region: Option<String>) -> Result<Self, CliError> {
+        if let Some(region) = region {
+            let site = ses::Site::open(domain, Some(region)).await?;
+            return Self::on_aws(site, domain).await;
+        }
         if let Some(container) = resend::container(domain) {
             return Ok(Self::Resend(container));
         }
@@ -22,12 +26,17 @@ impl Deployed {
         {
             return Ok(Self::Cloudflare(site, worker));
         }
-        if let Some(site) = ses::Site::find(domain).await?
-            && let Some(function) = site.function().await?
-        {
-            return Ok(Self::Ses(Box::new(site), function));
+        match ses::Site::find(domain).await? {
+            Ok(site) => Self::on_aws(site, domain).await,
+            Err(searched) => Err(CliError::NotDeployed(domain.clone(), searched)),
         }
-        Err(CliError::NotDeployed(domain.clone()))
+    }
+
+    async fn on_aws(site: ses::Site, domain: &Domain) -> Result<Self, CliError> {
+        match site.function().await? {
+            Some(function) => Ok(Self::Ses(Box::new(site), function)),
+            None => Err(CliError::NotDeployed(domain.clone(), site.searched())),
+        }
     }
 
     pub fn url(&self) -> Option<String> {

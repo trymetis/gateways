@@ -19,6 +19,10 @@ pub enum UploadsError {
     PartCount(u64),
     #[error("DRIVE_TRANSFER is links, but the blob store hands out no links")]
     NoLinks,
+    #[error(
+        "files cannot be relayed, because the blob store takes no part under {smallest} bytes and the gateway receives none over {largest}"
+    )]
+    NoRelay { smallest: u64, largest: u64 },
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -71,10 +75,33 @@ const fn transfer(wanted: Option<Transfer>, can_presign: bool) -> Result<Transfe
     }
 }
 
-fn divided(size: u64, wanted: u64, limits: Limits) -> Result<(u64, u32), UploadsError> {
+const fn largest_part(
+    transfer: Transfer,
+    received: u64,
+    limits: Limits,
+) -> Result<u64, UploadsError> {
+    match transfer {
+        Transfer::Links => Ok(u64::MAX),
+        Transfer::Relay if limits.min_part > received => Err(UploadsError::NoRelay {
+            smallest: limits.min_part,
+            largest: received,
+        }),
+        Transfer::Relay => Ok(received),
+    }
+}
+
+fn divided(
+    size: u64,
+    wanted: u64,
+    largest: u64,
+    limits: Limits,
+) -> Result<(u64, u32), UploadsError> {
     let floor = size.div_ceil(u64::from(limits.max_parts.max(1))).max(1);
-    let part_size = wanted.max(limits.min_part).max(floor);
+    let part_size = wanted.max(limits.min_part).max(floor).min(largest);
     let count = size.div_ceil(part_size).max(1);
+    if count > u64::from(limits.max_parts.max(1)) {
+        return Err(UploadsError::PartCount(count));
+    }
     let count = u32::try_from(count).map_err(|_| UploadsError::PartCount(count))?;
     Ok((part_size, count))
 }
@@ -124,13 +151,20 @@ pub struct Uploads {
     blobs: Arc<dyn BlobStore>,
     transfer: Transfer,
     part_size: u64,
+    largest_part: u64,
     link_lifetime: SignedDuration,
 }
 
 impl Uploads {
-    pub fn new(blobs: Arc<dyn BlobStore>, settings: &DriveSettings) -> Result<Self, UploadsError> {
+    pub fn new(
+        blobs: Arc<dyn BlobStore>,
+        settings: &DriveSettings,
+        received: u64,
+    ) -> Result<Self, UploadsError> {
+        let transfer = transfer(settings.transfer, blobs.can_presign())?;
         Ok(Self {
-            transfer: transfer(settings.transfer, blobs.can_presign())?,
+            transfer,
+            largest_part: largest_part(transfer, received, blobs.limits())?,
             blobs,
             part_size: settings.part_size,
             link_lifetime: settings.link_lifetime.0,
@@ -177,7 +211,8 @@ impl Uploads {
         now: Timestamp,
     ) -> Result<(Parts, UploadTarget), PartsError> {
         let (part_size, count) =
-            divided(size, self.part_size, self.blobs.limits()).map_err(BackendError::new)?;
+            divided(size, self.part_size, self.largest_part, self.blobs.limits())
+                .map_err(BackendError::new)?;
         let id = self.blobs.start_parts(&key).await?;
         let parts = Parts {
             key,

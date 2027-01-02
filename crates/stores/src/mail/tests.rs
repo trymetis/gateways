@@ -74,7 +74,7 @@ impl Sender for Post {
 
 fn uploads(blobs: Arc<dyn BlobStore>) -> Uploads {
     let settings = DriveSettings::from_vars(&std::collections::HashMap::new()).unwrap();
-    Uploads::new(blobs, &settings).unwrap()
+    Uploads::new(blobs, &settings, 33_554_432).unwrap()
 }
 
 fn mail(test_store: &TestStore, blobs: Arc<dyn BlobStore>) -> StoredMail {

@@ -122,6 +122,23 @@ async fn changed(cli: &Cli, url: &str) -> Result<(), Failure> {
         &cli.refused(&["set", "--domain", DOMAIN, "GATEWAY_LOG_LEVEL=loud"])
             .await?,
         &"setting".to_owned(),
+    )?;
+    equal(
+        "the answer to relaying files through Lambda",
+        &cli.refused(&["set", "--domain", DOMAIN, "DRIVE_TRANSFER=relay"])
+            .await?,
+        &"setting".to_owned(),
+    )
+}
+
+async fn found_in_its_region(cli: &Cli, url: &str) -> Result<(), Failure> {
+    let elsewhere = cli.with([("AWS_REGION", "eu-west-1")]);
+    let line = ["status", "--domain", DOMAIN, "--region", REGION];
+    let status = elsewhere.run(&line).await?;
+    equal(
+        "the address of the gateway found in its region",
+        &status["gateway"]["url"],
+        &json!(url),
     )
 }
 
@@ -226,6 +243,10 @@ pub async fn run(
     report.record(
         "command: the gateway is found by its domain",
         found(&cli, url).await,
+    );
+    report.record(
+        "command: a gateway in another region than AWS is set to is found with --region",
+        found_in_its_region(&cli, url).await,
     );
     report.record(
         "command: a changed setting leaves the gateway running",

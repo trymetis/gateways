@@ -47,6 +47,8 @@ exactly_one!(
 );
 
 const LAMBDA_LOG_FORMAT: &str = "AWS_LAMBDA_LOG_FORMAT";
+// NOTE: Lambda takes 6 MB a request, and a file's bytes grow by a third in the JSON it arrives in.
+const LARGEST_PART: u64 = 4_500_000;
 const DEFAULT_MAX_BODY_BYTES: usize = 32 * 1024 * 1024;
 const COMPONENTS: [Component; 8] = [
     Component::Accounts,
@@ -124,7 +126,7 @@ async fn run(vars: HashMap<String, String>) -> Result<(), StartError> {
     sql.ready(&COMPONENTS, platform.now()).await?;
     tracing::info!("the database is ready");
 
-    let uploads = Uploads::new(blobs, &drive)?;
+    let uploads = Uploads::new(blobs, &drive, settings.largest_body().min(LARGEST_PART))?;
     let gateway = Arc::new(Gateway {
         settings,
         platform: platform.clone(),
