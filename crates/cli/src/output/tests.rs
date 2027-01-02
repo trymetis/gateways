@@ -40,3 +40,40 @@ fn a_result_is_named_beside_the_version() {
         serde_json::from_str(&envelope(&json!({ "usage": { "mail": 5120 } }))).unwrap();
     assert_eq!(read, json!({ "version": 1, "usage": { "mail": 5120 } }));
 }
+
+fn run(image: Option<&str>, volume: Option<&'static str>) -> Run {
+    Run {
+        image: image.map(str::to_owned),
+        port: 9000,
+        volume,
+        environment: std::collections::BTreeMap::new(),
+    }
+}
+
+#[test]
+fn a_first_start_is_one_line() {
+    assert_eq!(
+        start_line(&run(Some("ghcr.io/kiln/gateway:v9"), None)),
+        "docker run -d --name metis-gateway --env-file gateway.env -p 9000:9000 ghcr.io/kiln/gateway:v9"
+    );
+}
+
+#[test]
+fn a_changed_gateway_takes_the_place_of_the_running_one_with_its_image_and_data() {
+    assert_eq!(
+        restart_lines(&run(None, Some("/data"))),
+        "image=$(docker inspect --format '{{.Config.Image}}' metis-gateway)\n\
+         docker stop metis-gateway && docker rm metis-gateway\n\
+         docker run -d --name metis-gateway --env-file gateway.env -p 9000:9000 \
+         -v metis-gateway:/data \"$image\""
+    );
+}
+
+#[test]
+fn an_updated_gateway_takes_the_place_of_the_running_one_with_its_new_image() {
+    assert_eq!(
+        restart_lines(&run(Some("ghcr.io/kiln/gateway:v9"), None)),
+        "docker stop metis-gateway && docker rm metis-gateway\n\
+         docker run -d --name metis-gateway --env-file gateway.env -p 9000:9000 ghcr.io/kiln/gateway:v9"
+    );
+}

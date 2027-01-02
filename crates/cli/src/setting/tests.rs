@@ -41,6 +41,25 @@ fn a_name_no_gateway_reads_is_refused() {
 }
 
 #[test]
+fn a_setting_of_resends_gateway_is_refused_for_the_others() {
+    let refused = |text: &str| {
+        let change: Change = text.parse().unwrap();
+        change
+            .for_any_gateway()
+            .err()
+            .map(|error| error.to_string())
+    };
+    assert_eq!(
+        refused("RESEND_POLL_SECONDS=45"),
+        Some(
+            "only a gateway that sends through Resend has the setting RESEND_POLL_SECONDS"
+                .to_owned()
+        )
+    );
+    assert_eq!(refused("DRIVE_MAX_BYTES=5120"), None);
+}
+
+#[test]
 fn a_value_the_gateway_would_not_start_with_is_refused() {
     let check = |text: &str| text.parse::<Change>().unwrap().check(stored(&[]));
     assert!(check("DRIVE_MAX_BYTES=5120").is_ok());

@@ -30,6 +30,15 @@ const ADD: [&str; 8] = [
     "--webhook-url",
     URL,
 ];
+const ADD_WITHOUT_WEBHOOK: [&str; 7] = [
+    "add",
+    "resend",
+    "--domain",
+    DOMAIN,
+    "--url",
+    URL,
+    "--no-webhook",
+];
 const POLLED: &str = "ines";
 const API_KEY: &str = "re_kiln_e2e_key";
 const CONTAINER: &str = "metis-gateways-e2e-resend";
@@ -153,11 +162,7 @@ impl Gateway {
     }
 
     async fn polled(&mut self, resend: &Local, wait: Duration) -> Result<(), Failure> {
-        let line = ["add", "resend", "--domain", DOMAIN, "--url", URL];
-        let answer = self
-            .cli
-            .run(&[&line[..], &["--no-webhook"]].concat())
-            .await?;
+        let answer = self.cli.run(&ADD_WITHOUT_WEBHOOK).await?;
         equal("the webhooks left", &webhooks(resend).await?, &json!([]))?;
         let addressed = self.cli.with([(cli::URL, URL)]);
         addressed.run(&["account", "create", POLLED]).await?;
@@ -210,11 +215,14 @@ async fn read(request: reqwest::RequestBuilder) -> Result<Value, Failure> {
 }
 
 async fn unconfirmed(prepared: &Cli) -> Result<(), Failure> {
-    equal(
-        "the answer without the gateway's settings",
-        &prepared.refused(&ADD).await?,
-        &"unconfirmed".to_owned(),
-    )
+    for line in [&ADD[..], &ADD_WITHOUT_WEBHOOK] {
+        equal(
+            "the answer without the gateway's settings",
+            &prepared.refused(line).await?,
+            &"unconfirmed".to_owned(),
+        )?;
+    }
+    Ok(())
 }
 
 pub async fn run(

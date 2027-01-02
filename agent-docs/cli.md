@@ -65,11 +65,13 @@ The gateways are described in [resend.md](resend.md), [ses.md](ses.md) and [clou
 
 ### Resend
 
-- **A container's settings live only in its environment, so `add`, `set` and `rotate` read them there and answer a whole new `run`**, which counts once the container starts again with it. A null `image` keeps the one it runs.
-- **When the webhook exists and the settings are not there, `add` asks before making new keys**, because new keys sign everyone out.
+- **A container's settings live only in its environment, so `add`, `set` and `rotate` read them there and answer a whole new `run`**, which counts once the container starts again with it.
+  - The environment does not say which image runs, so `set` and `rotate` answer a null `image`, and the line they print reads it from the container.
+- **`run`'s port is the one in `RESEND_LISTEN`**, and `set` takes the settings only Resend's gateway has, listed in `crates/cli/src/resend/environment.rs` → `OwnSettings`. It refuses them for a gateway elsewhere.
+- **When the webhook or the domain is on Resend and the settings are not in the environment, `add` asks before making new keys**, because new keys sign everyone out.
+  - The domain counts because a gateway without a webhook leaves nothing else there. A domain added by hand is asked about too.
 - **An `http` address with no webhook address is refused**, because Resend cannot reach a private one and mail would only seem to be set up.
 - **The webhook's own address is kept as `RESEND_WEBHOOK_URL`, which the gateway does not read**, so a later `add` or `remove` finds the webhook. `add` deletes the one it replaces.
-- **Without a webhook nothing at Resend tells that a gateway exists**, so `add` without its settings makes new keys unasked.
 - **`client` is null**, because the gateway is not running yet; `client create` makes one once it is.
 - **Receiving is turned on with a request of our own**, because `resend-rs` cannot change a domain's capabilities.
 - **`remove` deletes the webhook only.** The container and its data are the person's, and something else may send from the domain.

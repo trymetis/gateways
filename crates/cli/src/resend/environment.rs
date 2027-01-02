@@ -1,13 +1,15 @@
 use std::collections::{BTreeMap, HashMap};
+use std::net::{Ipv4Addr, SocketAddr};
 
+use metis_gateway_config::{Seconds, settings};
 use metis_gateway_contract::address::Domain;
 
 use crate::answer::Run;
-use crate::database::{self, UnknownDatabase};
+use crate::database;
+use crate::error::CliError;
 use crate::setting;
 
 const IMAGE: &str = "ghcr.io/trymetis/metis-gateway-resend";
-const PORT: u16 = 8080;
 const DATA: &str = "/data";
 pub const BUCKET: &str = "S3_BUCKET";
 const OWN: [&str; 8] = [
@@ -20,7 +22,7 @@ const OWN: [&str; 8] = [
     "S3_",
     "RESEND_",
 ];
-const GIVEN: [&str; 9] = [
+const GIVEN: [&str; 11] = [
     "DATABASE_URL",
     "DATABASE_TOKEN",
     "S3_ENDPOINT",
@@ -30,9 +32,20 @@ const GIVEN: [&str; 9] = [
     "S3_SECRET",
     "S3_PATH_STYLE",
     "RESEND_BASE_URL",
+    "RESEND_LISTEN",
+    "RESEND_POLL_SECONDS",
 ];
 
 pub type Environment = BTreeMap<String, String>;
+
+#[settings(prefix = "RESEND_")]
+#[derive(Debug)]
+pub struct OwnSettings {
+    #[setting(name = "POLL_SECONDS")]
+    _poll_every: Option<Seconds>,
+    #[setting(default = SocketAddr::from((Ipv4Addr::UNSPECIFIED, 8080)))]
+    listen: SocketAddr,
+}
 
 fn picked(vars: &HashMap<String, String>, wanted: impl Fn(&str) -> bool) -> Environment {
     vars.iter()
@@ -51,7 +64,9 @@ pub fn given(vars: &HashMap<String, String>) -> Environment {
     picked(vars, |name| GIVEN.contains(&name))
 }
 
-pub fn run(environment: Environment, release: Option<&str>) -> Result<Run, UnknownDatabase> {
+pub fn run(environment: Environment, release: Option<&str>) -> Result<Run, CliError> {
+    let vars: HashMap<_, _> = environment.clone().into_iter().collect();
+    let own = OwnSettings::from_vars(&vars)?;
     let database = environment
         .get(database::URL)
         .map(|url| database::driver(url))
@@ -63,7 +78,7 @@ pub fn run(environment: Environment, release: Option<&str>) -> Result<Run, Unkno
     });
     Ok(Run {
         image,
-        port: PORT,
+        port: own.listen.port(),
         volume: (database.is_none() || files.is_none()).then_some(DATA),
         environment,
     })

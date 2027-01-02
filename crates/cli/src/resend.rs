@@ -8,12 +8,12 @@ use resend_rs::Resend;
 use resend_rs::events::EmailEventType;
 use resend_rs::list_opts::ListOptions;
 use resend_rs::types::{
-    CreateDomainOptions, CreateWebhookOptions, Domain as ResendDomain, DomainRecord,
+    CreateDomainOptions, CreateWebhookOptions, Domain as ResendDomain, DomainId, DomainRecord,
     UpdateWebhookOptions, VerifyDomainOptions, Webhook as Registered, WebhookStatus,
 };
 use serde_json::json;
 
-pub use self::environment::Environment;
+pub use self::environment::{Environment, OwnSettings};
 use crate::answer::{DnsRecord, Run};
 use crate::env;
 use crate::error::CliError;
@@ -145,7 +145,7 @@ impl Container {
     fn with(&self, name: &str, value: String) -> Result<Run, CliError> {
         let mut environment = self.environment.clone();
         environment.insert(name.to_owned(), value);
-        Ok(environment::run(environment, None)?)
+        environment::run(environment, None)
     }
 
     pub fn set(&self, change: &Change) -> Result<Run, CliError> {
@@ -158,7 +158,7 @@ impl Container {
             Some(value) => environment.insert(change.name.clone(), value.clone()),
             None => environment.remove(&change.name),
         };
-        Ok(environment::run(environment, None)?)
+        environment::run(environment, None)
     }
 
     pub fn replace_admin_key(&self, hash: String) -> Result<Run, CliError> {
@@ -295,20 +295,28 @@ impl Site {
         Ok(())
     }
 
-    pub async fn domain(&self, name: &Domain) -> Result<ResendDomain, CliError> {
+    pub async fn standing_domain(&self, name: &Domain) -> Result<Option<DomainId>, CliError> {
         let domains = self
             .resend
             .domains
             .list(ListOptions::default().with_limit(100))
             .await
             .map_err(refused("list the domains"))?;
-        let found = domains
+        Ok(domains
             .data
             .into_iter()
-            .find(|domain| domain.name.eq_ignore_ascii_case(name.as_str()));
-        let id = if let Some(domain) = found {
-            self.receive(&domain.id).await?;
-            domain.id
+            .find(|domain| domain.name.eq_ignore_ascii_case(name.as_str()))
+            .map(|domain| domain.id))
+    }
+
+    pub async fn domain(
+        &self,
+        name: &Domain,
+        standing: Option<DomainId>,
+    ) -> Result<ResendDomain, CliError> {
+        let id = if let Some(id) = standing {
+            self.receive(&id).await?;
+            id
         } else {
             let new = CreateDomainOptions::new(name.as_str())
                 .with_capabilities(json!({ "sending": "enabled", "receiving": "enabled" }));
@@ -351,7 +359,7 @@ impl Site {
 }
 
 pub fn run(environment: Environment, release: &str) -> Result<Run, CliError> {
-    Ok(environment::run(environment, Some(release))?)
+    environment::run(environment, Some(release))
 }
 
 pub fn records(domain: &ResendDomain) -> Vec<DnsRecord> {

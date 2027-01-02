@@ -6,6 +6,8 @@ use metis_gateway_stores::{
     DriveSettings, LogSettings, MailSettings, SharedSettings, SharedSettingsError, StorageSettings,
 };
 
+use crate::resend;
+
 pub const DOMAIN: &str = "GATEWAY_DOMAIN";
 pub const URL: &str = "GATEWAY_URL";
 pub const ADMIN_KEY: &str = "GATEWAY_ADMIN_KEY_SHA256";
@@ -25,6 +27,8 @@ pub enum ChangeError {
     Shape,
     #[error("no setting of a gateway is named {0}")]
     Unknown(String),
+    #[error("only a gateway that sends through Resend has the setting {0}")]
+    Resends(String),
     #[error("{0} is kept by `add` and `rotate`")]
     Managed(String),
     #[error(transparent)]
@@ -58,6 +62,7 @@ impl FromStr for Change {
             MailSettings::names(),
             DriveSettings::names(),
             StorageSettings::names(),
+            resend::OwnSettings::names(),
         ]
         .concat();
         if !known.contains(&name) {
@@ -73,6 +78,13 @@ impl FromStr for Change {
 }
 
 impl Change {
+    pub fn for_any_gateway(&self) -> Result<&Self, ChangeError> {
+        if resend::OwnSettings::names().contains(&self.name.as_str()) {
+            return Err(ChangeError::Resends(self.name.clone()));
+        }
+        Ok(self)
+    }
+
     pub fn asks_for_links(&self) -> bool {
         self.name == TRANSFER && self.value.as_deref() == Some(LINKS)
     }

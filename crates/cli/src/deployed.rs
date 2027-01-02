@@ -49,8 +49,8 @@ impl Deployed {
 
     pub async fn set(&self, change: &Change) -> Result<Option<Run>, CliError> {
         match self {
-            Self::Cloudflare(site, worker) => site.set(worker, change).await?,
-            Self::Ses(site, function) => site.set(function, change).await?,
+            Self::Cloudflare(site, worker) => site.set(worker, change.for_any_gateway()?).await?,
+            Self::Ses(site, function) => site.set(function, change.for_any_gateway()?).await?,
             Self::Resend(container) => return container.set(change).map(Some),
         }
         Ok(None)

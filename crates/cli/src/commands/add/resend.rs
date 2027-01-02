@@ -45,14 +45,22 @@ impl ResendArgs {
             Some(endpoint) => site.webhook(endpoint).await?,
             None => None,
         };
-        if current.is_none() && standing.is_some() {
-            confirm(
-                "A gateway is set up at this address already, and its settings are not in the environment. Give it new keys, which signs everyone out?",
-                global,
-            )?;
+        let standing_domain = site.standing_domain(&self.domain).await?;
+        if current.is_none() {
+            if standing.is_some() {
+                confirm(
+                    "A gateway is set up at this address already, and its settings are not in the environment. Give it new keys, which signs everyone out?",
+                    global,
+                )?;
+            } else if standing_domain.is_some() {
+                confirm(
+                    "The domain is on Resend already, so a gateway may be running for it, and no gateway's settings are in the environment. Make new keys, which signs everyone out of that gateway?",
+                    global,
+                )?;
+            }
         }
         let release = Release::find(PROVIDER, self.release.as_ref()).await?;
-        let domain = site.domain(&self.domain).await?;
+        let domain = site.domain(&self.domain, standing_domain).await?;
         let dns = cloudflare::publish(&self.domain, resend::records(&domain)).await?;
         site.verify(&domain).await?;
 

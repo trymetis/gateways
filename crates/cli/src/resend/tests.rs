@@ -37,6 +37,17 @@ fn a_setting_given_no_value_leaves_the_others_and_the_image_as_they_are() {
     assert_eq!(run.environment["GATEWAY_DOMAIN"], "kilnworks.test");
 }
 
+#[test]
+fn how_often_the_gateway_asks_for_mail_can_be_set() {
+    let set = |text: &str| container(&KILN).set(&text.parse().unwrap());
+    let run = set("RESEND_POLL_SECONDS=45").unwrap();
+    assert_eq!(run.environment["RESEND_POLL_SECONDS"], "45");
+    assert!(matches!(
+        set("RESEND_POLL_SECONDS=often"),
+        Err(CliError::Setting(_))
+    ));
+}
+
 const TUNNEL: &str = "https://kiln.ngrok.test";
 
 fn private() -> GatewayUrl {

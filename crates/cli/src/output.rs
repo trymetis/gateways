@@ -7,6 +7,7 @@ use crate::answer::{Added, Changed, DnsRecord, Run};
 
 const VERSION: u8 = 1;
 const NOTHING: &str = "-";
+const CONTAINER: &str = "metis-gateway";
 
 pub fn print_line(line: &str) {
     let _ = writeln!(std::io::stdout(), "{line}");
@@ -111,20 +112,46 @@ pub fn print_record<const FIELDS: usize>(value: &impl Serialize, fields: [&str; 
     print_line(&record(value, fields));
 }
 
-fn print_run(run: &Run) {
+fn start_line(run: &Run) -> String {
+    let volume = run
+        .volume
+        .map_or_default(|folder| format!(" -v {CONTAINER}:{folder}"));
+    format!(
+        "docker run -d --name {CONTAINER} --env-file gateway.env -p {0}:{0}{volume} {1}",
+        run.port,
+        run.image.as_deref().unwrap_or("\"$image\""),
+    )
+}
+
+fn restart_lines(run: &Run) -> String {
+    let kept = if run.image.is_none() {
+        format!("image=$(docker inspect --format '{{{{.Config.Image}}}}' {CONTAINER})\n")
+    } else {
+        String::new()
+    };
+    format!(
+        "{kept}docker stop {CONTAINER} && docker rm {CONTAINER}\n{}",
+        start_line(run)
+    )
+}
+
+fn print_settings(run: &Run) {
     print_line("\nThe gateway's settings, to keep in a file named gateway.env:");
     for (name, value) in &run.environment {
         print_line(&format!("{name}={value}"));
     }
-    let volume = run
-        .volume
-        .map_or_default(|folder| format!(" -v metis-gateway:{folder}"));
-    let image = run.image.as_deref().unwrap_or("the image it runs now");
-    print_line("\nStart it, or start it again, with those settings:");
-    print_line(&format!(
-        "docker run -d --name metis-gateway --env-file gateway.env -p {0}:{0}{volume} {image}",
-        run.port
-    ));
+}
+
+fn print_start(run: &Run) {
+    print_settings(run);
+    print_line("\nStart it with those settings:");
+    print_line(&start_line(run));
+}
+
+fn print_restart(run: &Run) {
+    print_settings(run);
+    print_line("\nPut a container with those settings in the place of the one that runs now:");
+    print_line(&restart_lines(run));
 }
 
 pub fn print_changed(json: bool, text: &str, changed: &Changed) {
@@ -134,7 +161,7 @@ pub fn print_changed(json: bool, text: &str, changed: &Changed) {
     }
     print_line(text);
     if let Some(run) = &changed.run {
-        print_run(run);
+        print_restart(run);
     }
 }
 
@@ -162,7 +189,11 @@ pub fn print_added(json: bool, added: &Added) {
         print_table(&missing, ["type", "name", "value", "priority"]);
     }
     if let Some(run) = &added.run {
-        print_run(run);
+        if added.admin_key.is_some() {
+            print_start(run);
+        } else {
+            print_restart(run);
+        }
     }
 }
 

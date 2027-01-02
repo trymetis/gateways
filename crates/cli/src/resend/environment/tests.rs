@@ -78,3 +78,27 @@ fn a_gateway_that_keeps_nothing_itself_needs_no_volume() {
         )
     );
 }
+
+#[test]
+fn the_port_is_the_one_the_gateway_listens_on() {
+    let at = |address: &str| {
+        let listening = Environment::from([("RESEND_LISTEN".to_owned(), address.to_owned())]);
+        run(listening, None).map(|run| run.port)
+    };
+    assert_eq!(run(Environment::new(), None).unwrap().port, 8080);
+    assert_eq!(at("0.0.0.0:9000").unwrap(), 9000);
+    assert!(matches!(at("9000"), Err(CliError::Setting(_))));
+}
+
+#[test]
+fn a_new_gateway_listens_and_asks_for_mail_as_its_settings_say() {
+    let vars = vars(&[
+        ("RESEND_LISTEN", "0.0.0.0:9000"),
+        ("RESEND_POLL_SECONDS", "45"),
+        ("DRIVE_MAX_BYTES", "5120"),
+    ]);
+    assert_eq!(
+        names(&given(&vars)),
+        ["RESEND_LISTEN", "RESEND_POLL_SECONDS"]
+    );
+}
