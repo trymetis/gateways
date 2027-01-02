@@ -1097,6 +1097,7 @@ struct MailState {
     next: u32,
     refuse: Option<String>,
     uploads: Vec<FakeUpload>,
+    reads: usize,
 }
 
 #[derive(Debug)]
@@ -1203,6 +1204,10 @@ impl FakeMail {
 
     pub fn sent(&self) -> Vec<Bytes> {
         self.with(|state| state.sent.clone())
+    }
+
+    pub fn reads(&self) -> usize {
+        self.with(|state| state.reads)
     }
 
     pub fn count(&self, account: &AccountId) -> usize {
@@ -1574,6 +1579,7 @@ impl Mail for FakeMail {
     }
 
     async fn raw(&self, account: &AccountId, message: &MessageId) -> Result<Blob, MailError> {
+        self.with(|state| state.reads += 1);
         let stored = self.one(account, message)?;
         Ok(Blob {
             media_type: id("message/rfc822"),
@@ -1588,6 +1594,7 @@ impl Mail for FakeMail {
         message: &MessageId,
         attachment: &AttachmentId,
     ) -> Result<Blob, MailError> {
+        self.with(|state| state.reads += 1);
         let stored = self.one(account, message)?;
         let parsed = parse_mail(&stored.raw).unwrap();
         let index: usize = attachment

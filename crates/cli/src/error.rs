@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 use crate::api::ApiError;
 use crate::avatar::AvatarFileError;
-use crate::cloudflare::{BundleError, CloudflareError, SiteError};
+use crate::cloudflare::{BundleError, CloudflareError, SiteError, UploadsError};
 use crate::database::UnknownDatabase;
 use crate::output::print_json;
 use crate::release::ReleaseError;
@@ -33,6 +33,8 @@ pub enum CliError {
     Unconfirmed(String),
     #[error(transparent)]
     Cloudflare(#[from] CloudflareError),
+    #[error(transparent)]
+    Uploads(#[from] UploadsError),
     #[error(transparent)]
     Site(#[from] SiteError),
     #[error(transparent)]
@@ -75,7 +77,7 @@ impl CliError {
             Self::File(..) => "file",
             Self::Avatar(..) => "image",
             Self::Unconfirmed(_) => "unconfirmed",
-            Self::Cloudflare(_) => "cloudflare",
+            Self::Cloudflare(_) | Self::Uploads(_) => "cloudflare",
             Self::Site(error) => error.code(),
             Self::Aws(_) => "aws",
             Self::Ses(error) => error.code(),

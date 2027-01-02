@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::answer::DnsRecord;
+use crate::keys;
 
 const ROOT: &str = "https://api.cloudflare.com/client/v4";
 const ANSWER_WITHIN: Duration = Duration::from_mins(2);
@@ -103,6 +104,11 @@ pub struct Record {
 struct Database {
     uuid: String,
     name: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct Token {
+    id: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -364,6 +370,20 @@ impl Cloudflare {
         path.extend(key.split('/'));
         self.act(step, self.request(step, Method::DELETE, &path)?)
             .await
+    }
+
+    pub async fn storage_keys(&self, account: &str) -> Result<(String, String)> {
+        let step = "name the API token";
+        let persons = self.request(step, Method::GET, &["user", "tokens", "verify"])?;
+        let token: Token = match self.read(step, persons).await {
+            Err(CloudflareError::Refused { .. }) => {
+                let path = ["accounts", account, "tokens", "verify"];
+                self.read(step, self.request(step, Method::GET, &path)?)
+                    .await?
+            }
+            answer => answer?,
+        };
+        Ok((token.id, keys::hashed(self.token.expose())))
     }
 
     pub async fn allow_origin(&self, account: &str, bucket: &str, origin: &str) -> Result<()> {

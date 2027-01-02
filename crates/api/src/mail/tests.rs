@@ -283,6 +283,96 @@ fn forwarding_by_reference_copies_the_stored_attachment() {
     );
 }
 
+fn with_files(files: &[(&str, &str)]) -> Value {
+    let attachments: Vec<Value> = files
+        .iter()
+        .map(|(name, content)| {
+            json!({ "filename": name, "mediaType": "text/csv", "contentBase64": content })
+        })
+        .collect();
+    json!({
+        "to": [{"address": "ines@lanternworks.net"}],
+        "subject": "Glaze test results",
+        "attachments": attachments,
+    })
+}
+
+fn files_sent(fakes: &Fakes) -> Vec<(String, Vec<u8>)> {
+    let sent = parse_mail(&fakes.mail.sent().pop().unwrap()).unwrap();
+    sent.attachments
+        .iter()
+        .map(|file| {
+            let name = file.filename.as_ref().unwrap().as_str().to_owned();
+            (name, file.bytes.to_vec())
+        })
+        .collect()
+}
+
+fn named(files: &[(&str, &[u8])]) -> Vec<(String, Vec<u8>)> {
+    files
+        .iter()
+        .map(|(name, bytes)| ((*name).to_owned(), bytes.to_vec()))
+        .collect()
+}
+
+#[test]
+fn a_draft_is_read_once_however_many_files_it_holds() {
+    let (gateway, fakes, _) = setup();
+    let draft = with_files(&[
+        ("cones.csv", "Y29uZSw2"),
+        ("glazes.csv", "Y2VsYWRvbg=="),
+        ("cones.csv", "Y29uZSwxMA=="),
+    ]);
+    let saved = answer(&gateway, "POST", "/v2/mail/drafts", Some(&draft)).json();
+    let path = format!("/v2/mail/drafts/{}/send", saved["id"].as_str().unwrap());
+    answer(&gateway, "POST", &path, None);
+    assert_eq!(
+        files_sent(&fakes),
+        named(&[
+            ("cones.csv", b"cone,6"),
+            ("glazes.csv", b"celadon"),
+            ("cones.csv", b"cone,10"),
+        ])
+    );
+    assert_eq!(fakes.mail.reads(), 1);
+}
+
+#[test]
+fn each_message_forwarded_from_is_read_once_and_the_files_keep_their_order() {
+    let (gateway, fakes, _) = setup();
+    let saved = [
+        with_files(&[
+            ("cones.csv", "Y29uZSw2"),
+            ("glazes.csv", "Y2VsYWRvbg=="),
+            ("tiles.csv", "dGlsZSw0"),
+        ]),
+        with_files(&[("rota.csv", "bm9vbg==")]),
+    ]
+    .map(|draft| answer(&gateway, "POST", "/v2/mail/drafts", Some(&draft)).json());
+    let [first, second] = saved.each_ref().map(|saved| saved["id"].as_str().unwrap());
+    let forward = json!({
+        "to": [{"address": "ines@lanternworks.net"}],
+        "subject": "Fwd: Glaze test results",
+        "attachments": [
+            {"message": first, "attachment": "part-2"},
+            {"message": second, "attachment": "part-0"},
+            {"filename": "new.csv", "mediaType": "text/csv", "contentBase64": "bmV3"},
+            {"message": first, "attachment": "part-0"},
+        ],
+    });
+    answer(&gateway, "POST", "/v2/mail/send", Some(&forward));
+    assert_eq!(
+        files_sent(&fakes),
+        named(&[
+            ("tiles.csv", b"tile,4"),
+            ("rota.csv", b"noon"),
+            ("new.csv", b"new"),
+            ("cones.csv", b"cone,6"),
+        ])
+    );
+    assert_eq!(fakes.mail.reads(), 2);
+}
+
 #[test]
 fn a_refused_message_answers_422_with_the_providers_reason() {
     let (gateway, fakes, _) = setup();

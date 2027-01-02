@@ -3,6 +3,7 @@ mod bindings;
 mod bundle;
 mod dns;
 mod routing;
+mod uploads;
 
 use metis_gateway_config::{Secret, settings};
 use metis_gateway_contract::address::{Domain, EmailAddress};
@@ -12,6 +13,8 @@ pub use self::api::CloudflareError;
 use self::api::{Binding, Cloudflare, Record, Zone};
 pub use self::bundle::{Bundle, BundleError};
 use self::dns::Standing;
+use self::uploads::Uploads;
+pub use self::uploads::UploadsError;
 use crate::answer::DnsRecord;
 use crate::args::GlobalArgs;
 use crate::env;
@@ -330,6 +333,11 @@ impl Site {
                 deleted += objects.len();
                 print_progress(&format!("{deleted} files are deleted"));
             }
+            let endpoint = format!("https://{account}.r2.cloudflarestorage.com");
+            let (access_key, secret) = self.api.storage_keys(account).await?;
+            Uploads::of(&self.name, &endpoint, &access_key, &secret)
+                .cancel()
+                .await?;
             self.api.delete_bucket(account, &self.name).await?;
         }
         print_progress("The file storage is deleted");

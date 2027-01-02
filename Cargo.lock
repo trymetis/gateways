@@ -3949,6 +3949,7 @@ dependencies = [
  "aws-sdk-sesv2",
  "aws-sdk-sns",
  "aws-sdk-sts",
+ "axum",
  "base64 0.23.1",
  "bytes",
  "clap",

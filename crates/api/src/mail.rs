@@ -3,6 +3,7 @@ mod ingest;
 pub mod uploads;
 
 use std::collections::BTreeMap;
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use axum::Json;
@@ -710,54 +711,99 @@ pub fn new_message_id(gateway: &Gateway) -> Result<MessageIdHeader, ApiError> {
     )
 }
 
-async fn attachment_of(
+async fn stored_attachments(
     store: &dyn Mail,
     account: &AccountId,
-    input: AttachmentInput,
-) -> Result<Attachment, ApiError> {
-    match input {
-        AttachmentInput::File {
-            filename,
-            media_type,
-            content_base64,
-        } => Ok(Attachment {
-            filename: checked("filename", filename)?,
-            media_type: checked::<MediaType, _>("mediaType", media_type)?,
-            bytes: Bytes::from(
-                STANDARD
-                    .decode(content_base64)
-                    .map_err(|error| ApiError::invalid("contentBase64", error))?,
-            ),
-        }),
-        AttachmentInput::Reference {
+    message: &Message,
+    wanted: &[AttachmentId],
+) -> Result<Vec<Attachment>, ApiError> {
+    let id = &message.summary.id;
+    let file = if wanted.len() > 1 {
+        MessageFile::parse(read(store.raw(account, id).await?).await?).ok()
+    } else {
+        None
+    };
+    let mut attachments = Vec::with_capacity(wanted.len());
+    for attachment in wanted {
+        let (index, listed) = message
+            .attachments
+            .iter()
+            .enumerate()
+            .find(|(_, listed)| listed.id == *attachment)
+            .ok_or(MailError::AttachmentNotFound)?;
+        let held = file
+            .as_ref()
+            .and_then(|file| file.mail().attachments.get(index))
+            .filter(|held| held.filename == listed.filename)
+            .filter(|held| u64::try_from(held.bytes.len()) == Ok(listed.size));
+        attachments.push(Attachment {
+            filename: listed
+                .filename
+                .clone()
+                .map_or_else(|| checked("filename", "attachment".to_owned()), Ok)?,
+            media_type: listed.media_type.clone(),
+            bytes: match held {
+                Some(held) => held.bytes.clone(),
+                None => read(store.attachment(account, id, attachment).await?).await?,
+            },
+        });
+    }
+    Ok(attachments)
+}
+
+async fn attachments_of(
+    store: &dyn Mail,
+    account: &AccountId,
+    inputs: Vec<AttachmentInput>,
+) -> Result<Vec<Attachment>, ApiError> {
+    let mut wanted: HashMap<MessageId, Vec<AttachmentId>> = HashMap::new();
+    for input in &inputs {
+        if let AttachmentInput::Reference {
             message,
             attachment,
-        } => {
-            let stored = store.get(account, &message).await?;
-            let found = stored
-                .attachments
-                .iter()
-                .find(|candidate| candidate.id == attachment)
-                .ok_or_else(|| ApiError::from(MailError::AttachmentNotFound))?;
-            let blob = store.attachment(account, &message, &attachment).await?;
-            Ok(Attachment {
-                filename: found
-                    .filename
-                    .clone()
-                    .map_or_else(|| checked("filename", "attachment".to_owned()), Ok)?,
-                media_type: found.media_type.clone(),
-                bytes: read(blob).await?,
-            })
-        }
-        AttachmentInput::Upload { upload } => {
-            let uploaded = store.uploaded(account, &upload).await?;
-            Ok(Attachment {
-                filename: uploaded.filename,
-                media_type: uploaded.blob.media_type.clone(),
-                bytes: read(uploaded.blob).await?,
-            })
+        } = input
+        {
+            let from = wanted.entry(message.clone()).or_default();
+            from.push(attachment.clone());
         }
     }
+    let mut referenced = HashMap::with_capacity(wanted.len());
+    for (message, wanted) in wanted {
+        let stored = store.get(account, &message).await?;
+        let found = stored_attachments(store, account, &stored, &wanted).await?;
+        referenced.insert(message, found.into_iter());
+    }
+    let mut attachments = Vec::with_capacity(inputs.len());
+    for input in inputs {
+        attachments.push(match input {
+            AttachmentInput::File {
+                filename,
+                media_type,
+                content_base64,
+            } => Attachment {
+                filename: checked("filename", filename)?,
+                media_type: checked::<MediaType, _>("mediaType", media_type)?,
+                bytes: Bytes::from(
+                    STANDARD
+                        .decode(content_base64)
+                        .map_err(|error| ApiError::invalid("contentBase64", error))?,
+                ),
+            },
+            AttachmentInput::Reference { message, .. } => referenced
+                .get_mut(&message)
+                .and_then(Iterator::next)
+                .ok_or(MailError::AttachmentNotFound)?,
+            AttachmentInput::Upload { upload } => {
+                let uploaded = store.uploaded(account, &upload).await?;
+                Attachment {
+                    filename: uploaded.filename,
+                    media_type: uploaded.blob.media_type.clone(),
+                    bytes: read(uploaded.blob).await?,
+                }
+            }
+        });
+    }
+    Ok(attachments)
 }
 
 async fn outgoing(
@@ -766,10 +812,7 @@ async fn outgoing(
     account: &AccountId,
     draft: Draft,
 ) -> Result<Outgoing, ApiError> {
-    let mut attachments = Vec::with_capacity(draft.attachments.len());
-    for input in draft.attachments {
-        attachments.push(attachment_of(store, account, input).await?);
-    }
+    let attachments = attachments_of(store, account, draft.attachments).await?;
     Ok(Outgoing {
         from: sender(gateway, account).await?,
         to: mailbox_inputs("to", draft.to)?,
@@ -955,18 +998,12 @@ async fn stored_draft(
     id: &MessageId,
 ) -> Result<Outgoing, ApiError> {
     let message = store.get(account, id).await?;
-    let mut attachments = Vec::with_capacity(message.attachments.len());
-    for stored in &message.attachments {
-        let blob = store.attachment(account, id, &stored.id).await?;
-        attachments.push(Attachment {
-            filename: stored
-                .filename
-                .clone()
-                .map_or_else(|| checked("filename", "attachment".to_owned()), Ok)?,
-            media_type: stored.media_type.clone(),
-            bytes: read(blob).await?,
-        });
-    }
+    let held: Vec<AttachmentId> = message
+        .attachments
+        .iter()
+        .map(|attachment| attachment.id.clone())
+        .collect();
+    let attachments = stored_attachments(store, account, &message, &held).await?;
     Ok(Outgoing {
         from: sender(gateway, account).await?,
         to: message.summary.head.to,

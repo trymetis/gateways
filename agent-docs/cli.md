@@ -52,6 +52,8 @@ The gateways are described in [resend.md](resend.md), [ses.md](ses.md) and [clou
 ### Cloudflare
 
 - **Its API is called by hand in `cloudflare/api.rs`**, because no maintained crate covers Worker uploads, D1, Email Routing and Email Sending.
+- **`--purge` cancels unfinished uploads before it deletes the bucket**, because Cloudflare counts them as content and lists none of them among the files.
+  - Its own API cannot cancel one, so that goes through R2's S3 API (`cloudflare/uploads.rs`), signed with the token: its id is the access key and its SHA-256 the secret.
 - **A Worker's settings are sent whole, with each one not being changed as `inherit`**, so a secret nobody can read back survives.
 - **Without `--addresses` the first run sends every address to the gateway and later runs leave the routes alone**; with it, those addresses are the only ones.
 - **Drive links need an R2 key**, which `add` reads from `R2_ACCESS_KEY` and `R2_SECRET`.
