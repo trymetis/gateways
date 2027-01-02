@@ -1,5 +1,6 @@
 use metis_gateway_macros::DebugCustom;
 use std::sync::Arc;
+use std::time::Duration;
 
 use async_trait::async_trait;
 use bytes::Bytes;
@@ -9,7 +10,7 @@ use metis_gateway_contract::id::AccountId;
 use metis_gateway_contract::mail::{MessageIdHeader, ParseError, ParsedMail, parse_mail};
 use metis_gateway_stores::{Receipt, SendError, Sender};
 use resend_rs::Resend;
-use resend_rs::types::{CreateAttachment, CreateEmailBaseOptions, Tag};
+use resend_rs::types::{CreateAttachment, CreateEmailBaseOptions, EmailEvent, Tag};
 
 const PASSED_HEADERS: [&str; 5] = [
     "message-id",
@@ -21,6 +22,8 @@ const PASSED_HEADERS: [&str; 5] = [
 const LARGEST_MESSAGE: u64 = 40_000_000;
 const ACCOUNT_TAG: &str = "account";
 const REFUSING_STATUSES: [u16; 3] = [400, 403, 422];
+const ID_LIMIT: Duration = Duration::from_secs(10);
+const ID_PAUSE: Duration = Duration::from_millis(500);
 
 #[derive(Debug, thiserror::Error)]
 pub enum SendFailure {
@@ -44,20 +47,53 @@ impl ResendSender {
     }
 
     async fn assigned(&self, id: &str) -> Option<MessageIdHeader> {
-        let header = match self.resend.emails.get(id).await {
-            Ok(email) => email.message_id?,
-            Err(error) => {
-                tracing::warn!(email = id, error = %Chain(&error), "the sent email's Message-ID cannot be read back");
-                return None;
+        loop {
+            match self.resend.emails.get(id).await {
+                Ok(email) => {
+                    if let Some(header) = email.message_id {
+                        return message_id_header(&header);
+                    }
+                    if matches!(
+                        email.last_event,
+                        EmailEvent::Failed | EmailEvent::Suppressed
+                    ) {
+                        tracing::debug!(
+                            email = id,
+                            "Resend did not send the email, so it has no Message-ID"
+                        );
+                        return None;
+                    }
+                    tracing::debug!(email = id, "the sent email has no Message-ID yet");
+                }
+                Err(error) if passing(&error) => {
+                    tracing::debug!(email = id, error = %Chain(&error), "the sent email cannot be read back yet");
+                }
+                Err(error) => {
+                    tracing::warn!(email = id, error = %Chain(&error), "the sent email's Message-ID cannot be read back");
+                    return None;
+                }
             }
-        };
-        let bracketed = if header.starts_with('<') {
-            header
-        } else {
-            format!("<{header}>")
-        };
-        MessageIdHeader::try_from(bracketed).ok()
+            tokio::time::sleep(ID_PAUSE).await;
+        }
     }
+}
+
+fn passing(error: &resend_rs::Error) -> bool {
+    match error {
+        resend_rs::Error::Http(error) => !error.is_decode(),
+        resend_rs::Error::RateLimit { .. } => true,
+        resend_rs::Error::Resend { status, .. } => *status == 404 || *status >= 500,
+        _ => false,
+    }
+}
+
+pub fn message_id_header(text: &str) -> Option<MessageIdHeader> {
+    let bracketed = if text.starts_with('<') {
+        text.to_owned()
+    } else {
+        format!("<{text}>")
+    };
+    MessageIdHeader::try_from(bracketed).ok()
 }
 
 fn mailbox(mailbox: &Mailbox) -> String {
@@ -147,9 +183,16 @@ impl Sender for ResendSender {
                 }
                 other => SendError::Backend(BackendError::new(SendFailure::Resend(other))),
             })?;
+        let assigned = tokio::time::timeout(ID_LIMIT, self.assigned(&sent.id)).await;
         Ok(Receipt {
-            message_id: self.assigned(&sent.id).await,
+            message_id: assigned.unwrap_or_else(|_| {
+                tracing::warn!(email = %sent.id, "Resend gave the sent email no Message-ID in time");
+                None
+            }),
             provider_id: sent.id.to_string(),
         })
     }
 }
+
+#[cfg(test)]
+mod tests;

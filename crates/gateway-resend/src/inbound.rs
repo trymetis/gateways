@@ -1,4 +1,5 @@
 use metis_gateway_macros::DebugCustom;
+use std::collections::HashMap;
 use std::str::FromStr;
 use std::sync::Arc;
 use std::time::Duration;
@@ -19,10 +20,11 @@ use metis_gateway_contract::id::{AccountId, IdError};
 use metis_gateway_contract::mail::{Delivery, DeliveryStatus, MailError};
 use reqwest::Client;
 use resend_rs::Resend;
-use resend_rs::events::{EmailBody, EmailEvent, EmailEventType, Event};
 use resend_rs::types::{GetInboundEmailOptions, InboundEmail, ListInboundEmailsOptions};
+use serde::Deserialize;
 use sha2::Sha256;
 
+use crate::send::message_id_header;
 use crate::settings::WebhookSecret;
 
 const WEBHOOK_PATH: &str = "/resend/webhook";
@@ -61,6 +63,71 @@ pub enum VerifyError {
     Stale,
     #[error("no signature matches")]
     Mismatch,
+}
+
+// NOTE: resend-rs refuses an event without `message_id`, which `email.failed` and `email.suppressed` lack.
+#[derive(Debug, Deserialize)]
+#[serde(tag = "type")]
+enum Event {
+    #[serde(rename = "email.received")]
+    Received { data: Arrived },
+    #[serde(rename = "email.sent")]
+    Sent(Report),
+    #[serde(rename = "email.delivered")]
+    Delivered(Report),
+    #[serde(rename = "email.delivery_delayed")]
+    Delayed(Report),
+    #[serde(rename = "email.bounced")]
+    Bounced(Report),
+    #[serde(rename = "email.failed", alias = "email.suppressed")]
+    Failed(Report),
+    #[serde(other)]
+    Other,
+}
+
+#[derive(Debug, Deserialize)]
+struct Arrived {
+    email_id: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct Report {
+    created_at: String,
+    data: Sending,
+}
+
+#[derive(Debug, Deserialize)]
+struct Sending {
+    email_id: String,
+    message_id: Option<String>,
+    #[serde(default)]
+    tags: HashMap<String, String>,
+    bounce: Option<Refusal>,
+    failed: Option<Failure>,
+    suppressed: Option<Refusal>,
+}
+
+#[derive(Debug, Deserialize)]
+struct Refusal {
+    message: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct Failure {
+    reason: String,
+}
+
+impl Event {
+    fn report(self) -> Option<(DeliveryStatus, Report)> {
+        match self {
+            Self::Sent(report) => Some((DeliveryStatus::Sent, report)),
+            Self::Delivered(report) => Some((DeliveryStatus::Delivered, report)),
+            Self::Delayed(report) => Some((DeliveryStatus::Deferred, report)),
+            Self::Bounced(report) => Some((DeliveryStatus::Bounced, report)),
+            Self::Failed(report) => Some((DeliveryStatus::Failed, report)),
+            Self::Received { .. } | Self::Other => None,
+        }
+    }
 }
 
 #[derive(Clone, DebugCustom)]
@@ -135,29 +202,13 @@ fn download(error: reqwest::Error) -> InboundError {
     InboundError::Download(error.without_url())
 }
 
-const fn status(kind: EmailEventType) -> Option<DeliveryStatus> {
-    match kind {
-        EmailEventType::EmailSent => Some(DeliveryStatus::Sent),
-        EmailEventType::EmailDelivered => Some(DeliveryStatus::Delivered),
-        EmailEventType::EmailDeliveryDelayed => Some(DeliveryStatus::Deferred),
-        EmailEventType::EmailBounced => Some(DeliveryStatus::Bounced),
-        EmailEventType::EmailFailed | EmailEventType::EmailSuppressed => {
-            Some(DeliveryStatus::Failed)
-        }
-        _ => None,
-    }
-}
-
-fn detail(data: &EmailBody) -> Option<String> {
-    data.bounce
+fn detail(sending: &Sending) -> Option<String> {
+    sending
+        .bounce
         .as_ref()
-        .map(|bounce| bounce.message.clone())
-        .or_else(|| data.failed.as_ref().map(|failed| failed.reason.clone()))
-        .or_else(|| {
-            data.suppressed
-                .as_ref()
-                .map(|suppressed| suppressed.message.clone())
-        })
+        .or(sending.suppressed.as_ref())
+        .map(|refusal| refusal.message.clone())
+        .or_else(|| sending.failed.as_ref().map(|failed| failed.reason.clone()))
 }
 
 fn recipients(email: &InboundEmail) -> Vec<EmailAddress> {
@@ -197,18 +248,20 @@ impl Inbound {
     }
 
     async fn handle(&self, event: Event) -> Result<(), InboundError> {
-        let Event::EmailEvent(event) = event else {
+        if let Event::Received { data } = event {
+            tracing::debug!(email = data.email_id, "a webhook told of a received email");
+            return self.receive(&data.email_id).await;
+        }
+        let Some((status, report)) = event.report() else {
             tracing::debug!("a webhook carried an event the gateway ignores");
             return Ok(());
         };
-        tracing::debug!(kind = ?event.r#type, email = %event.data.email_id, "a webhook arrived");
-        if matches!(event.r#type, EmailEventType::EmailReceived) {
-            return self.receive(&event.data.email_id).await;
-        }
-        match status(event.r#type) {
-            Some(status) => self.delivery(status, &event).await,
-            None => Ok(()),
-        }
+        tracing::debug!(
+            ?status,
+            email = report.data.email_id,
+            "a webhook told of a sent email"
+        );
+        self.delivery(status, &report).await
     }
 
     async fn unstored(&self, id: &str, email: &InboundEmail) -> Result<bool, InboundError> {
@@ -262,19 +315,15 @@ impl Inbound {
         Ok(())
     }
 
-    async fn delivery(
-        &self,
-        status: DeliveryStatus,
-        event: &EmailEvent,
-    ) -> Result<(), InboundError> {
-        let data = &event.data;
+    async fn delivery(&self, status: DeliveryStatus, report: &Report) -> Result<(), InboundError> {
+        let data = &report.data;
         let Some(tag) = data.tags.get(ACCOUNT_TAG) else {
             tracing::debug!(email = %data.email_id, "a delivery event names no account");
             return Ok(());
         };
         let account = AccountId::try_from(tag.clone())?;
         let mail = self.gateway.mail.as_ref().ok_or(InboundError::NoMail)?;
-        let at = timestamp(&event.created_at).unwrap_or_else(|| self.gateway.platform.now());
+        let at = timestamp(&report.created_at).unwrap_or_else(|| self.gateway.platform.now());
         let delivery = Delivery {
             status,
             detail: detail(data),
@@ -286,6 +335,10 @@ impl Inbound {
         {
             Some(message) => {
                 tracing::info!(account = %account, mail = %message, ?status, "a delivery status was recorded");
+                if let Some(assigned) = data.message_id.as_deref().and_then(message_id_header) {
+                    mail.assign_message_id(&account, &message, &assigned)
+                        .await?;
+                }
             }
             None => {
                 tracing::debug!(email = %data.email_id, ?status, "a delivery event waits for its message to be stored");
@@ -364,3 +417,6 @@ async fn webhook(State(hook): State<Hook>, headers: HeaderMap, body: Bytes) -> S
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

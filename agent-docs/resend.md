@@ -26,7 +26,9 @@ How a gateway is assembled is in [architecture.md](architecture.md), its storage
 - **A webhook is refused unless its Svix signature matches within five minutes**, which the gateway checks itself because the SDK does not. A failure to handle an event answers `500`, so Resend sends it again.
 - **A poll lists received mail at startup and every `RESEND_POLL_SECONDS`, so a missed webhook loses nothing.** A pass ends at the first page holding nothing new, or after ten.
 - **The raw message is downloaded only when an account here lacks it**, so mail for unknown addresses and repeated events cost one small read.
-- **After a send the gateway reads the email back for its Message-ID**, because Resend's docs leave open whether it keeps the one it was given. When that read fails, the Sent copy keeps its own.
+- **Resend replaces the Message-ID, and the Sent copy is stored under the new one**, so replies thread.
+  - The send's answer does not carry it, and a queued email has none, so the gateway reads the email back every `ID_PAUSE` until it does, for `ID_LIMIT` at most. An email Resend suppressed or failed to send never has one.
+  - When that runs out, the Sent copy keeps the gateway's own until a delivery event names Resend's. Without a webhook it keeps its own for good.
 - **The Message-ID is the idempotency key**, so a send repeated within Resend's 24 hours delivers once.
 - **An invitation's calendar part goes as a typed attachment**, because the API has no field for a part beside the text.
 - **A message whose `Authentication-Results` says `dmarc=fail` goes to Spam**, because the SDK's received email carries no verdict of its own.

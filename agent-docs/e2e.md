@@ -56,6 +56,8 @@ The gateways are described in [resend.md](resend.md), [ses.md](ses.md) and [clou
 - **For every gateway it starts, the runner plays GitHub too** (`local/github.rs`, through `HTTPS_PROXY`), because the command has no option for another address. `add` finds the build under test there, and `status` a newer release. Its certificate is made for one run, and only the command trusts it.
 - **The release is version 9.9.9**, so the image it names never stands in for a published one.
 - **Resend's stand-in follows Resend's OpenAPI spec.** It starts with no domain and no webhook, so mail moves only once the command has set both up.
+  - As Resend does, it replaces the Message-ID and answers none while an email is queued, which Resend's docs do not say.
+  - Its `email.failed` event names no Message-ID, as Resend documents.
 - **SES's stand-in reads from Floci what the command set up**, the receipt rule and the topic, and does what Floci does not: publish the DKIM records and wait until they verify the domain, deliver mail, give looped mail SES's Message-ID and report deliveries.
 - **R2's links go through a stand-in to wrangler's own S3 address**, which checks their signature (`local/cloudflare/storage.rs`). The stand-in lists an upload's parts and answers a download's name and type, which wrangler cannot, so no test proves either on R2.
   - That address needs keys in `wrangler.toml`, so the runner writes a copy of the shipped one with them.

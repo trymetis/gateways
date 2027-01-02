@@ -35,6 +35,7 @@ const MESSAGE_ID: &str = "Message-ID";
 const AUTHENTICATION_RESULTS: &str = "Authentication-Results";
 const RECEIVING_HOST: &str = "inbound-smtp.fake-resend.test";
 const MESSAGE_ID_HOST: &str = "fake-resend.test";
+const QUEUED: &str = "queued";
 const DEFAULT_CONTENT_TYPE: &str = "application/octet-stream";
 
 #[derive(Debug, thiserror::Error)]
@@ -217,7 +218,7 @@ fn email_json(email: &SentEmail) -> Value {
     json!({
         "object": "email",
         "id": email.id,
-        "message_id": email.message_id,
+        "message_id": (email.last_event != QUEUED).then_some(&email.message_id),
         "to": email.to,
         "from": email.from,
         "created_at": email.created_at,
@@ -382,16 +383,13 @@ async fn send(
     let cc = many(request.cc);
     let bcc = many(request.bcc);
     let reply_to = many(request.reply_to);
-    let mut custom: Vec<(String, String)> = request.headers.into_iter().collect();
-    let given = custom
-        .iter()
-        .find(|(name, _)| name.eq_ignore_ascii_case(MESSAGE_ID))
-        .map(|(_, value)| value.clone());
-    let message_id = given.unwrap_or_else(|| {
-        let generated = format!("<{}@{MESSAGE_ID_HOST}>", uuid::Uuid::new_v4());
-        custom.push((MESSAGE_ID.to_owned(), generated.clone()));
-        generated
-    });
+    let message_id = format!("<{}@{MESSAGE_ID_HOST}>", uuid::Uuid::new_v4());
+    let mut custom: Vec<(String, String)> = request
+        .headers
+        .into_iter()
+        .filter(|(name, _)| !name.eq_ignore_ascii_case(MESSAGE_ID))
+        .collect();
+    custom.push((MESSAGE_ID.to_owned(), message_id.clone()));
     let files = attachments(request.attachments)?;
     let raw = mime::render(&Outgoing {
         from: &request.from,
@@ -424,7 +422,7 @@ async fn send(
             .collect(),
         headers: custom,
         created_at: Timestamp::now().to_string(),
-        last_event: Outbound::Sent.last_event(),
+        last_event: QUEUED,
     };
     keep(&mut *fake.state.lock().await, email, Bytes::from(raw), key);
     tokio::spawn(fake.clone().loop_back(id.clone()));

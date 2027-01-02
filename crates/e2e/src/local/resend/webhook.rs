@@ -97,7 +97,6 @@ pub fn outbound(kind: Outbound, email: &SentEmail) -> Value {
         "from": email.from,
         "to": email.to,
         "subject": email.subject,
-        "message_id": email.message_id,
         "tags": email.tags,
         "headers": email
             .headers
@@ -105,6 +104,9 @@ pub fn outbound(kind: Outbound, email: &SentEmail) -> Value {
             .map(|(name, value)| json!({ "name": name, "value": value }))
             .collect::<Vec<_>>(),
     });
+    if kind != Outbound::Failed {
+        data["message_id"] = json!(email.message_id);
+    }
     match kind {
         Outbound::Bounced => {
             data["bounce"] = json!({

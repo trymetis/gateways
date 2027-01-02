@@ -296,6 +296,81 @@ async fn a_delivery_event_before_the_sent_copy_reaches_it_once_kept() {
     );
 }
 
+fn answer_to_the_provider() -> Bytes {
+    Bytes::from_static(
+        b"From: Odile Marchetti <odile@lanternworks.net>\r\n\
+To: ana.rivas@quillfeather.org\r\n\
+Date: Tue, 03 Mar 2026 11:30:00 +0000\r\n\
+Message-ID: <answer-4@lanternworks.net>\r\n\
+In-Reply-To: <0100018e-glaze@eu-west-1.amazonses.com>\r\n\
+References: <0100018e-glaze@eu-west-1.amazonses.com>\r\n\
+Subject: Re: Kiln schedule\r\n\
+\r\n\
+Noon suits me.\r\n",
+    )
+}
+
+#[tokio::test]
+async fn a_sent_copy_given_its_message_id_late_joins_the_replies_that_name_it() {
+    let test_store = TestStore::open().await;
+    let mail = mail(&test_store, test_store.blobs.clone());
+    let sent = mail
+        .send(
+            &account(),
+            Bytes::from_static(BUILT),
+            placed(Folder::Sent, None),
+            None,
+        )
+        .await
+        .unwrap()
+        .id
+        .unwrap();
+    let arrived = placed(Folder::Inbox, Some("2026-03-04T12:00:20Z"));
+    let answer = mail
+        .store(&account(), answer_to_the_provider(), arrived, None)
+        .await
+        .unwrap();
+    mail.record_delivery(
+        &account(),
+        "send-7",
+        delivery(DeliveryStatus::Delivered, "2026-03-04T12:00:09Z"),
+    )
+    .await
+    .unwrap();
+    let assigned =
+        MessageIdHeader::try_from("<0100018e-glaze@eu-west-1.amazonses.com>".to_owned()).unwrap();
+    for _ in 0..2 {
+        mail.assign_message_id(&account(), &sent, &assigned)
+            .await
+            .unwrap();
+    }
+    let copy = mail.get(&account(), &sent).await.unwrap();
+    assert_eq!(copy.message_id_header, Some(assigned));
+    assert_eq!(copy.summary.thread, thread_of(&mail, &answer).await);
+    assert_eq!(
+        (copy.summary.folder, copy.summary.read),
+        (Folder::Sent, true)
+    );
+    assert_eq!(
+        status_of(&mail, &sent).await,
+        Some(DeliveryStatus::Delivered)
+    );
+    let raw = mail.raw(&account(), &sent).await.unwrap();
+    assert_eq!(
+        collect(raw.body).await.unwrap(),
+        Bytes::from_static(
+            b"From: Ana Rivas <ana.rivas@quillfeather.org>\r\n\
+To: odile@lanternworks.net\r\n\
+Date: Tue, 03 Mar 2026 09:30:00 +0000\r\n\
+Message-ID: <0100018e-glaze@eu-west-1.amazonses.com>\r\n\
+Subject: Kiln schedule\r\n\
+\r\n\
+Firing starts at noon.\r\n"
+        )
+    );
+    assert_eq!(test_store.files(), 2);
+}
+
 #[tokio::test]
 async fn a_conversation_leaves_out_its_trash_and_spam_except_in_those_folders() {
     let test_store = TestStore::open().await;

@@ -753,6 +753,38 @@ impl Mail for StoredMail {
             .await
     }
 
+    async fn assign_message_id(
+        &self,
+        account: &AccountId,
+        id: &MessageId,
+        assigned: &MessageIdHeader,
+    ) -> Result<(), MailError> {
+        if self.get(account, id).await?.message_id_header.as_ref() == Some(assigned) {
+            return Ok(());
+        }
+        let previous = self.sql.mail().raw(account, id).await?;
+        let (content, _) = self.read(previous.clone()).await?;
+        let built = collect(content).await.map_err(BackendError::new)?;
+        let raw = with_message_id(&built, &parsed(&built)?, assigned);
+        let mail = parsed(&raw)?;
+        let key = self.put(account, &raw).await?;
+        let written = self
+            .sql
+            .mail()
+            .assign_message_id(account, id, &previous, &mail, key.as_str(), size(&raw))
+            .await;
+        match written {
+            Ok(true) => {
+                tracing::info!(account = %account, mail = %id, "a sent message took its provider's Message-ID");
+                self.forget(vec![previous]).await
+            }
+            unwritten => {
+                self.blobs.delete(&[key]).await.map_err(BackendError::new)?;
+                unwritten.map(|_| ())
+            }
+        }
+    }
+
     async fn used(&self, account: &AccountId) -> Result<u64, MailError> {
         self.sql.mail().used(account).await
     }

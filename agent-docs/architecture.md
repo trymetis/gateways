@@ -52,6 +52,7 @@ The `/v2` contract is in [contract.md](contract.md), storage in [db.md](db.md), 
   - A provider that replaces the Message-ID returns its own in the `Receipt`, and the Sent copy is rewritten to it, so replies thread.
   - A stored message with neither a provider's id nor an arrival time is a draft, whichever folder it is in.
 - **`Mail::record_delivery` keeps an event for a message it does not know**, because a delivery event can arrive before the send has been stored.
+- **`Mail::assign_message_id` rewrites a Sent copy whose provider names its Message-ID only later**, and joins it to the replies that already carry that one.
 - **`stores` writes a message's bytes to a fresh blob key and removes the old blob only after the database commits**, so a failed write never leaves a row describing other bytes. When that removal fails, the blob stays until a purge.
 - **`Accounts::sign_in` takes the password, not a hash**, so a gateway can implement it over LDAP or PAM; `LocalAccounts` is the implementation with its own passwords.
 - **Failed sign-ins count against the account**, because `sign_in` gets no client address. An unknown name still costs one hash, so the time taken does not tell whether a name exists.
