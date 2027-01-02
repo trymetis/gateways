@@ -15,7 +15,7 @@ const KILN: [(&str, &str); 2] = [
 
 #[test]
 fn drive_links_are_refused_where_the_files_are_in_a_folder() {
-    let links: Change = "DRIVE_TRANSFER=links".parse().unwrap();
+    let links: Change = "STORAGE_TRANSFER=links".parse().unwrap();
     assert!(matches!(
         container(&KILN).set(&links),
         Err(CliError::Resend(ResendError::NoLinks))
@@ -23,7 +23,7 @@ fn drive_links_are_refused_where_the_files_are_in_a_folder() {
 
     let bucket = [KILN[0], KILN[1], ("S3_BUCKET", "tidepool")];
     let run = container(&bucket).set(&links).unwrap();
-    assert_eq!(run.environment["DRIVE_TRANSFER"], "links");
+    assert_eq!(run.environment["STORAGE_TRANSFER"], "links");
 }
 
 #[test]

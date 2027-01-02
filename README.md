@@ -34,7 +34,7 @@ You need a domain set up in Resend, [rustup](https://rustup.rs), and a C compile
    export GATEWAY_SIGNING_KEYS="$(openssl rand 32 | basenc --base64url | tr -d '=\n')"
    ```
 
-3. Set the rest and start it. It listens on port 8080 and expects HTTPS in front of it, unless its address is on a private network, such as `http://gateway:8080`.
+3. Set the rest and start it. It listens on port 8080, or at the address in `RESEND_LISTEN`, such as `0.0.0.0:9000`. It expects HTTPS in front of it, unless its own address is on a private network, such as `http://gateway:9000`.
 
    ```bash
    export GATEWAY_DOMAIN=example.com GATEWAY_URL=https://gateway.example.com

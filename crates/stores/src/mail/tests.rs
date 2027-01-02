@@ -4,7 +4,7 @@ use metis_gateway_contract::search::parse_search;
 use metis_gateway_db::{Database, Statement};
 
 use super::*;
-use crate::settings::DriveSettings;
+use crate::settings::StorageSettings;
 use crate::test_store::{NOW, TestStore, account, id};
 
 const BUILT: &[u8] = b"From: Ana Rivas <ana.rivas@quillfeather.org>\r\n\
@@ -73,7 +73,7 @@ impl Sender for Post {
 }
 
 fn uploads(blobs: Arc<dyn BlobStore>) -> Uploads {
-    let settings = DriveSettings::from_vars(&std::collections::HashMap::new()).unwrap();
+    let settings = StorageSettings::from_vars(&std::collections::HashMap::new()).unwrap();
     Uploads::new(blobs, &settings, 33_554_432).unwrap()
 }
 

@@ -50,7 +50,7 @@ pub enum SesError {
     #[error("AWS has no region; give it with --region or AWS_REGION")]
     NoRegion,
     #[error(
-        "DRIVE_TRANSFER cannot be relay on AWS, because Lambda receives no part as large as S3 needs"
+        "STORAGE_TRANSFER cannot be relay on AWS, because Lambda receives no part as large as S3 needs"
     )]
     NoRelay,
 }

@@ -10,10 +10,11 @@ const IMAGE: &str = "ghcr.io/trymetis/metis-gateway-resend";
 const PORT: u16 = 8080;
 const DATA: &str = "/data";
 pub const BUCKET: &str = "S3_BUCKET";
-const OWN: [&str; 7] = [
+const OWN: [&str; 8] = [
     "GATEWAY_",
     "MAIL_",
     "DRIVE_",
+    "STORAGE_",
     "DATABASE_",
     "BLOB_",
     "S3_",

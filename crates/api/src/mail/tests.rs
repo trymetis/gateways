@@ -297,7 +297,10 @@ fn a_refused_message_answers_422_with_the_providers_reason() {
         (answer.status.as_u16(), answer.json()),
         (
             422,
-            json!({"error": "The mail provider refused the message: the recipient domain refuses mail."})
+            json!({
+                "error": "The mail provider refused the message: the recipient domain refuses mail.",
+                "code": "refused",
+            })
         )
     );
 }

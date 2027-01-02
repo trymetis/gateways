@@ -62,6 +62,7 @@ use crate::token;
 
 pub const DOMAIN: &str = "quillfeather.org";
 pub const LARGEST_ATTACHMENT: u64 = 4096;
+pub const LARGEST_MESSAGE: u64 = 5606;
 pub const PUBLIC_URL: &str = "https://gw.quillfeather.org";
 pub const ADMIN_KEY: &str = "mgk_kiln-ledger-admin";
 pub const SEED: [u8; 32] = [
@@ -1245,6 +1246,10 @@ impl FakeMail {
 
 #[async_trait]
 impl Mail for FakeMail {
+    fn largest_message(&self) -> u64 {
+        LARGEST_MESSAGE
+    }
+
     async fn list(
         &self,
         account: &AccountId,

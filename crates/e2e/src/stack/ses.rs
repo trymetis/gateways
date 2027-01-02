@@ -125,7 +125,7 @@ async fn changed(cli: &Cli, url: &str) -> Result<(), Failure> {
     )?;
     equal(
         "the answer to relaying files through Lambda",
-        &cli.refused(&["set", "--domain", DOMAIN, "DRIVE_TRANSFER=relay"])
+        &cli.refused(&["set", "--domain", DOMAIN, "STORAGE_TRANSFER=relay"])
             .await?,
         &"setting".to_owned(),
     )

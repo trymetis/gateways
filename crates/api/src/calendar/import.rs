@@ -15,7 +15,7 @@ use super::arrival::{Arrival, is_master, is_news, named};
 use super::ics::{self, Notice};
 use super::invite::{Host, is_own};
 use crate::auth::Account;
-use crate::error::{ApiError, ErrorBody};
+use crate::error::{ApiError, ErrorBody, ErrorCode};
 use crate::extract::{Params, RawBody};
 use crate::gateway::Gateway;
 
@@ -177,6 +177,7 @@ fn organized_by(
         .any(|entry| is_news(&entry.notice, known))
     {
         return Err(ApiError::conflict(
+            ErrorCode::OtherOrganizer,
             "the calendar holds this event from another organizer",
         ));
     }

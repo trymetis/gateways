@@ -353,6 +353,10 @@ impl StoredMail {
 
 #[async_trait]
 impl Mail for StoredMail {
+    fn largest_message(&self) -> u64 {
+        self.sender.largest_message()
+    }
+
     async fn list(
         &self,
         account: &AccountId,

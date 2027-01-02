@@ -45,7 +45,7 @@ pub enum ResendError {
         #[source]
         reason: resend_rs::Error,
     },
-    #[error("DRIVE_TRANSFER is links only where the files are in a bucket, named by S3_BUCKET")]
+    #[error("STORAGE_TRANSFER is links only where the files are in a bucket, named by S3_BUCKET")]
     NoLinks,
     #[error(
         "Resend cannot reach {0}; give its webhook another address with --webhook-url, or let the gateway ask for its mail with --no-webhook"

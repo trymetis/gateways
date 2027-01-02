@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 use crate::auth::Admin;
-use crate::error::{ApiError, ErrorBody};
+use crate::error::{ApiError, ErrorBody, ErrorCode};
 use crate::extract::{JsonBody, RawBody, Segments, parsed};
 use crate::gateway::Gateway;
 use crate::oauth::sign_out_apps;
@@ -366,7 +366,10 @@ pub async fn purge_account(
 ) -> Result<StatusCode, ApiError> {
     let summary = summary(&gateway, &name).await?;
     if !summary.deleted {
-        return Err(ApiError::conflict("only a deleted account can be purged"));
+        return Err(ApiError::conflict(
+            ErrorCode::NotDeleted,
+            "only a deleted account can be purged",
+        ));
     }
     let id = summary.identity.id;
     if let Some(mail) = &gateway.mail {

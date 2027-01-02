@@ -18,7 +18,7 @@ use metis_gateway_contract::upload::{Upload, UploadTarget};
 use metis_gateway_db::Sql;
 
 use super::StoredDrive;
-use crate::settings::DriveSettings;
+use crate::settings::StorageSettings;
 use crate::test_store::{TestStore, account, body, id};
 use crate::uploads::Uploads;
 
@@ -30,8 +30,8 @@ fn limited(test_store: &TestStore, max_bytes: Option<u64>) -> StoredDrive {
     over(test_store.sql.clone(), test_store, max_bytes)
 }
 
-fn settings() -> DriveSettings {
-    DriveSettings::from_vars(&std::collections::HashMap::new()).unwrap()
+fn settings() -> StorageSettings {
+    StorageSettings::from_vars(&std::collections::HashMap::new()).unwrap()
 }
 
 fn over(sql: Sql, test_store: &TestStore, max_bytes: Option<u64>) -> StoredDrive {
@@ -825,7 +825,7 @@ impl BlobStore for Linked {
 async fn parts_sent_by_link_are_found_when_the_upload_is_completed() {
     let test_store = TestStore::open().await;
     let blobs: Arc<dyn BlobStore> = Arc::new(Linked(test_store.blobs.clone()));
-    let small = DriveSettings {
+    let small = StorageSettings {
         part_size: 3,
         ..settings()
     };

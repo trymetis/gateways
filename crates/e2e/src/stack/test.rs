@@ -23,7 +23,7 @@ pub async fn run(
         &folder,
         Command::new(binary)
             .env_clear()
-            .env("DRIVE_TRANSFER", "links")
+            .env("STORAGE_TRANSFER", "links")
             .env(STORAGE_LIMIT, STORAGE_LIMIT_BYTES),
     )?;
     gateway

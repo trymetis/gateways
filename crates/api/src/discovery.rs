@@ -30,6 +30,7 @@ pub async fn health() -> Json<Health> {
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct MailCapabilities {
+    pub max_message_bytes: u64,
     #[schema(value_type = Option<u16>, minimum = 1, required)]
     pub empty_trash_days: Option<NonZeroU16>,
 }
@@ -69,7 +70,7 @@ pub struct Capabilities {
     get,
     path = "/v2/capabilities",
     responses(
-        (status = 200, description = "The domain and what each resource offers, null for one that is not served; emptyTrashDays is null when nothing is deleted by itself", body = Capabilities),
+        (status = 200, description = "The domain and what each resource offers, null for one that is not served; emptyTrashDays is null when nothing is deleted by itself, and maxMessageBytes counts attachments as they are sent, a third larger than their files", body = Capabilities),
         (status = 403, description = "Not a client token", body = ErrorBody),
     ),
     security(("client" = [])),
@@ -83,7 +84,8 @@ pub async fn capabilities(
     Ok(Json(Capabilities {
         domain: gateway.settings.domain.clone(),
         resources: ResourceCapabilities {
-            mail: gateway.serves(Resource::Mail).then_some(MailCapabilities {
+            mail: gateway.mail.as_ref().map(|mail| MailCapabilities {
+                max_message_bytes: mail.largest_message(),
                 empty_trash_days: days.mail,
             }),
             drive: gateway

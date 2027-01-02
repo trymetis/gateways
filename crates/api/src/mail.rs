@@ -742,7 +742,7 @@ async fn attachment_of(
                 .attachments
                 .iter()
                 .find(|candidate| candidate.id == attachment)
-                .ok_or_else(|| ApiError::not_found("no attachment has that id"))?;
+                .ok_or_else(|| ApiError::from(MailError::AttachmentNotFound))?;
             let blob = store.attachment(account, &message, &attachment).await?;
             Ok(Attachment {
                 filename: found

@@ -350,7 +350,7 @@ fn capabilities_answer_a_client_token_with_what_the_gateway_serves() {
             json!({
                 "domain": "quillfeather.org",
                 "resources": {
-                    "mail": { "emptyTrashDays": null },
+                    "mail": { "maxMessageBytes": 5606, "emptyTrashDays": null },
                     "drive": { "emptyTrashDays": 90 },
                     "calendar": {},
                     "contacts": {},
@@ -359,7 +359,7 @@ fn capabilities_answer_a_client_token_with_what_the_gateway_serves() {
             json!({
                 "domain": "quillfeather.org",
                 "resources": {
-                    "mail": { "emptyTrashDays": 45 },
+                    "mail": { "maxMessageBytes": 5606, "emptyTrashDays": 45 },
                     "drive": null,
                     "calendar": {},
                     "contacts": null,
@@ -416,7 +416,10 @@ fn each_route_refuses_the_wrong_kind_of_credential() {
 fn an_error_answers_a_sentence_in_json() {
     let (gateway, _) = gateway();
     let answer = call(&gateway, json_request("GET", "/v2/account", None, None));
-    assert_eq!(answer.json(), json!({"error": "A bearer token is needed."}));
+    assert_eq!(
+        answer.json(),
+        json!({"error": "A bearer token is needed.", "code": "unauthorized"})
+    );
 }
 
 #[test]

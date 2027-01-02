@@ -21,8 +21,8 @@ use metis_gateway_contract::platform::Platform;
 use metis_gateway_db::{Component, MigrateError, Sql};
 use metis_gateway_stores::{
     AsciiSlugger, DriveSettings, LocalAccounts, LogSettings, MailSettings, SharedSettings,
-    SharedSettingsError, StoredCalendar, StoredChanges, StoredContacts, StoredDrive, StoredMail,
-    StoredOAuth, StoredSubscriptions, Uploads, UploadsError,
+    SharedSettingsError, StorageSettings, StoredCalendar, StoredChanges, StoredContacts,
+    StoredDrive, StoredMail, StoredOAuth, StoredSubscriptions, Uploads, UploadsError,
 };
 use tracing::level_filters::LevelFilter;
 
@@ -90,6 +90,7 @@ async fn run(vars: HashMap<String, String>) -> Result<(), StartError> {
     let own = SesSettings::from_vars(&vars)?;
     let mail = MailSettings::from_vars(&vars)?;
     let drive = DriveSettings::from_vars(&vars)?;
+    let storage = StorageSettings::from_vars(&vars)?;
     let policy = shared.policy()?;
     let settings = Settings {
         empty_trash_days: EmptyTrashDays {
@@ -126,7 +127,7 @@ async fn run(vars: HashMap<String, String>) -> Result<(), StartError> {
     sql.ready(&COMPONENTS, platform.now()).await?;
     tracing::info!("the database is ready");
 
-    let uploads = Uploads::new(blobs, &drive, settings.largest_body().min(LARGEST_PART))?;
+    let uploads = Uploads::new(blobs, &storage, settings.largest_body().min(LARGEST_PART))?;
     let gateway = Arc::new(Gateway {
         settings,
         platform: platform.clone(),

@@ -13,7 +13,7 @@ use crate::policy::{
 };
 
 const DEFAULT_PART_SIZE: u64 = 16 * 1024 * 1024;
-const DEFAULT_DRIVE_LINK_LIFETIME: SignedDuration = SignedDuration::from_hours(1);
+const DEFAULT_FILE_LINK_LIFETIME: SignedDuration = SignedDuration::from_hours(1);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum SharedSettingsError {
@@ -57,13 +57,18 @@ pub struct MailSettings {
 #[settings(prefix = "DRIVE_")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DriveSettings {
-    pub transfer: Option<Transfer>,
     pub max_bytes: Option<u64>,
+    pub empty_trash_days: Option<NonZeroU16>,
+}
+
+#[settings(prefix = "STORAGE_")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StorageSettings {
+    pub transfer: Option<Transfer>,
     #[setting(name = "PART_BYTES", default = DEFAULT_PART_SIZE)]
     pub part_size: u64,
-    #[setting(name = "LINK_SECONDS", default = Seconds(DEFAULT_DRIVE_LINK_LIFETIME))]
+    #[setting(name = "LINK_SECONDS", default = Seconds(DEFAULT_FILE_LINK_LIFETIME))]
     pub link_lifetime: Seconds,
-    pub empty_trash_days: Option<NonZeroU16>,
 }
 
 impl SharedSettings {

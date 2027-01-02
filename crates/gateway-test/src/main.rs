@@ -28,8 +28,8 @@ use metis_gateway_db_sqlite::{SqliteDatabase, SqliteError};
 use metis_gateway_hasher_argon2::Argon2Hasher;
 use metis_gateway_stores::{
     AsciiSlugger, DriveSettings, LocalAccounts, LogSettings, MailSettings, SharedSettings,
-    SharedSettingsError, StoredCalendar, StoredChanges, StoredContacts, StoredDrive, StoredMail,
-    StoredOAuth, StoredSubscriptions, Uploads, UploadsError,
+    SharedSettingsError, StorageSettings, StoredCalendar, StoredChanges, StoredContacts,
+    StoredDrive, StoredMail, StoredOAuth, StoredSubscriptions, Uploads, UploadsError,
 };
 use tokio::net::TcpListener;
 use tracing::level_filters::LevelFilter;
@@ -104,9 +104,10 @@ async fn assemble(
     let shared = SharedSettings::from_vars(vars)?;
     let mail = MailSettings::from_vars(vars)?;
     let drive = DriveSettings::from_vars(vars)?;
-    let drive = DriveSettings {
-        transfer: drive.transfer.or(Some(Transfer::Relay)),
-        ..drive
+    let storage = StorageSettings::from_vars(vars)?;
+    let storage = StorageSettings {
+        transfer: storage.transfer.or(Some(Transfer::Relay)),
+        ..storage
     };
     let policy = shared.policy()?;
     let settings = Settings {
@@ -134,7 +135,7 @@ async fn assemble(
     );
     let blobs = Arc::new(linked.clone());
     sql.migrate(&COMPONENTS, platform.now()).await?;
-    let uploads = Uploads::new(blobs, &drive, settings.largest_body())?;
+    let uploads = Uploads::new(blobs, &storage, settings.largest_body())?;
     let gateway = Arc::new(Gateway {
         settings,
         platform: platform.clone(),

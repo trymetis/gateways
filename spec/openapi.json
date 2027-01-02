@@ -2543,7 +2543,7 @@
         "operationId": "capabilities",
         "responses": {
           "200": {
-            "description": "The domain and what each resource offers, null for one that is not served; emptyTrashDays is null when nothing is deleted by itself",
+            "description": "The domain and what each resource offers, null for one that is not served; emptyTrashDays is null when nothing is deleted by itself, and maxMessageBytes counts attachments as they are sent, a third larger than their files",
             "content": {
               "application/json": {
                 "schema": {
@@ -6818,9 +6818,39 @@
       "ErrorBody": {
         "type": "object",
         "required": [
-          "error"
+          "error",
+          "code"
         ],
         "properties": {
+          "code": {
+            "type": "string",
+            "examples": [
+              "invalid",
+              "unauthorized",
+              "forbidden",
+              "not_found",
+              "attachment_not_found",
+              "upload_not_found",
+              "name_taken",
+              "trashed",
+              "not_a_folder",
+              "folder_cycle",
+              "upload_incomplete",
+              "primary_group",
+              "link_exists",
+              "not_invited",
+              "other_organizer",
+              "not_deleted",
+              "precondition_failed",
+              "too_large",
+              "attachment_too_large",
+              "quota_exceeded",
+              "refused",
+              "throttled",
+              "internal",
+              "unavailable"
+            ]
+          },
           "error": {
             "type": "string"
           }
@@ -7502,6 +7532,7 @@
       "MailCapabilities": {
         "type": "object",
         "required": [
+          "maxMessageBytes",
           "emptyTrashDays"
         ],
         "properties": {
@@ -7512,6 +7543,11 @@
             ],
             "format": "int32",
             "minimum": 1
+          },
+          "maxMessageBytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
           }
         }
       },

@@ -193,45 +193,40 @@ fn the_shared_names_are_the_gateway_variables_in_field_order() {
     );
 }
 
-fn drive(pairs: &[(&str, &str)]) -> Result<DriveSettings, SettingError> {
-    DriveSettings::load(
-        pairs
-            .iter()
-            .map(|(name, value)| ((*name).to_owned(), (*value).to_owned())),
-    )
-}
-
 #[test]
-fn an_unset_drive_leaves_the_transfer_to_the_store() {
+fn an_unset_storage_leaves_the_transfer_to_the_store() {
     assert_eq!(
-        drive(&[]).unwrap(),
-        DriveSettings {
+        StorageSettings::from_vars(&vars(&[])).unwrap(),
+        StorageSettings {
             transfer: None,
-            max_bytes: None,
             part_size: 16_777_216,
             link_lifetime: Seconds(SignedDuration::from_secs(3600)),
-            empty_trash_days: None,
         }
     );
 }
 
 #[test]
-fn the_drive_settings_can_be_set() {
+fn the_drive_and_storage_settings_can_be_set() {
+    let vars = vars(&[
+        ("DRIVE_MAX_BYTES", "5368709120"),
+        ("DRIVE_EMPTY_TRASH_DAYS", "90"),
+        ("STORAGE_TRANSFER", "relay"),
+        ("STORAGE_PART_BYTES", "8388608"),
+        ("STORAGE_LINK_SECONDS", "600"),
+    ]);
     assert_eq!(
-        drive(&[
-            ("DRIVE_TRANSFER", "relay"),
-            ("DRIVE_MAX_BYTES", "5368709120"),
-            ("DRIVE_PART_BYTES", "8388608"),
-            ("DRIVE_LINK_SECONDS", "600"),
-            ("DRIVE_EMPTY_TRASH_DAYS", "90"),
-        ])
-        .unwrap(),
+        DriveSettings::from_vars(&vars).unwrap(),
         DriveSettings {
-            transfer: Some(Transfer::Relay),
             max_bytes: Some(5_368_709_120),
+            empty_trash_days: NonZeroU16::new(90),
+        }
+    );
+    assert_eq!(
+        StorageSettings::from_vars(&vars).unwrap(),
+        StorageSettings {
+            transfer: Some(Transfer::Relay),
             part_size: 8_388_608,
             link_lifetime: Seconds(SignedDuration::from_secs(600)),
-            empty_trash_days: NonZeroU16::new(90),
         }
     );
 }

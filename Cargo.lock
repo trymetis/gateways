@@ -3863,6 +3863,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "strum 0.28.0",
  "subtle",
  "thiserror",
  "tower",

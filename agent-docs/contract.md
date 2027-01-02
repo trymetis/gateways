@@ -32,6 +32,7 @@ Every route, with its fields and its credential, is in `spec/openapi.json`; this
 - **An account is `name@domain`, whether or not the gateway serves mail.** The admin creates it, may set its first password, and never changes it afterwards.
 - **Deleting an account is soft**: it cannot sign in, its grants and subscriptions end, and mail for it is dropped, but its data stays and its name stays taken until `purge`. `restore` brings back everything but the dropped mail.
 - **`/v2/capabilities` answers what each of the four resources offers, and `null` for one that is not served.** Mail and the drive name the days after which their trash is deleted, `null` when it is kept.
+  - Mail also names the largest message its provider takes, so an app can warn before sending. Attachments count as sent, a third larger than their files.
 - **Everything but emptying old trash happens when something is used**, so an expired token or link is refused at its next use and its row stays stored.
 
 ### Wire format
@@ -42,7 +43,10 @@ Every route, with its fields and its credential, is in `spec/openapi.json`; this
 - **A list answers `{ items, next }`** with a cursor, and no total, because counting costs a query the list does not need.
 - **Addresses compare in any letter case, the part before the `@` included**, and are answered as they were written.
 - **Text that ends up in a mail header refuses control characters**, so a line break cannot add a header.
-- **An error answers `{ "error" }` with a sentence for a person.** The statuses that need a word:
+- **An error answers `{ "error", "code" }`: a sentence for a person, and a word an app can act on.** The sentence may be reworded and the code never changes.
+  - A status with several causes an app handles differently has a code for each, as `409` for a taken name and for a folder in the trash. Any other status has one code.
+  - The spec lists the codes as examples and not as a closed list, because a new one must not break an app. An app takes one it does not know by its status.
+- **The statuses that need a word:**
 
 | Status | Meaning |
 | --- | --- |
@@ -132,7 +136,7 @@ Every route, with its fields and its credential, is in `spec/openapi.json`; this
 - **A copy is a new entry on the same stored file**, so no bytes move, and it counts once in the quota.
 - **A download or upload is a link the browser uses, or `relay`**, where the app's server moves the bytes with the account's token. The file store decides which.
   - An upload by link is always in parts, a small file in one, because the store ends the links with the upload. A link for a whole file would work until it expires and could replace a completed file.
-  - A relayed part is never larger than the gateway can receive, whatever `DRIVE_PART_BYTES` says.
+  - A relayed part is never larger than the gateway can receive, whatever `STORAGE_PART_BYTES` says.
 - **A download link saves the file under its name and type**, because the store knows neither. Opening it always downloads; an app that shows a file loads the link into its own page.
 - **An upload ends when it is completed or cancelled, or when its folder is trashed or deleted**, and nothing can be sent to it afterwards.
   - Completing it takes no list of parts: the gateway asks the file store which ones came by link, and records the relayed ones itself. A missing part or a wrong size answers `409` and leaves the upload open.

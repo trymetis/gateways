@@ -53,7 +53,7 @@ pub enum SiteError {
     NoWorkersDev,
     #[error("drive links need both R2_ACCESS_KEY and R2_SECRET")]
     HalfLinks,
-    #[error("DRIVE_TRANSFER is links only with R2_ACCESS_KEY and R2_SECRET, given to `add`")]
+    #[error("STORAGE_TRANSFER is links only with R2_ACCESS_KEY and R2_SECRET, given to `add`")]
     NoLinks,
 }
 

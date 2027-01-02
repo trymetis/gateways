@@ -373,6 +373,7 @@ pub enum MailError {
 
 #[async_trait]
 pub trait Mail: Send + Sync {
+    fn largest_message(&self) -> u64;
     async fn list(
         &self,
         account: &AccountId,

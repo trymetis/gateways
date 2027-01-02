@@ -3,7 +3,7 @@ use std::str::FromStr;
 
 use metis_gateway_config::SettingError;
 use metis_gateway_stores::{
-    DriveSettings, LogSettings, MailSettings, SharedSettings, SharedSettingsError,
+    DriveSettings, LogSettings, MailSettings, SharedSettings, SharedSettingsError, StorageSettings,
 };
 
 pub const DOMAIN: &str = "GATEWAY_DOMAIN";
@@ -13,7 +13,7 @@ pub const TOKEN_KEY: &str = "GATEWAY_TOKEN_KEY";
 pub const SIGNING_KEYS: &str = "GATEWAY_SIGNING_KEYS";
 
 const MANAGED: [&str; 5] = [DOMAIN, URL, ADMIN_KEY, TOKEN_KEY, SIGNING_KEYS];
-const TRANSFER: &str = "DRIVE_TRANSFER";
+const TRANSFER: &str = "STORAGE_TRANSFER";
 const LINKS: &str = "links";
 const RELAY: &str = "relay";
 const ANY_KEY: &str = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
@@ -57,6 +57,7 @@ impl FromStr for Change {
             SharedSettings::names(),
             MailSettings::names(),
             DriveSettings::names(),
+            StorageSettings::names(),
         ]
         .concat();
         if !known.contains(&name) {
@@ -95,6 +96,7 @@ impl Change {
         LogSettings::from_vars(&settings)?;
         MailSettings::from_vars(&settings)?;
         DriveSettings::from_vars(&settings)?;
+        StorageSettings::from_vars(&settings)?;
         SharedSettings::from_vars(&settings)?.policy()?;
         Ok(())
     }

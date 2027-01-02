@@ -1,3 +1,6 @@
+use strum::IntoEnumIterator;
+use utoipa::OpenApi;
+
 use super::*;
 use metis_gateway_contract::backend::BackendError;
 use metis_gateway_contract::contacts::ContactsError;
@@ -31,6 +34,53 @@ fn each_store_failure_answers_its_own_status() {
             StatusCode::SERVICE_UNAVAILABLE,
         ]
     );
+}
+
+fn body(error: ApiError) -> serde_json::Value {
+    let bytes = futures_executor::block_on(axum::body::to_bytes(
+        error.into_response().into_body(),
+        usize::MAX,
+    ));
+    serde_json::from_slice(&bytes.unwrap()).unwrap()
+}
+
+#[test]
+fn problems_that_share_a_status_are_told_apart_by_their_code() {
+    let code = |error: DriveError| body(ApiError::from(error))["code"].clone();
+    assert_eq!(
+        [
+            code(DriveError::NameTaken),
+            code(DriveError::Trashed),
+            code(DriveError::NotAFolder),
+            code(DriveError::Cycle),
+            code(DriveError::UploadIncomplete),
+        ],
+        [
+            "name_taken",
+            "trashed",
+            "not_a_folder",
+            "folder_cycle",
+            "upload_incomplete",
+        ]
+    );
+}
+
+#[test]
+fn a_problem_alone_on_its_status_carries_the_statuss_code() {
+    assert_eq!(
+        body(ApiError::invalid("limit", "it is too large")),
+        serde_json::json!({ "error": "Limit: it is too large.", "code": "invalid" })
+    );
+}
+
+#[test]
+fn the_spec_names_every_code() {
+    let spec = serde_json::to_value(crate::ApiDoc::openapi()).unwrap();
+    let named = &spec["components"]["schemas"]["ErrorBody"]["properties"]["code"];
+    let all: Vec<&str> = ErrorCode::iter().map(Into::into).collect();
+    assert_eq!(named["examples"], serde_json::json!(all));
+    assert_eq!(named["type"], "string");
+    assert!(named.get("enum").is_none());
 }
 
 #[test]

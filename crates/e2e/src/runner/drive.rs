@@ -180,10 +180,29 @@ async fn folder(account: &Account, name: &str) -> Result<String, Failure> {
     view::string(&folder, "/id")
 }
 
+async fn taken(account: &Account, name: &str) -> Result<(), Failure> {
+    let refusal: Value = account
+        .api
+        .post(
+            "/v2/drive/folders",
+            &json!({ "name": name, "parent": null }),
+        )
+        .await?
+        .expect(StatusCode::CONFLICT)?
+        .json()?;
+    equal(
+        "the code of a taken name",
+        &refusal["code"],
+        &json!("name_taken"),
+    )
+}
+
 async fn interrupted(context: &Context) -> Result<(), Failure> {
     let ana = &context.world.accounts[0];
     let run = &context.world.run;
-    let shelf = folder(ana, &format!("Shelf plans {run}")).await?;
+    let plans = format!("Shelf plans {run}");
+    let shelf = folder(ana, &plans).await?;
+    taken(ana, &plans).await?;
     let first = started(ana, "shelf.txt", &shelf, CONTENT).await?;
     fill(context, ana, &first, CONTENT).await?;
     uploaded(context, ana, "shelf.txt", &shelf).await?;

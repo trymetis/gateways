@@ -65,8 +65,8 @@ The gateways are described in [resend.md](resend.md), [ses.md](ses.md) and [clou
 ### The test gateway
 
 - **It is a real gateway with a pretend mail provider**, so a client's tests meet the same storage, search and sign-in code as in the others. Mail to other domains goes nowhere.
-- **It relays files unless `DRIVE_TRANSFER` is `links`**, and then answers links to itself under `/storage`, which end with their time and their upload as a bucket's do, and which a page of any site may use. The runner starts it that way.
-- **It starts with no settings and an empty temporary folder**, at `http://localhost:8080` with the admin key `mgk_test`. Every `GATEWAY_*` and `DRIVE_*` variable still applies.
+- **It relays files unless `STORAGE_TRANSFER` is `links`**, and then answers links to itself under `/storage`, which end with their time and their upload as a bucket's do, and which a page of any site may use. The runner starts it that way.
+- **It starts with no settings and an empty temporary folder**, at `http://localhost:8080` with the admin key `mgk_test`. Every `GATEWAY_*`, `DRIVE_*` and `STORAGE_*` variable still applies.
 - **Its control API asks for no key**, so it listens on `127.0.0.1` unless `TEST_LISTEN` says otherwise.
 - **It never depends on `crates/e2e`**, which brings in the AWS SDKs, so both write the control API's JSON.
 

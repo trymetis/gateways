@@ -11,13 +11,13 @@ use metis_gateway_contract::body::Body;
 use metis_gateway_contract::drive::Transfer;
 use metis_gateway_contract::upload::{PresignedPart, UploadTarget};
 
-use crate::settings::DriveSettings;
+use crate::settings::StorageSettings;
 
 #[derive(Debug, thiserror::Error)]
 pub enum UploadsError {
     #[error("an upload of {0} parts is more than a part number can count")]
     PartCount(u64),
-    #[error("DRIVE_TRANSFER is links, but the blob store hands out no links")]
+    #[error("STORAGE_TRANSFER is links, but the blob store hands out no links")]
     NoLinks,
     #[error(
         "files cannot be relayed, because the blob store takes no part under {smallest} bytes and the gateway receives none over {largest}"
@@ -158,7 +158,7 @@ pub struct Uploads {
 impl Uploads {
     pub fn new(
         blobs: Arc<dyn BlobStore>,
-        settings: &DriveSettings,
+        settings: &StorageSettings,
         received: u64,
     ) -> Result<Self, UploadsError> {
         let transfer = transfer(settings.transfer, blobs.can_presign())?;

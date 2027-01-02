@@ -25,8 +25,8 @@ use metis_gateway_db::{Component, MigrateError, Sql};
 use metis_gateway_db_d1::D1;
 use metis_gateway_stores::{
     AsciiSlugger, DriveSettings, LocalAccounts, LogSettings, MailSettings, Policy, SharedSettings,
-    SharedSettingsError, StoredCalendar, StoredChanges, StoredContacts, StoredDrive, StoredMail,
-    StoredOAuth, StoredSubscriptions, Uploads, UploadsError,
+    SharedSettingsError, StorageSettings, StoredCalendar, StoredChanges, StoredContacts,
+    StoredDrive, StoredMail, StoredOAuth, StoredSubscriptions, Uploads, UploadsError,
 };
 use tower_service::Service as _;
 use tracing::level_filters::LevelFilter;
@@ -87,6 +87,7 @@ struct Config {
     settings: Settings,
     policy: Policy,
     drive: DriveSettings,
+    storage: StorageSettings,
     signer: Option<R2Signer>,
 }
 
@@ -96,6 +97,7 @@ fn vars(env: &Env) -> HashMap<String, String> {
         .chain(LogSettings::names())
         .chain(MailSettings::names())
         .chain(DriveSettings::names())
+        .chain(StorageSettings::names())
         .chain(R2Settings::names())
         .filter_map(|name| {
             env.var(name)
@@ -109,6 +111,7 @@ fn read(vars: &HashMap<String, String>) -> Result<Config, StartError> {
     let shared = SharedSettings::from_vars(vars)?;
     let mail = MailSettings::from_vars(vars)?;
     let drive = DriveSettings::from_vars(vars)?;
+    let storage = StorageSettings::from_vars(vars)?;
     let policy = shared.policy()?;
     Ok(Config {
         settings: Settings {
@@ -127,6 +130,7 @@ fn read(vars: &HashMap<String, String>) -> Result<Config, StartError> {
         },
         policy,
         drive,
+        storage,
         signer: R2Settings::from_vars(vars)?.signer()?,
     })
 }
@@ -171,7 +175,7 @@ async fn assemble(env: &Env, context: Lifetime) -> Result<Arc<Gateway>, StartErr
         sql.migrate(&COMPONENTS, platform.now()).await?;
         let _ = MIGRATED.set(());
     }
-    let uploads = Uploads::new(blobs, &config.drive, config.settings.largest_body())?;
+    let uploads = Uploads::new(blobs, &config.storage, config.settings.largest_body())?;
     Ok(Arc::new(Gateway {
         settings: config.settings.clone(),
         platform: platform.clone(),
