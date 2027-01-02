@@ -1,10 +1,10 @@
 use super::*;
 
-fn reported(body: &str) -> Option<(DeliveryStatus, Option<String>, Option<String>)> {
+fn reported(body: &str) -> Option<(DeliveryStatus, Option<String>)> {
     let event = serde_json::from_str::<Event>(body).unwrap();
     event
         .report()
-        .map(|(status, report)| (status, detail(&report.data), report.data.message_id))
+        .map(|(status, report)| (status, detail(&report.data)))
 }
 
 #[test]
@@ -26,8 +26,7 @@ fn a_failed_send_is_reported_though_it_names_no_message_id() {
         reported(body),
         Some((
             DeliveryStatus::Failed,
-            Some("reached_daily_quota".to_owned()),
-            None
+            Some("reached_daily_quota".to_owned())
         ))
     );
 }
@@ -54,14 +53,13 @@ fn a_suppressed_send_is_reported_as_failed_with_resends_reason() {
         reported(body),
         Some((
             DeliveryStatus::Failed,
-            Some("The address is on the suppression list.".to_owned()),
-            None
+            Some("The address is on the suppression list.".to_owned())
         ))
     );
 }
 
 #[test]
-fn a_bounce_is_reported_with_its_reason_and_resends_message_id() {
+fn a_bounce_is_reported_with_its_reason() {
     let body = r#"{
         "type": "email.bounced",
         "created_at": "2026-03-04T12:00:09.126Z",
@@ -82,11 +80,7 @@ fn a_bounce_is_reported_with_its_reason_and_resends_message_id() {
     }"#;
     assert_eq!(
         reported(body),
-        Some((
-            DeliveryStatus::Bounced,
-            Some("No such mailbox.".to_owned()),
-            Some("<0100019c-glaze@email.amazonses.com>".to_owned())
-        ))
+        Some((DeliveryStatus::Bounced, Some("No such mailbox.".to_owned())))
     );
 }
 

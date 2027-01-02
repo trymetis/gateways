@@ -28,7 +28,7 @@ How a gateway is assembled is in [architecture.md](architecture.md), its storage
 - **The raw message is downloaded only when an account here lacks it**, so mail for unknown addresses and repeated events cost one small read.
 - **Resend replaces the Message-ID, and the Sent copy is stored under the new one**, so replies thread.
   - The send's answer does not carry it, and a queued email has none, so the gateway reads the email back every `ID_PAUSE` until it does, for `ID_LIMIT` at most. An email Resend suppressed or failed to send never has one.
-  - When that runs out, the Sent copy keeps the gateway's own until a delivery event names Resend's. Without a webhook it keeps its own for good.
+  - When that runs out, the Sent copy keeps the gateway's own, and a reply to it starts a new conversation.
 - **The Message-ID is the idempotency key**, so a send repeated within Resend's 24 hours delivers once.
 - **An invitation's calendar part goes as a typed attachment**, because the API has no field for a part beside the text.
 - **A message whose `Authentication-Results` says `dmarc=fail` goes to Spam**, because the SDK's received email carries no verdict of its own.

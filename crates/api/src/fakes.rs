@@ -1636,15 +1636,6 @@ impl Mail for FakeMail {
         self.find_by_provider_id(account, provider_id).await
     }
 
-    async fn assign_message_id(
-        &self,
-        _: &AccountId,
-        _: &MessageId,
-        _: &metis_gateway_contract::mail::MessageIdHeader,
-    ) -> Result<(), MailError> {
-        Ok(())
-    }
-
     async fn start_upload(
         &self,
         account: &AccountId,

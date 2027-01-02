@@ -24,7 +24,6 @@ use resend_rs::types::{GetInboundEmailOptions, InboundEmail, ListInboundEmailsOp
 use serde::Deserialize;
 use sha2::Sha256;
 
-use crate::send::message_id_header;
 use crate::settings::WebhookSecret;
 
 const WEBHOOK_PATH: &str = "/resend/webhook";
@@ -99,7 +98,6 @@ struct Report {
 #[derive(Debug, Deserialize)]
 struct Sending {
     email_id: String,
-    message_id: Option<String>,
     #[serde(default)]
     tags: HashMap<String, String>,
     bounce: Option<Refusal>,
@@ -335,10 +333,6 @@ impl Inbound {
         {
             Some(message) => {
                 tracing::info!(account = %account, mail = %message, ?status, "a delivery status was recorded");
-                if let Some(assigned) = data.message_id.as_deref().and_then(message_id_header) {
-                    mail.assign_message_id(&account, &message, &assigned)
-                        .await?;
-                }
             }
             None => {
                 tracing::debug!(email = %data.email_id, ?status, "a delivery event waits for its message to be stored");

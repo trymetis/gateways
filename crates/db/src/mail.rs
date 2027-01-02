@@ -917,45 +917,6 @@ impl SqlMail<'_> {
         self.find_by_provider_id(account, provider_id).await
     }
 
-    pub async fn assign_message_id(
-        &self,
-        account: &AccountId,
-        id: &MessageId,
-        previous_key: &str,
-        mail: &ParsedMail,
-        raw_key: &str,
-        raw_size: u64,
-    ) -> Result<bool, MailError> {
-        let statements = &self.sql.statements().mail;
-        let thread: ThreadId = self
-            .sql
-            .query(
-                statements.raw_key,
-                vec![Value::from(account.as_str()), Value::from(id.as_str())],
-            )
-            .await?
-            .first()
-            .ok_or(MailError::NotFound)?
-            .parsed(1)?;
-        let mut batch = vec![Statement::new(
-            statements.assign_message_id,
-            vec![
-                Value::from(account.as_str()),
-                Value::from(id.as_str()),
-                Value::from(previous_key),
-                Value::from(mail.message_id_header.as_ref().map(MessageIdHeader::as_str)),
-                Value::from(mail.thread_key.as_ref().map(MessageIdHeader::as_str)),
-                Value::from(serde_json::to_string(&mail.header_block).map_err(BackendError::new)?),
-                Value::from(raw_key),
-                Value::from(count(raw_size)?),
-            ],
-        )];
-        batch.extend(self.joined(account, id, mail));
-        batch.push(self.without_markers(account, &[thread.to_string()]));
-        let changed = self.sql.batch(batch).await?;
-        Ok(changed.first().is_some_and(|rows| *rows > 0))
-    }
-
     pub async fn used(&self, account: &AccountId) -> Result<u64, MailError> {
         let rows = self
             .sql

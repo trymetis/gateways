@@ -20,9 +20,7 @@ mod file;
 mod parse;
 
 pub use file::MessageFile;
-pub use parse::{
-    MAX_BODY_CHARS, ParseError, ParsedAttachment, ParsedMail, parse_headers, parse_mail,
-};
+pub use parse::{MAX_BODY_CHARS, ParseError, ParsedAttachment, ParsedMail, parse_mail};
 
 pub const MAX_BATCH_IDS: usize = 1000;
 pub const MAX_IDS_PAGE: usize = 1000;
@@ -518,12 +516,6 @@ pub trait Mail: Send + Sync {
         provider_id: &str,
         delivery: Delivery,
     ) -> Result<Option<MessageId>, MailError>;
-    async fn assign_message_id(
-        &self,
-        account: &AccountId,
-        id: &MessageId,
-        assigned: &MessageIdHeader,
-    ) -> Result<(), MailError>;
     async fn used(&self, account: &AccountId) -> Result<u64, MailError>;
     async fn purge(&self, account: &AccountId) -> Result<(), MailError>;
 }

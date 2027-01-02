@@ -19,7 +19,7 @@ use metis_gateway_blob_r2::{Chunks, R2Blobs, R2Error, R2Signer};
 use metis_gateway_config::SettingError;
 use metis_gateway_contract::address::EmailAddress;
 use metis_gateway_contract::backend::Chain;
-use metis_gateway_contract::mail::parse_headers;
+use metis_gateway_contract::mail::parse_mail;
 use metis_gateway_contract::oauth::TokenHash;
 use metis_gateway_contract::platform::Platform;
 use metis_gateway_db::{Component, MigrateError, Sql};
@@ -48,6 +48,7 @@ const EMAIL: &str = "EMAIL";
 const DMARC_FAILED: &str = "dmarc=fail";
 const AUTHENTICATION_RESULTS: &str = "authentication-results";
 const ROUTING_VERIFIER: &str = "mx.cloudflare.net";
+const HEADERS_END: &[u8] = b"\r\n\r\n";
 const DEFAULT_MAX_BODY_BYTES: usize = 32 * 1024 * 1024;
 const COMPONENTS: [Component; 8] = [
     Component::Accounts,
@@ -207,11 +208,18 @@ async fn assemble(env: &Env, context: Lifetime) -> Result<Arc<Gateway>, StartErr
     }))
 }
 
+fn headers(raw: &[u8]) -> &[u8] {
+    raw.windows(HEADERS_END.len())
+        .position(|window| window == HEADERS_END)
+        .and_then(|end| raw.get(..end + HEADERS_END.len()))
+        .unwrap_or(raw)
+}
+
 fn spam(raw: &[u8]) -> bool {
-    parse_headers(raw)
+    parse_mail(headers(raw))
         .ok()
-        .and_then(|block| {
-            block.headers.into_iter().find(|header| {
+        .and_then(|mail| {
+            mail.header_block.headers.into_iter().find(|header| {
                 header
                     .name
                     .as_str()
@@ -323,3 +331,6 @@ fn tidy(env: Env, context: ScheduleContext) -> SendFuture<impl Future<Output = (
 async fn scheduled(_: ScheduledEvent, env: Env, context: ScheduleContext) {
     tidy(env, context).await;
 }
+
+#[cfg(test)]
+mod tests;

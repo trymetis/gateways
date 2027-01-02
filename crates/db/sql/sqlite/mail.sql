@@ -112,11 +112,6 @@ UPDATE messages SET thread = ?3, thread_key = ?4, folder = ?5, sender = ?6,
     filed_at = CASE WHEN folder = ?5 THEN filed_at ELSE ?34 END
 WHERE account = ?1 AND id = ?2
 
--- name: assign_message_id
-UPDATE messages SET message_id_header = ?4, thread_key = ?5, header_block = ?6,
-    raw_key = ?7, raw_size = ?8
-WHERE account = ?1 AND id = ?2 AND raw_key = ?3
-
 -- name: delete_attachments
 DELETE FROM message_attachments WHERE account = ?1 AND message = ?2
 

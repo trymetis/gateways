@@ -84,7 +84,7 @@ fn passing(error: &resend_rs::Error) -> bool {
     }
 }
 
-pub fn message_id_header(text: &str) -> Option<MessageIdHeader> {
+fn message_id_header(text: &str) -> Option<MessageIdHeader> {
     let bracketed = if text.starts_with('<') {
         text.to_owned()
     } else {

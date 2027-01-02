@@ -119,10 +119,6 @@ fn size(bytes: &Bytes) -> u64 {
     u64::try_from(bytes.len()).unwrap_or(u64::MAX)
 }
 
-fn reparsed(raw: Bytes) -> Result<MessageFile, MailStoreError> {
-    MessageFile::parse(raw).map_err(MailStoreError::Reparse)
-}
-
 #[derive(Clone, DebugCustom)]
 #[debug(name_only)]
 pub struct StoredMail {
@@ -709,46 +705,6 @@ impl Mail for StoredMail {
             .mail()
             .record_delivery(account, provider_id, &delivery)
             .await
-    }
-
-    async fn assign_message_id(
-        &self,
-        account: &AccountId,
-        id: &MessageId,
-        assigned: &MessageIdHeader,
-    ) -> Result<(), MailError> {
-        if self.get(account, id).await?.message_id_header.as_ref() == Some(assigned) {
-            return Ok(());
-        }
-        let previous = self.sql.mail().raw(account, id).await?;
-        let (content, stored) = self.read(previous.clone()).await?;
-        let raw = collect(content, Some(stored))
-            .await
-            .map_err(BackendError::new)?;
-        let file = reparsed(raw)?.with_message_id(assigned);
-        let key = self.put(account, file.raw()).await?;
-        let written = self
-            .sql
-            .mail()
-            .assign_message_id(
-                account,
-                id,
-                &previous,
-                file.mail(),
-                key.as_str(),
-                size(file.raw()),
-            )
-            .await;
-        match written {
-            Ok(true) => {
-                tracing::info!(account = %account, mail = %id, "a sent message took its provider's Message-ID");
-                self.forget(vec![previous]).await
-            }
-            unwritten => {
-                self.blobs.delete(&[key]).await.map_err(BackendError::new)?;
-                unwritten.map(|_| ())
-            }
-        }
     }
 
     async fn used(&self, account: &AccountId) -> Result<u64, MailError> {
