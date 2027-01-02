@@ -17,6 +17,7 @@ const RECIPE_TYPE: &str = "application/octet-stream";
 const OUTSIDE: &str = "odile@lanternworks.test";
 const TIME_ZONE: &str = "UTC";
 const UPLOADS: &str = "/v2/mail/uploads";
+const APP_LEAVES_AFTER: std::time::Duration = std::time::Duration::from_millis(300);
 
 fn subject(context: &Context, topic: &str) -> String {
     format!("{topic} {}", context.world.run)
@@ -148,6 +149,17 @@ async fn sent_and_received(context: &Context) -> Result<(), Failure> {
         "the Subject header is answered",
         headers.to_string().contains(&topic),
     )
+}
+
+async fn finishes_without_its_app(context: &Context) -> Result<(), Failure> {
+    let (ana, bo) = (&context.world.accounts[0], &context.world.accounts[1]);
+    let topic = subject(context, "Kiln repair");
+    let mail =
+        json!({ "to": [mailbox(bo, "Bo Tanaka")], "subject": topic, "text": "New elements." });
+    let _ = tokio::time::timeout(APP_LEAVES_AFTER, send(ana, &mail)).await;
+    context.message(&bo.api, "inbox", &topic).await?;
+    context.message(&ana.api, "sent", &topic).await?;
+    Ok(())
 }
 
 async fn replies_thread(context: &Context) -> Result<(), Failure> {
@@ -1078,6 +1090,10 @@ pub async fn run(context: &Context, report: &mut Report) {
     report.record(
         "mail: a send reaches its recipient",
         sent_and_received(context).await,
+    );
+    report.record(
+        "mail: a send is finished though its app has gone",
+        finishes_without_its_app(context).await,
     );
     report.record(
         "mail: a reply joins the thread",

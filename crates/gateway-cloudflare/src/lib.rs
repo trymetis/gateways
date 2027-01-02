@@ -10,6 +10,7 @@ use std::sync::{Arc, OnceLock};
 use axum::body::Body;
 use axum::http::header::CONTENT_LENGTH;
 use bytes::Bytes;
+use futures_channel::oneshot;
 use metis_gateway_api::{
     EmptyTrashDays, Gateway, Incoming, Settings, SettingsError, SigningKeys, TokenKey, Verdict,
     build_router, ingest, sweep,
@@ -268,8 +269,16 @@ async fn fetch(
     let gateway = assemble(&env, Lifetime::Event(context))
         .await
         .map_err(|error| unstarted(&error))?;
-    let Ok(response) = build_router(gateway).call(carried(&request)?).await;
-    Ok(response)
+    let request = carried(&request)?;
+    let platform = gateway.platform.clone();
+    let (answer, answered) = oneshot::channel();
+    platform.defer(Box::pin(SendFuture::new(async move {
+        let Ok(response) = build_router(gateway).call(request).await;
+        let _ = answer.send(response);
+    })));
+    answered
+        .await
+        .map_err(|error| worker::Error::RustError(error.to_string()))
 }
 
 fn receive(

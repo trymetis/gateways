@@ -30,6 +30,7 @@ How a gateway is assembled is in [architecture.md](architecture.md), its storage
   - Function URLs stream only outside a VPC, so a function inside one, for RDS or EFS, gives streaming up.
 - **Deferred work is finished before the function returns**, because Lambda freezes it once it answers.
 - **Migrations run during init, before the first event.** Functions starting together are safe ([db.md](db.md)).
+- **A request is finished though its caller has gone**, because Lambda does not stop a function when the caller's connection breaks.
 - **SES replaces the Message-ID, and the Sent copy is stored under the new one**, so replies thread. Its host differs in us-east-1.
 - **`FromEmailAddress` is the bare address**, so an IAM policy on `ses:FromAddress` matches it.
 - **`SES_INBOUND_BUCKET` defaults to `S3_BUCKET`, and is required under `blob-local`**, because SES writes mail only to S3. The receipt rule's prefix equals `SES_INBOUND_PREFIX`.

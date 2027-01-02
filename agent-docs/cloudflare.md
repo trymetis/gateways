@@ -22,6 +22,7 @@ How a gateway is assembled and the Worker's `Send` rule are in [architecture.md]
 ## Rules
 
 - **Data is in D1 and files in R2.** `db-libsql` does not build for wasm, and `db-postgres` needs tokio.
+- **A request is answered from the event's `wait_until`**, because Cloudflare may cancel the work of a caller that has gone. It gets 30 seconds more, so a send is still stored in Sent.
 - **Request bodies and stored files are read through `Chunks`** (`crates/blob-r2/src/chunks.rs`), a mebibyte at a time, and written to R2 in pieces of that size. The `worker` crate's own streams read 4 KiB at a time.
 - **A Worker has 128 MB for everything it runs**, so a send frees its attachments once the message is built, and the message is changed in place.
 - **Drive links need all four `R2_*` settings**, because the binding can neither sign a link nor list the parts sent by one. With none the drive relays, and a partial set refuses to start.

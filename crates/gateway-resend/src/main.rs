@@ -1,5 +1,6 @@
 mod blobs;
 mod database;
+mod finish;
 mod inbound;
 mod platform;
 mod send;
@@ -10,6 +11,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
 
+use axum::middleware::from_fn;
 use metis_gateway_api::{
     EmptyTrashDays, Gateway, Settings, SettingsError, SigningKeys, TokenKey, build_router, sweep,
 };
@@ -194,6 +196,7 @@ async fn run(vars: HashMap<String, String>) -> Result<(), StartError> {
         tracing::info!("no webhook secret is set, so mail arrives by the poll alone");
         router
     };
+    let router = router.layer(from_fn(finish::finish));
     let listener = TcpListener::bind(own.listen)
         .await
         .map_err(StartError::Listen)?;
