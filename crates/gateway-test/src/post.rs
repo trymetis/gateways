@@ -9,7 +9,7 @@ use metis_gateway_contract::address::{EmailAddress, Mailbox};
 use metis_gateway_contract::backend::{BackendError, Chain};
 use metis_gateway_contract::id::AccountId;
 use metis_gateway_contract::mail::{
-    Delivery, DeliveryStatus, MailError, MessageIdHeader, ParseError, ParsedMail, parse_mail,
+    Delivery, DeliveryStatus, MailError, MessageFile, MessageIdHeader, ParsedMail,
 };
 use metis_gateway_stores::{Receipt, SendError, Sender, without_blind_copies};
 use serde::Serialize;
@@ -19,8 +19,6 @@ const LARGEST_MESSAGE: u64 = 40_000_000;
 
 #[derive(Debug, thiserror::Error)]
 enum SendFailure {
-    #[error("the message cannot be read")]
-    Unparsed(#[source] ParseError),
     #[error("the gateway is stopping")]
     Stopping,
 }
@@ -216,9 +214,8 @@ impl Sender for Post {
         LARGEST_MESSAGE
     }
 
-    async fn send(&self, account: &AccountId, raw: &Bytes) -> Result<Receipt, SendError> {
-        let mail =
-            parse_mail(raw).map_err(|error| BackendError::new(SendFailure::Unparsed(error)))?;
+    async fn send(&self, account: &AccountId, file: &MessageFile) -> Result<Receipt, SendError> {
+        let mail = file.mail();
         let id = {
             let mut kept = self.kept();
             let id = format!("sent-{}", kept.sent.len() + 1);
@@ -232,7 +229,7 @@ impl Sender for Post {
                     cc: addresses(&mail.body.cc),
                     bcc: addresses(&mail.body.bcc),
                     subject: mail.head.subject.as_str().to_owned(),
-                    attachments: attachments(&mail),
+                    attachments: attachments(mail),
                 },
             ));
             id
@@ -245,7 +242,7 @@ impl Sender for Post {
             .send(Parcel {
                 account: account.clone(),
                 id: id.clone(),
-                raw: Bytes::from(without_blind_copies(raw, &mail)),
+                raw: Bytes::from(without_blind_copies(file)),
                 recipients,
             })
             .map_err(|_| BackendError::new(SendFailure::Stopping))?;

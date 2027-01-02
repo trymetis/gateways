@@ -6,7 +6,7 @@ use metis_gateway_contract::address::EmailAddress;
 use metis_gateway_contract::backend::Chain;
 use metis_gateway_contract::id::{AccountId, MessageId};
 use metis_gateway_contract::mail::{
-    Folder, Mail, MailError, MessageIdHeader, Placement, parse_mail,
+    Folder, Mail, MailError, MessageFile, MessageIdHeader, Placement,
 };
 
 use super::created;
@@ -34,7 +34,7 @@ pub struct Incoming {
 pub struct IngestReport {
     pub stored: Vec<(AccountId, MessageId)>,
     pub duplicates: Vec<AccountId>,
-    pub unparsed: Vec<(AccountId, Option<MessageId>)>,
+    pub unparsed: Vec<AccountId>,
     pub dropped: Vec<EmailAddress>,
 }
 
@@ -116,10 +116,11 @@ pub async fn ingest(
     incoming: Incoming,
 ) -> Result<IngestReport, IngestError> {
     let store = gateway.mail.as_ref().ok_or(IngestError::NotServed)?;
-    let parsed = parse_mail(&incoming.raw).ok();
-    let header = parsed
+    let file = MessageFile::parse(incoming.raw);
+    let header = file
         .as_ref()
-        .and_then(|parsed| parsed.message_id_header.clone());
+        .ok()
+        .and_then(|file| file.mail().message_id_header.clone());
     let folder = match incoming.verdict {
         Verdict::Clean => Folder::Inbox,
         Verdict::Spam => Folder::Spam,
@@ -162,8 +163,17 @@ pub async fn ingest(
             report.duplicates.push(account);
             continue;
         }
-        if let Some(parsed) = parsed.as_ref().filter(|_| folder == Folder::Inbox)
-            && let Err(error) = calendar::receive(gateway, &account, parsed).await
+        let file = match &file {
+            Ok(file) => file,
+            Err(reason) => {
+                tracing::warn!(account = %account, reason = %Chain(reason), "a received email could not be parsed");
+                metrics::arrival("unparsed");
+                report.unparsed.push(account);
+                continue;
+            }
+        };
+        if folder == Folder::Inbox
+            && let Err(error) = calendar::receive(gateway, &account, file.mail()).await
         {
             tracing::error!(account = %account, ?error, "a calendar file that arrived could not be used");
         }
@@ -175,28 +185,13 @@ pub async fn ingest(
             received_at: Some(now),
             delivered_to: addresses,
         };
-        match store
-            .store(
-                &account,
-                incoming.raw.clone(),
-                placement,
-                incoming.provider_id.as_deref(),
-            )
-            .await
-        {
-            Ok(id) => {
-                tracing::info!(account = %account, mail = %id, ?folder, "a received email was stored");
-                notify::record(gateway, &account, vec![created(id.clone(), folder, now)]).await?;
-                metrics::arrival("stored");
-                report.stored.push((account, id));
-            }
-            Err(MailError::Unparsed { id, reason }) => {
-                tracing::warn!(account = %account, mail = ?id, reason = %Chain(&reason), "a received email could not be parsed");
-                metrics::arrival("unparsed");
-                report.unparsed.push((account, id));
-            }
-            Err(error) => return Err(error.into()),
-        }
+        let id = store
+            .store(&account, file, placement, incoming.provider_id.as_deref())
+            .await?;
+        tracing::info!(account = %account, mail = %id, ?folder, "a received email was stored");
+        notify::record(gateway, &account, vec![created(id.clone(), folder, now)]).await?;
+        metrics::arrival("stored");
+        report.stored.push((account, id));
     }
     Ok(report)
 }

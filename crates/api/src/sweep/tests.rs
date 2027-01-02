@@ -2,7 +2,7 @@ use bytes::Bytes;
 use futures_executor::block_on;
 use jiff::SignedDuration;
 use metis_gateway_contract::drive::Drive;
-use metis_gateway_contract::mail::{Folder, NewAttachmentUpload, Placement};
+use metis_gateway_contract::mail::{Folder, MessageFile, NewAttachmentUpload, Placement};
 use metis_gateway_contract::page::Limit;
 
 use super::*;
@@ -29,8 +29,8 @@ fn put(fakes: &Fakes, account: &AccountId, folder: Folder, received_at: &str) {
         received_at: Some(at(received_at)),
         delivered_to: Vec::new(),
     };
-    let raw = Bytes::from_static(RAW);
-    block_on(fakes.mail.store(account, raw, placement, None)).unwrap();
+    let file = MessageFile::parse(Bytes::from_static(RAW)).unwrap();
+    block_on(fakes.mail.store(account, &file, placement, None)).unwrap();
 }
 
 fn fill(fakes: &Fakes, account: &AccountId) {

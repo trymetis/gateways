@@ -1,11 +1,10 @@
 use metis_gateway_macros::DebugCustom;
-use std::pin::Pin;
-use std::task::{Context, Poll};
+use std::future::ready;
 use std::time::Duration;
 
 use async_trait::async_trait;
 use bytes::Bytes;
-use futures_util::{Stream, StreamExt};
+use futures_util::{StreamExt, TryStreamExt, stream};
 use jiff::Timestamp;
 use metis_gateway_blob::{
     BlobError, BlobKey, BlobStore, CompletedPart, Limits, PartsId, Saved, SentPart, Stored,
@@ -17,12 +16,17 @@ use rusty_s3::actions::{ListParts, ListPartsResponse};
 use rusty_s3::{Credentials, S3Action, UrlStyle};
 use url::Url;
 use worker::send::{SendFuture, SendWrapper};
-use worker::{Bucket, ByteStream, Data, Fetch, FixedLengthStream, UploadedPart};
+use worker::{Bucket, Data, Fetch, FixedLengthStream, ResponseBody, UploadedPart};
+
+mod chunks;
+
+pub use chunks::Chunks;
 
 const DELETE_BATCH: usize = 1000;
 const NO_SUCH_UPLOAD: &str = "(10024)";
 const SIGNED_FOR: Duration = Duration::from_mins(5);
 const MIB: u64 = 1024 * 1024;
+const PIECE_BYTES: usize = 1024 * 1024;
 
 #[derive(Debug, thiserror::Error)]
 pub enum R2Error {
@@ -94,8 +98,19 @@ impl From<R2Error> for BlobError {
 }
 
 fn data(body: Body, size: u64) -> Data {
-    let chunks = body.map(|chunk| {
-        chunk
+    let pieces = body.flat_map(|chunk| match chunk {
+        Ok(bytes) => {
+            let starts = (0..bytes.len()).step_by(PIECE_BYTES);
+            stream::iter(starts.map(move |start| {
+                let end = bytes.len().min(start + PIECE_BYTES);
+                Ok(bytes.slice(start..end))
+            }))
+            .left_stream()
+        }
+        Err(error) => stream::once(ready(Err(error))).right_stream(),
+    });
+    let chunks = pieces.map(|piece| {
+        piece
             .map(|bytes| bytes.to_vec())
             .map_err(|error| worker::Error::RustError(Chain(&error).to_string()))
     });
@@ -115,22 +130,6 @@ fn listed(url: Url) -> SendFuture<impl Future<Output = Result<ListPartsResponse,
             .map_err(|error| R2Error::Parts(BackendError::new(error)))?;
         Ok(page)
     })
-}
-
-struct R2Stream(SendWrapper<Pin<Box<ByteStream>>>);
-
-impl Stream for R2Stream {
-    type Item = Result<Bytes, BodyError>;
-
-    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
-        self.0.0.as_mut().poll_next(cx).map(|item| {
-            item.map(|chunk| {
-                chunk
-                    .map(Bytes::from)
-                    .map_err(|error| BodyError::new(error.to_string()))
-            })
-        })
-    }
 }
 
 #[async_trait]
@@ -172,12 +171,15 @@ impl BlobStore for R2Blobs {
                 .map_err(R2Error::from)?
                 .ok_or(BlobError::NotFound)?;
             let size = object.size();
-            let stream = object
-                .body()
-                .ok_or(BlobError::NotFound)?
-                .stream()
-                .map_err(R2Error::from)?;
-            let body: Body = Box::pin(R2Stream(SendWrapper(Box::pin(stream))));
+            let content = object.body().ok_or(BlobError::NotFound)?;
+            let body: Body = match content.response_body().map_err(R2Error::from)? {
+                ResponseBody::Stream(stream) => {
+                    let chunks = Chunks::of(&stream, Some(size)).map_err(R2Error::from)?;
+                    Box::pin(chunks.map_err(|error| BodyError::new(error.to_string())))
+                }
+                ResponseBody::Body(bytes) => Box::pin(stream::once(ready(Ok(Bytes::from(bytes))))),
+                ResponseBody::Empty => Box::pin(stream::empty()),
+            };
             Ok(Stored { body, size })
         })
         .await;

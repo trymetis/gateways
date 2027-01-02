@@ -103,6 +103,13 @@ pub fn parse_mail(raw: &[u8]) -> Result<ParsedMail, ParseError> {
     })
 }
 
+pub fn parse_headers(raw: &[u8]) -> Result<HeaderBlock, ParseError> {
+    MessageParser::default()
+        .parse_headers(raw)
+        .map(|message| header_block(&message))
+        .ok_or(ParseError::NotMessage)
+}
+
 fn header_block(message: &Message<'_>) -> HeaderBlock {
     let root = message.root_part();
     let mut block = HeaderBlock {

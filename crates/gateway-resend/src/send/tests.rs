@@ -3,6 +3,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use axum::Router;
 use axum::http::StatusCode;
 use axum::routing::{get, post};
+use bytes::Bytes;
 use resend_rs::ConfigBuilder;
 
 use super::*;
@@ -31,10 +32,8 @@ async fn sent(answers: &'static [(u16, &'static str)]) -> (Option<String>, usize
     let config = ConfigBuilder::new("re_kiln_key").base_url(url.parse().unwrap());
     let sender = ResendSender::new(Arc::new(Resend::with_config(config.build())));
     let account = AccountId::try_from("account-ana".to_owned()).unwrap();
-    let receipt = sender
-        .send(&account, &Bytes::from_static(BUILT))
-        .await
-        .unwrap();
+    let file = MessageFile::parse(Bytes::from_static(BUILT)).unwrap();
+    let receipt = sender.send(&account, &file).await.unwrap();
     assert_eq!(receipt.provider_id, "send-7");
     let header = receipt.message_id.map(|header| header.as_str().to_owned());
     (header, reads.load(Ordering::SeqCst))

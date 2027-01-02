@@ -123,7 +123,7 @@ pub fn compose(outgoing: &Outgoing) -> Result<Bytes, ComposeError> {
         builder = builder.attachment(
             attachment.media_type.as_str().to_owned(),
             attachment.filename.as_str().to_owned(),
-            attachment.bytes.to_vec(),
+            attachment.bytes.as_ref(),
         );
     }
     Ok(Bytes::from(builder.write_to_vec()?))

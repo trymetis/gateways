@@ -8,17 +8,18 @@ use std::str::FromStr;
 use std::sync::{Arc, OnceLock};
 
 use axum::body::Body;
+use axum::http::header::CONTENT_LENGTH;
 use bytes::Bytes;
 use metis_gateway_api::{
     EmptyTrashDays, Gateway, Incoming, Settings, SettingsError, SigningKeys, TokenKey, Verdict,
     build_router, ingest, sweep,
 };
 use metis_gateway_blob::BlobStore;
-use metis_gateway_blob_r2::{R2Blobs, R2Error, R2Signer};
+use metis_gateway_blob_r2::{Chunks, R2Blobs, R2Error, R2Signer};
 use metis_gateway_config::SettingError;
 use metis_gateway_contract::address::EmailAddress;
 use metis_gateway_contract::backend::Chain;
-use metis_gateway_contract::mail::parse_mail;
+use metis_gateway_contract::mail::parse_headers;
 use metis_gateway_contract::oauth::TokenHash;
 use metis_gateway_contract::platform::Platform;
 use metis_gateway_db::{Component, MigrateError, Sql};
@@ -32,7 +33,7 @@ use tower_service::Service as _;
 use tracing::level_filters::LevelFilter;
 use worker::send::{SendFuture, SendWrapper};
 use worker::{
-    Context, Env, ForwardableEmailMessage, HttpRequest, ScheduleContext, ScheduledEvent, event,
+    Context, Env, ForwardableEmailMessage, Request, ScheduleContext, ScheduledEvent, event,
 };
 
 use crate::console::Console;
@@ -207,10 +208,10 @@ async fn assemble(env: &Env, context: Lifetime) -> Result<Arc<Gateway>, StartErr
 }
 
 fn spam(raw: &[u8]) -> bool {
-    parse_mail(raw)
+    parse_headers(raw)
         .ok()
-        .and_then(|mail| {
-            mail.header_block.headers.into_iter().find(|header| {
+        .and_then(|block| {
+            block.headers.into_iter().find(|header| {
                 header
                     .name
                     .as_str()
@@ -232,16 +233,34 @@ fn unstarted(error: &StartError) -> worker::Error {
     failure(error)
 }
 
+fn carried(request: &Request) -> worker::Result<axum::http::Request<Body>> {
+    let size = request
+        .headers()
+        .get(CONTENT_LENGTH.as_str())?
+        .and_then(|length| length.parse().ok());
+    let body = match request.inner().body() {
+        Some(stream) => Body::from_stream(Chunks::of(&stream, size)?),
+        None => Body::empty(),
+    };
+    let mut carried = axum::http::Request::builder()
+        .method(request.method().as_ref())
+        .uri(request.inner().url());
+    for (name, value) in request.headers() {
+        carried = carried.header(name, value);
+    }
+    Ok(carried.body(body)?)
+}
+
 #[event(fetch)]
 async fn fetch(
-    request: HttpRequest,
+    request: Request,
     env: Env,
     context: Context,
 ) -> worker::Result<axum::http::Response<Body>> {
     let gateway = assemble(&env, Lifetime::Event(context))
         .await
         .map_err(|error| unstarted(&error))?;
-    let Ok(response) = build_router(gateway).call(request).await;
+    let Ok(response) = build_router(gateway).call(carried(&request)?).await;
     Ok(response)
 }
 

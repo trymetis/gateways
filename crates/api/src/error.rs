@@ -287,7 +287,7 @@ impl From<MailError> for ApiError {
                 Self::too_large(error).because(ErrorCode::AttachmentTooLarge)
             }
             MailError::Rejected(_) => Self::refused(error),
-            MailError::Unparsed { .. } | MailError::PartSize { .. } => Self::bad_request(error),
+            MailError::PartSize { .. } => Self::bad_request(error),
             MailError::Backend(_) => Self::unavailable(&error),
         }
     }

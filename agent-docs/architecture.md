@@ -7,7 +7,7 @@ The `/v2` contract is in [contract.md](contract.md), storage in [db.md](db.md), 
 
 | Crate | Holds |
 | --- | --- |
-| `crates/contract` | the traits a gateway is built from, the types they take and return, `parse_mail` and `parse_search` |
+| `crates/contract` | the traits a gateway is built from, the types they take and return, `MessageFile`, `parse_mail` and `parse_search` |
 | `crates/api` | everything HTTP: `Gateway`, `build_router`, OAuth, pages, subscriptions, `ingest` for arriving mail, and `ApiDoc` |
 | `crates/stores` | the `contract` traits over `db` and a `BlobStore`, and the settings every gateway shares |
 | `crates/db`, `crates/db-*` | the `Database` trait and all SQL, and one driver a crate ([db.md](db.md)) |
@@ -51,6 +51,8 @@ The `/v2` contract is in [contract.md](contract.md), storage in [db.md](db.md), 
   - The message carries Bcc: the `Sender` delivers to those addresses without the header, and the Sent copy keeps it.
   - A provider that replaces the Message-ID returns its own in the `Receipt`, and the Sent copy is rewritten to it, so replies thread.
   - A stored message with neither a provider's id nor an arrival time is a draft, whichever folder it is in.
+- **A message is read once, as a `MessageFile`**, which holds its bytes and what was read from them, because each `parse_mail` decodes every attachment.
+  - `MessageFile::with_message_id` changes both alike, so a Sent copy is not read again for its provider's Message-ID.
 - **`Mail::record_delivery` keeps an event for a message it does not know**, because a delivery event can arrive before the send has been stored.
 - **`Mail::assign_message_id` rewrites a Sent copy whose provider names its Message-ID only later**, and joins it to the replies that already carry that one.
 - **`stores` writes a message's bytes to a fresh blob key and removes the old blob only after the database commits**, so a failed write never leaves a row describing other bytes. When that removal fails, the blob stays until a purge.

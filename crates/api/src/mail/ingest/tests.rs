@@ -136,10 +136,7 @@ fn a_message_that_does_not_parse_is_reported_and_not_announced() {
         },
     ))
     .unwrap();
-    assert_eq!(
-        (report.unparsed, fakes.changes.all().len()),
-        (vec![(ana, None)], 0)
-    );
+    assert_eq!((report.unparsed, fakes.changes.all().len()), (vec![ana], 0));
 }
 
 #[test]

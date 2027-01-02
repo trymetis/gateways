@@ -3,10 +3,9 @@ use aws_sdk_sesv2::Client;
 use aws_sdk_sesv2::error::BuildError;
 use aws_sdk_sesv2::primitives::Blob;
 use aws_sdk_sesv2::types::{Destination, EmailContent, MessageTag, RawMessage};
-use bytes::Bytes;
 use metis_gateway_contract::backend::BackendError;
 use metis_gateway_contract::id::AccountId;
-use metis_gateway_contract::mail::{MessageIdHeader, ParseError, ParsedMail, parse_mail};
+use metis_gateway_contract::mail::{MessageFile, MessageIdHeader, ParsedMail};
 use metis_gateway_stores::{Receipt, SendError, Sender, without_blind_copies};
 
 const LARGEST_MESSAGE: u64 = 40_000_000;
@@ -15,8 +14,6 @@ const FIRST_REGION: &str = "us-east-1";
 
 #[derive(Debug, thiserror::Error)]
 pub enum SendFailure {
-    #[error("the message cannot be read")]
-    Unparsed(#[source] ParseError),
     #[error("the SES request cannot be built")]
     Request(#[source] BuildError),
     #[error("SES cannot send the message")]
@@ -71,10 +68,10 @@ impl Sender for SesSender {
         LARGEST_MESSAGE
     }
 
-    async fn send(&self, account: &AccountId, raw: &Bytes) -> Result<Receipt, SendError> {
-        let mail = parse_mail(raw).map_err(|error| backend(SendFailure::Unparsed(error)))?;
+    async fn send(&self, account: &AccountId, file: &MessageFile) -> Result<Receipt, SendError> {
+        let mail = file.mail();
         let message = RawMessage::builder()
-            .data(Blob::new(without_blind_copies(raw, &mail)))
+            .data(Blob::new(without_blind_copies(file)))
             .build()
             .map_err(|error| backend(SendFailure::Request(error)))?;
         let tag = MessageTag::builder()
@@ -88,7 +85,7 @@ impl Sender for SesSender {
             .content(EmailContent::builder().raw(message).build())
             .destination(
                 Destination::builder()
-                    .set_to_addresses(Some(recipients(&mail)))
+                    .set_to_addresses(Some(recipients(mail)))
                     .build(),
             )
             .from_email_address(mail.head.from.address.as_str())

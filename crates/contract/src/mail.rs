@@ -1,7 +1,6 @@
 use std::ops::Range;
 
 use async_trait::async_trait;
-use bytes::Bytes;
 use jiff::Timestamp;
 use jiff::civil::Date;
 use serde::{Deserialize, Serialize};
@@ -17,9 +16,13 @@ use crate::page::{Cursor, Limit, Page};
 use crate::search::{SearchQuery, SearchText, search_rules};
 use crate::upload::Upload;
 
+mod file;
 mod parse;
 
-pub use parse::{MAX_BODY_CHARS, ParseError, ParsedAttachment, ParsedMail, parse_mail};
+pub use file::MessageFile;
+pub use parse::{
+    MAX_BODY_CHARS, ParseError, ParsedAttachment, ParsedMail, parse_headers, parse_mail,
+};
 
 pub const MAX_BATCH_IDS: usize = 1000;
 pub const MAX_IDS_PAGE: usize = 1000;
@@ -362,11 +365,6 @@ pub enum MailError {
     AttachmentTooLarge,
     #[error("the mail provider refused the message: {0}")]
     Rejected(String),
-    #[error("the message could not be read: {reason}")]
-    Unparsed {
-        id: Option<MessageId>,
-        reason: ParseError,
-    },
     #[error(transparent)]
     Backend(#[from] BackendError),
 }
@@ -428,14 +426,14 @@ pub trait Mail: Send + Sync {
     async fn send(
         &self,
         account: &AccountId,
-        raw: Bytes,
+        file: MessageFile,
         copy: Placement,
         draft: Option<&MessageId>,
     ) -> Result<Sent, MailError>;
     async fn store(
         &self,
         account: &AccountId,
-        raw: Bytes,
+        file: &MessageFile,
         placement: Placement,
         provider_id: Option<&str>,
     ) -> Result<MessageId, MailError>;
@@ -443,7 +441,7 @@ pub trait Mail: Send + Sync {
         &self,
         account: &AccountId,
         id: &MessageId,
-        raw: Bytes,
+        file: MessageFile,
         placement: Placement,
     ) -> Result<(), MailError>;
     async fn set_flags(

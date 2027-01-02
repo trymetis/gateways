@@ -3,11 +3,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use bytes::Bytes;
 use metis_gateway_contract::address::Mailbox;
 use metis_gateway_contract::backend::{BackendError, Chain};
 use metis_gateway_contract::id::AccountId;
-use metis_gateway_contract::mail::{MessageIdHeader, ParseError, ParsedMail, parse_mail};
+use metis_gateway_contract::mail::{MessageFile, MessageIdHeader, ParsedMail};
 use metis_gateway_stores::{Receipt, SendError, Sender};
 use resend_rs::Resend;
 use resend_rs::types::{CreateAttachment, CreateEmailBaseOptions, EmailEvent, Tag};
@@ -27,8 +26,6 @@ const ID_PAUSE: Duration = Duration::from_millis(500);
 
 #[derive(Debug, thiserror::Error)]
 pub enum SendFailure {
-    #[error("the message cannot be read")]
-    Unparsed(#[source] ParseError),
     #[error("the message carries no Message-ID")]
     NoMessageId,
     #[error("Resend cannot send the message")]
@@ -163,9 +160,8 @@ impl Sender for ResendSender {
         LARGEST_MESSAGE
     }
 
-    async fn send(&self, account: &AccountId, raw: &Bytes) -> Result<Receipt, SendError> {
-        let mail =
-            parse_mail(raw).map_err(|error| BackendError::new(SendFailure::Unparsed(error)))?;
+    async fn send(&self, account: &AccountId, file: &MessageFile) -> Result<Receipt, SendError> {
+        let mail = file.mail();
         let message_id = mail
             .message_id_header
             .as_ref()
@@ -173,7 +169,7 @@ impl Sender for ResendSender {
         let sent = self
             .resend
             .emails
-            .send(email(&mail, account).with_idempotency_key(message_id.as_str()))
+            .send(email(mail, account).with_idempotency_key(message_id.as_str()))
             .await
             .map_err(|error| match error {
                 resend_rs::Error::Resend { status, error }

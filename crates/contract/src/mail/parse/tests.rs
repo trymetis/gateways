@@ -481,3 +481,21 @@ BEGIN:VCALENDAR\r\n\
         )
     );
 }
+
+#[test]
+fn the_headers_alone_read_as_they_do_with_the_whole_message() {
+    let raw = b"Authentication-Results: mx.cloudflare.net; dmarc=fail\r\n\
+From: Ana Rivas <ana.rivas@quillfeather.org>\r\n\
+Bad Name: refused\r\n\
+Content-Type: multipart/mixed; boundary=glaze\r\n\
+\r\n\
+--glaze\r\n\
+Content-Type: text/plain\r\n\
+\r\n\
+Firing starts at noon.\r\n\
+--glaze--\r\n";
+    assert_eq!(
+        parse_headers(raw).unwrap(),
+        parse_mail(raw).unwrap().header_block
+    );
+}

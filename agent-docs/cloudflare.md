@@ -17,11 +17,13 @@ How a gateway is assembled and the Worker's `Send` rule are in [architecture.md]
 
 - **Every request and every received message builds its own `Gateway`**, because deferred work goes through that event's `wait_until`. The settings and the migrations are done once per isolate, on its first event.
 - **Receiving.** Email Routing calls the `email` event with the raw message, which is stored for the envelope's recipient.
-- **Sending.** The `EMAIL` binding takes a structured message, so `WorkerSender` rebuilds it from the raw one, invitations as a typed attachment as in [resend.md](resend.md).
+- **Sending.** The `EMAIL` binding takes a structured message, so `WorkerSender` rebuilds it from the parts of the one `api` built, invitations as a typed attachment as in [resend.md](resend.md).
 
 ## Rules
 
 - **Data is in D1 and files in R2.** `db-libsql` does not build for wasm, and `db-postgres` needs tokio.
+- **Request bodies and stored files are read through `Chunks`** (`crates/blob-r2/src/chunks.rs`), a mebibyte at a time, and written to R2 in pieces of that size. The `worker` crate's own streams read 4 KiB at a time.
+- **A Worker has 128 MB for everything it runs**, so a send frees its attachments once the message is built, and the message is changed in place.
 - **Drive links need all four `R2_*` settings**, because the binding can neither sign a link nor list the parts sent by one. With none the drive relays, and a partial set refuses to start.
   - `R2_ENDPOINT` replaces the account's address, for a bucket in a jurisdiction such as the EU, whose address is another one.
 - **A part's tag loses its quotes before the binding gets it**, because R2's S3 API writes them and the binding then finds no such part.

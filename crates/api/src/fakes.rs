@@ -35,8 +35,8 @@ use metis_gateway_contract::id::{
     GroupId, MessageId, SubscriptionId, ThreadId, UploadId,
 };
 use metis_gateway_contract::mail::{
-    DeletedMarker, Flags, Folder, HeaderName, Mail, MailError, MailTerm, Message, MessageFolder,
-    MessageHeader, MessageIds, MessageSummary, NewAttachmentUpload, Placement, Sent,
+    DeletedMarker, Flags, Folder, HeaderName, Mail, MailError, MailTerm, Message, MessageFile,
+    MessageFolder, MessageHeader, MessageIds, MessageSummary, NewAttachmentUpload, Placement, Sent,
     StoredAttachment, Thread, ThreadSummary, UploadedAttachment, parse_mail,
 };
 use metis_gateway_contract::meta::Resource;
@@ -1122,16 +1122,13 @@ pub struct FakeMail {
     state: Mutex<MailState>,
 }
 
-fn message_of(stored: &StoredMessage) -> Result<Message, MailError> {
-    let parsed = parse_mail(&stored.raw).map_err(|reason| MailError::Unparsed {
-        id: Some(stored.id.clone()),
-        reason,
-    })?;
+fn message_of(stored: &StoredMessage) -> Message {
+    let parsed = parse_mail(&stored.raw).unwrap();
     let thread = parsed
         .thread_key
         .as_ref()
         .map_or_else(|| stored.id.to_string(), ToString::to_string);
-    Ok(Message {
+    Message {
         summary: MessageSummary {
             id: stored.id.clone(),
             thread: id::<ThreadId>(&thread),
@@ -1165,7 +1162,7 @@ fn message_of(stored: &StoredMessage) -> Result<Message, MailError> {
         message_id_header: parsed.message_id_header,
         unsubscribe: parsed.unsubscribe,
         delivery: None,
-    })
+    }
 }
 
 impl FakeMail {
@@ -1257,11 +1254,12 @@ impl Mail for FakeMail {
         _cursor: Option<Cursor>,
         _limit: Limit,
     ) -> Result<Page<MessageSummary>, MailError> {
-        self.mine(account, Some(folder))
-            .iter()
-            .map(|stored| message_of(stored).map(|message| message.summary))
-            .collect::<Result<_, _>>()
-            .map(page)
+        Ok(page(
+            self.mine(account, Some(folder))
+                .iter()
+                .map(|stored| message_of(stored).summary)
+                .collect(),
+        ))
     }
 
     async fn ids(
@@ -1283,11 +1281,12 @@ impl Mail for FakeMail {
         account: &AccountId,
         ids: &MessageIds,
     ) -> Result<Vec<MessageSummary>, MailError> {
-        self.mine(account, None)
+        Ok(self
+            .mine(account, None)
             .iter()
             .filter(|stored| ids.as_slice().contains(&stored.id))
-            .map(|stored| message_of(stored).map(|message| message.summary))
-            .collect()
+            .map(|stored| message_of(stored).summary)
+            .collect())
     }
 
     async fn unread(&self, account: &AccountId, folder: Folder) -> Result<u64, MailError> {
@@ -1300,7 +1299,7 @@ impl Mail for FakeMail {
     }
 
     async fn get(&self, account: &AccountId, message: &MessageId) -> Result<Message, MailError> {
-        message_of(&self.one(account, message)?)
+        Ok(message_of(&self.one(account, message)?))
     }
 
     async fn threads(
@@ -1318,7 +1317,7 @@ impl Mail for FakeMail {
             messages: self
                 .mine(account, None)
                 .iter()
-                .filter_map(|stored| message_of(stored).ok())
+                .map(message_of)
                 .filter(|message| &message.summary.thread == thread)
                 .collect(),
             deleted: self.with(|state| {
@@ -1342,7 +1341,7 @@ impl Mail for FakeMail {
         Ok(page(
             self.mine(account, None)
                 .iter()
-                .filter_map(|stored| message_of(stored).ok().map(|message| message.summary))
+                .map(|stored| message_of(stored).summary)
                 .collect(),
         ))
     }
@@ -1378,10 +1377,7 @@ impl Mail for FakeMail {
         names: &[HeaderName],
     ) -> Result<Vec<MessageHeader>, MailError> {
         let stored = self.one(account, message)?;
-        let parsed = parse_mail(&stored.raw).map_err(|reason| MailError::Unparsed {
-            id: Some(stored.id),
-            reason,
-        })?;
+        let parsed = parse_mail(&stored.raw).unwrap();
         Ok(parsed
             .header_block
             .headers
@@ -1393,23 +1389,26 @@ impl Mail for FakeMail {
     async fn send(
         &self,
         account: &AccountId,
-        raw: Bytes,
+        file: MessageFile,
         copy: Placement,
         draft: Option<&MessageId>,
     ) -> Result<Sent, MailError> {
         if let Some(reason) = self.with(|state| state.refuse.clone()) {
             return Err(MailError::Rejected(reason));
         }
-        let parsed = parse_mail(&raw).map_err(|reason| MailError::Unparsed { id: None, reason })?;
-        let header = parsed.message_id_header.ok_or(MailError::Rejected(
-            "a message needs a Message-ID".to_owned(),
-        ))?;
-        self.with(|state| state.sent.push(raw.clone()));
+        let header = file
+            .mail()
+            .message_id_header
+            .clone()
+            .ok_or(MailError::Rejected(
+                "a message needs a Message-ID".to_owned(),
+            ))?;
+        self.with(|state| state.sent.push(file.raw().clone()));
         let copy_id = if let Some(draft) = draft {
-            self.replace(account, draft, raw, copy).await?;
+            self.replace(account, draft, file, copy).await?;
             draft.clone()
         } else {
-            self.store(account, raw, copy, None).await?
+            self.store(account, &file, copy, None).await?
         };
         Ok(Sent {
             message_id_header: header,
@@ -1420,12 +1419,11 @@ impl Mail for FakeMail {
     async fn store(
         &self,
         account: &AccountId,
-        raw: Bytes,
+        file: &MessageFile,
         placement: Placement,
         provider_id: Option<&str>,
     ) -> Result<MessageId, MailError> {
-        parse_mail(&raw).map_err(|reason| MailError::Unparsed { id: None, reason })?;
-        let message = self.put(account, &raw, placement.folder);
+        let message = self.put(account, file.raw(), placement.folder);
         self.with(|state| {
             if let Some(stored) = state
                 .messages
@@ -1443,7 +1441,7 @@ impl Mail for FakeMail {
         &self,
         account: &AccountId,
         message: &MessageId,
-        raw: Bytes,
+        file: MessageFile,
         placement: Placement,
     ) -> Result<(), MailError> {
         self.with(|state| {
@@ -1452,7 +1450,7 @@ impl Mail for FakeMail {
                 .iter_mut()
                 .find(|stored| &stored.account == account && &stored.id == message)
                 .ok_or(MailError::NotFound)?;
-            stored.raw = raw;
+            stored.raw = file.raw().clone();
             stored.placement = placement;
             Ok(())
         })
@@ -1556,7 +1554,7 @@ impl Mail for FakeMail {
                     &stored.account == account && ids.as_slice().contains(&stored.id)
                 });
             state.messages = kept;
-            for message in gone.iter().filter_map(|stored| message_of(stored).ok()) {
+            for message in gone.iter().map(message_of) {
                 state.deleted.push((
                     account.clone(),
                     message.summary.thread,
@@ -1591,10 +1589,7 @@ impl Mail for FakeMail {
         attachment: &AttachmentId,
     ) -> Result<Blob, MailError> {
         let stored = self.one(account, message)?;
-        let parsed = parse_mail(&stored.raw).map_err(|reason| MailError::Unparsed {
-            id: Some(stored.id),
-            reason,
-        })?;
+        let parsed = parse_mail(&stored.raw).unwrap();
         let index: usize = attachment
             .as_str()
             .strip_prefix("part-")

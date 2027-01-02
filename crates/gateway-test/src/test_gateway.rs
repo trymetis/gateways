@@ -4,7 +4,7 @@ use std::sync::Arc;
 use bytes::Bytes;
 use metis_gateway_api::Gateway;
 use metis_gateway_contract::id::AccountId;
-use metis_gateway_contract::mail::{Folder, Mail, MessageSummary, Placement};
+use metis_gateway_contract::mail::{Folder, Mail, MessageFile, MessageSummary, Placement};
 use metis_gateway_contract::page::Limit;
 use tokio::sync::mpsc::UnboundedReceiver;
 
@@ -75,7 +75,12 @@ impl TestGateway {
             delivered_to: Vec::new(),
         };
         self.mail()
-            .send(account, Bytes::from_static(raw), copy, None)
+            .send(
+                account,
+                MessageFile::parse(Bytes::from_static(raw)).unwrap(),
+                copy,
+                None,
+            )
             .await
             .unwrap();
     }

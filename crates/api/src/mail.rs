@@ -13,18 +13,18 @@ use axum::http::header::{CONTENT_LENGTH, CONTENT_TYPE};
 use axum::response::{IntoResponse, Response};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
-use bytes::{Bytes, BytesMut};
+use bytes::Bytes;
 use futures_util::TryStreamExt;
 use jiff::Timestamp;
 use metis_gateway_contract::address::{EmailAddress, HeaderText, Mailbox};
 use metis_gateway_contract::backend::Chain;
-use metis_gateway_contract::body::{Blob, Body, MediaType};
+use metis_gateway_contract::body::{Blob, MediaType, collect};
 use metis_gateway_contract::calendar::TimeZoneName;
 use metis_gateway_contract::change::{Change, ItemChange, LocatedKind};
 use metis_gateway_contract::id::{AccountId, AttachmentId, MessageId, ThreadId, UploadId};
 use metis_gateway_contract::mail::{
-    Flags, Folder, HeaderName, Mail, MailError, MailTerm, Message, MessageFolder, MessageIdHeader,
-    MessageIds, MessageSummary, Placement, Sent, Thread, ThreadSummary,
+    Flags, Folder, HeaderName, Mail, MailError, MailTerm, Message, MessageFile, MessageFolder,
+    MessageIdHeader, MessageIds, MessageSummary, Placement, Sent, Thread, ThreadSummary,
 };
 use metis_gateway_contract::page::{Cursor, Limit};
 use metis_gateway_contract::search::parse_search;
@@ -73,14 +73,10 @@ fn one(id: MessageId) -> Result<MessageIds, ApiError> {
     MessageIds::try_from(vec![id]).map_err(|error| ApiError::invalid("id", error))
 }
 
-pub async fn collect(body: Body) -> Result<Bytes, ApiError> {
-    body.try_fold(BytesMut::new(), |mut all, chunk| async move {
-        all.extend_from_slice(&chunk);
-        Ok(all)
-    })
-    .await
-    .map(BytesMut::freeze)
-    .map_err(|error| ApiError::unavailable(&error))
+async fn read(blob: Blob) -> Result<Bytes, ApiError> {
+    collect(blob.body, blob.size)
+        .await
+        .map_err(|error| ApiError::unavailable(&error))
 }
 
 pub fn streamed(blob: Blob) -> Response {
@@ -750,15 +746,15 @@ async fn attachment_of(
                     .clone()
                     .map_or_else(|| checked("filename", "attachment".to_owned()), Ok)?,
                 media_type: found.media_type.clone(),
-                bytes: collect(blob.body).await?,
+                bytes: read(blob).await?,
             })
         }
         AttachmentInput::Upload { upload } => {
             let uploaded = store.uploaded(account, &upload).await?;
             Ok(Attachment {
                 filename: uploaded.filename,
-                media_type: uploaded.blob.media_type,
-                bytes: collect(uploaded.blob.body).await?,
+                media_type: uploaded.blob.media_type.clone(),
+                bytes: read(uploaded.blob).await?,
             })
         }
     }
@@ -792,25 +788,27 @@ async fn outgoing(
     })
 }
 
-fn sendable(outgoing: &Outgoing) -> Result<Bytes, ApiError> {
+fn sendable(outgoing: Outgoing) -> Result<MessageFile, ApiError> {
     if outgoing.to.is_empty() && outgoing.cc.is_empty() && outgoing.bcc.is_empty() {
         return Err(ApiError::bad_request("a message needs a recipient"));
     }
-    raw_of(outgoing)
+    file_of(outgoing)
 }
 
-fn raw_of(outgoing: &Outgoing) -> Result<Bytes, ApiError> {
-    compose(outgoing).map_err(|error| ApiError::unavailable(&error))
+fn file_of(outgoing: Outgoing) -> Result<MessageFile, ApiError> {
+    let raw = compose(&outgoing).map_err(|error| ApiError::unavailable(&error))?;
+    drop(outgoing);
+    MessageFile::parse(raw).map_err(ApiError::bad_request)
 }
 
 pub async fn deliver(
     gateway: &Arc<Gateway>,
     store: &dyn Mail,
     account: &AccountId,
-    outgoing: &Outgoing,
+    outgoing: Outgoing,
 ) -> Result<Sent, ApiError> {
-    let raw = sendable(outgoing)?;
-    let sent = store.send(account, raw, sent_placement(), None).await?;
+    let file = sendable(outgoing)?;
+    let sent = store.send(account, file, sent_placement(), None).await?;
     if let Some(copy) = &sent.id {
         let now = gateway.platform.now();
         notify::record(
@@ -867,8 +865,10 @@ pub async fn create_draft(
     Account(account): Account,
     JsonBody(draft): JsonBody<Draft>,
 ) -> Result<(StatusCode, Json<DraftSaved>), ApiError> {
-    let raw = raw_of(&outgoing(&gateway, store.as_ref(), &account, draft).await?)?;
-    let id = store.store(&account, raw, draft_placement(), None).await?;
+    let file = file_of(outgoing(&gateway, store.as_ref(), &account, draft).await?)?;
+    let id = store
+        .store(&account, &file, draft_placement(), None)
+        .await?;
     let now = gateway.platform.now();
     notify::record(
         &gateway,
@@ -912,8 +912,10 @@ pub async fn replace_draft(
     JsonBody(draft): JsonBody<Draft>,
 ) -> Result<Json<DraftSaved>, ApiError> {
     is_draft(store.as_ref(), &account, &id).await?;
-    let raw = raw_of(&outgoing(&gateway, store.as_ref(), &account, draft).await?)?;
-    store.replace(&account, &id, raw, draft_placement()).await?;
+    let file = file_of(outgoing(&gateway, store.as_ref(), &account, draft).await?)?;
+    store
+        .replace(&account, &id, file, draft_placement())
+        .await?;
     let now = gateway.platform.now();
     notify::record(
         &gateway,
@@ -962,7 +964,7 @@ async fn stored_draft(
                 .clone()
                 .map_or_else(|| checked("filename", "attachment".to_owned()), Ok)?,
             media_type: stored.media_type.clone(),
-            bytes: collect(blob.body).await?,
+            bytes: read(blob).await?,
         });
     }
     Ok(Outgoing {
@@ -1002,9 +1004,9 @@ pub async fn send_draft(
     Segments(id): Segments<MessageId>,
 ) -> Result<Json<Sent>, ApiError> {
     is_draft(store.as_ref(), &account, &id).await?;
-    let raw = sendable(&stored_draft(&gateway, store.as_ref(), &account, &id).await?)?;
+    let file = sendable(stored_draft(&gateway, store.as_ref(), &account, &id).await?)?;
     let sent = store
-        .send(&account, raw, sent_placement(), Some(&id))
+        .send(&account, file, sent_placement(), Some(&id))
         .await?;
     if let Some(copy) = &sent.id {
         let now = gateway.platform.now();
@@ -1039,7 +1041,7 @@ pub async fn send(
     JsonBody(draft): JsonBody<Draft>,
 ) -> Result<Json<Sent>, ApiError> {
     let outgoing = outgoing(&gateway, store.as_ref(), &account, draft).await?;
-    let sent = deliver(&gateway, store.as_ref(), &account, &outgoing).await?;
+    let sent = deliver(&gateway, store.as_ref(), &account, outgoing).await?;
     Ok(Json(sent))
 }
 

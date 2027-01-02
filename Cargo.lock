@@ -4019,6 +4019,8 @@ dependencies = [
  "bytes",
  "email_address",
  "futures-core",
+ "futures-executor",
+ "futures-util",
  "imagesize",
  "jiff",
  "mail-parser",

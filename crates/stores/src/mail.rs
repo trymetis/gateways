@@ -2,18 +2,17 @@ use metis_gateway_macros::DebugCustom;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use bytes::{Bytes, BytesMut};
-use futures_util::StreamExt;
+use bytes::Bytes;
 use jiff::Timestamp;
 use metis_gateway_blob::{BlobKey, BlobStore, PartsId};
 use metis_gateway_contract::address::EmailAddress;
 use metis_gateway_contract::backend::{BackendError, Chain};
-use metis_gateway_contract::body::{Blob, Body, BodyError, MediaType};
+use metis_gateway_contract::body::{Blob, Body, MediaType, collect};
 use metis_gateway_contract::id::{AccountId, AttachmentId, MessageId, ThreadId, UploadId};
 use metis_gateway_contract::mail::{
-    Delivery, Flags, Folder, HeaderName, Mail, MailError, MailTerm, Message, MessageFolder,
-    MessageHeader, MessageIdHeader, MessageIds, MessageSummary, NewAttachmentUpload, ParseError,
-    ParsedMail, Placement, Sent, Thread, ThreadSummary, UploadedAttachment, offset, parse_mail,
+    Delivery, Flags, Folder, HeaderName, Mail, MailError, MailTerm, Message, MessageFile,
+    MessageFolder, MessageHeader, MessageIdHeader, MessageIds, MessageSummary, NewAttachmentUpload,
+    ParseError, Placement, Sent, Thread, ThreadSummary, UploadedAttachment, offset, parse_mail,
 };
 use metis_gateway_contract::page::{Cursor, Limit, Page};
 use metis_gateway_contract::platform::Platform;
@@ -25,7 +24,6 @@ use crate::ids;
 use crate::uploads::{Parts, PartsError, Uploads};
 
 const RAW_MEDIA_TYPE: &str = "message/rfc822";
-const MESSAGE_ID: &str = "message-id";
 const BLIND_COPY: &str = "bcc";
 const ENCODED_LINE_HOLDS: u64 = 57;
 const ENCODED_LINE: u64 = 78;
@@ -47,12 +45,14 @@ pub enum SendError {
 #[async_trait]
 pub trait Sender: Send + Sync {
     fn largest_message(&self) -> u64;
-    async fn send(&self, account: &AccountId, raw: &Bytes) -> Result<Receipt, SendError>;
+    async fn send(&self, account: &AccountId, file: &MessageFile) -> Result<Receipt, SendError>;
 }
 
 #[must_use]
-pub fn without_blind_copies(raw: &[u8], mail: &ParsedMail) -> Vec<u8> {
-    let mut removed: Vec<(usize, usize)> = mail
+pub fn without_blind_copies(file: &MessageFile) -> Vec<u8> {
+    let raw = file.raw();
+    let mut removed: Vec<(usize, usize)> = file
+        .mail()
         .header_block
         .headers
         .iter()
@@ -115,44 +115,12 @@ fn body(bytes: Bytes) -> Body {
     Box::pin(futures_util::stream::once(std::future::ready(Ok(bytes))))
 }
 
-async fn collect(mut body: Body) -> Result<Bytes, BodyError> {
-    let mut joined = BytesMut::new();
-    while let Some(chunk) = body.next().await {
-        joined.extend_from_slice(&chunk?);
-    }
-    Ok(joined.freeze())
-}
-
 fn size(bytes: &Bytes) -> u64 {
     u64::try_from(bytes.len()).unwrap_or(u64::MAX)
 }
 
-fn with_message_id(raw: &Bytes, mail: &ParsedMail, assigned: &MessageIdHeader) -> Bytes {
-    let Some(found) = mail
-        .header_block
-        .headers
-        .iter()
-        .find(|header| header.name.as_str().eq_ignore_ascii_case(MESSAGE_ID))
-    else {
-        return raw.clone();
-    };
-    let (start, end) = (offset(found.raw.start), offset(found.raw.end));
-    let ending: &[u8] = if raw.get(..end).is_some_and(|value| value.ends_with(b"\r\n")) {
-        b"\r\n"
-    } else {
-        b"\n"
-    };
-    let mut rewritten = BytesMut::with_capacity(raw.len() + assigned.as_str().len());
-    rewritten.extend_from_slice(raw.get(..start).unwrap_or_default());
-    rewritten.extend_from_slice(b" ");
-    rewritten.extend_from_slice(assigned.as_str().as_bytes());
-    rewritten.extend_from_slice(ending);
-    rewritten.extend_from_slice(raw.get(end..).unwrap_or_default());
-    rewritten.freeze()
-}
-
-fn parsed(raw: &Bytes) -> Result<ParsedMail, MailError> {
-    parse_mail(raw).map_err(|reason| MailError::Unparsed { id: None, reason })
+fn reparsed(raw: Bytes) -> Result<MessageFile, MailStoreError> {
+    MessageFile::parse(raw).map_err(MailStoreError::Reparse)
 }
 
 #[derive(Clone, DebugCustom)]
@@ -214,14 +182,13 @@ impl StoredMail {
         &self,
         account: &AccountId,
         id: &MessageId,
-        raw: &Bytes,
-        mail: &ParsedMail,
+        file: &MessageFile,
         placement: &Placement,
         provider_id: Option<&str>,
     ) -> Result<(), MailError> {
         let thread =
             ThreadId::try_from(ids::uuid(self.platform.as_ref())?).map_err(BackendError::new)?;
-        let key = self.put(account, raw).await?;
+        let key = self.put(account, file.raw()).await?;
         let stored = self
             .sql
             .mail()
@@ -230,10 +197,10 @@ impl StoredMail {
                 id,
                 &thread,
                 NewMail {
-                    parsed: mail,
+                    parsed: file.mail(),
                     placement,
                     raw_key: key.as_str(),
-                    raw_size: size(raw),
+                    raw_size: size(file.raw()),
                     provider_id,
                     filed_at: self.platform.now(),
                 },
@@ -251,12 +218,11 @@ impl StoredMail {
         &self,
         account: &AccountId,
         id: &MessageId,
-        raw: &Bytes,
-        mail: &ParsedMail,
+        file: &MessageFile,
         placement: &Placement,
         provider_id: Option<&str>,
     ) -> Result<(), MailError> {
-        let key = self.put(account, raw).await?;
+        let key = self.put(account, file.raw()).await?;
         let replaced = self
             .sql
             .mail()
@@ -264,10 +230,10 @@ impl StoredMail {
                 account,
                 id,
                 NewMail {
-                    parsed: mail,
+                    parsed: file.mail(),
                     placement,
                     raw_key: key.as_str(),
-                    raw_size: size(raw),
+                    raw_size: size(file.raw()),
                     provider_id,
                     filed_at: self.platform.now(),
                 },
@@ -286,30 +252,25 @@ impl StoredMail {
     async fn keep_sent(
         &self,
         account: &AccountId,
-        raw: &Bytes,
-        mail: ParsedMail,
+        file: MessageFile,
         receipt: &Receipt,
         copy: &Placement,
         draft: Option<&MessageId>,
     ) -> Result<MessageId, MailError> {
-        let (raw, mail) = match &receipt.message_id {
-            Some(assigned) if mail.message_id_header.as_ref() != Some(assigned) => {
-                let raw = with_message_id(raw, &mail, assigned);
-                let mail = parsed(&raw)?;
-                (raw, mail)
+        let file = match &receipt.message_id {
+            Some(assigned) if file.mail().message_id_header.as_ref() != Some(assigned) => {
+                file.with_message_id(assigned)
             }
-            _ => (raw.clone(), mail),
+            _ => file,
         };
         let provider_id = Some(receipt.provider_id.as_str());
         if let Some(draft) = draft {
-            self.swap(account, draft, &raw, &mail, copy, provider_id)
-                .await?;
+            self.swap(account, draft, &file, copy, provider_id).await?;
             return Ok(draft.clone());
         }
         let id =
             MessageId::try_from(ids::uuid(self.platform.as_ref())?).map_err(BackendError::new)?;
-        self.keep(account, &id, &raw, &mail, copy, provider_id)
-            .await?;
+        self.keep(account, &id, &file, copy, provider_id).await?;
         Ok(id)
     }
 
@@ -450,19 +411,19 @@ impl Mail for StoredMail {
     async fn send(
         &self,
         account: &AccountId,
-        raw: Bytes,
+        file: MessageFile,
         copy: Placement,
         draft: Option<&MessageId>,
     ) -> Result<Sent, MailError> {
-        let mail = parsed(&raw)?;
-        let header = mail
+        let header = file
+            .mail()
             .message_id_header
             .clone()
             .ok_or(MailStoreError::NoMessageId)?;
-        tracing::debug!(account = %account, bytes = raw.len(), "a message is being sent");
+        tracing::debug!(account = %account, bytes = file.raw().len(), "a message is being sent");
         let receipt = self
             .sender
-            .send(account, &raw)
+            .send(account, &file)
             .await
             .map_err(|error| match error {
                 SendError::Rejected(reason) => MailError::Rejected(reason),
@@ -470,10 +431,7 @@ impl Mail for StoredMail {
             })?;
         tracing::info!(account = %account, provider_id = %receipt.provider_id, "a message was sent");
         let header = receipt.message_id.clone().unwrap_or(header);
-        let id = match self
-            .keep_sent(account, &raw, mail, &receipt, &copy, draft)
-            .await
-        {
+        let id = match self.keep_sent(account, file, &receipt, &copy, draft).await {
             Ok(id) => Some(id),
             Err(error) => {
                 tracing::error!(account = %account, error = %Chain(&error), "a sent message could not be kept");
@@ -489,14 +447,13 @@ impl Mail for StoredMail {
     async fn store(
         &self,
         account: &AccountId,
-        raw: Bytes,
+        file: &MessageFile,
         placement: Placement,
         provider_id: Option<&str>,
     ) -> Result<MessageId, MailError> {
-        let mail = parsed(&raw)?;
         let id =
             MessageId::try_from(ids::uuid(self.platform.as_ref())?).map_err(BackendError::new)?;
-        self.keep(account, &id, &raw, &mail, &placement, provider_id)
+        self.keep(account, &id, file, &placement, provider_id)
             .await?;
         Ok(id)
     }
@@ -505,11 +462,10 @@ impl Mail for StoredMail {
         &self,
         account: &AccountId,
         id: &MessageId,
-        raw: Bytes,
+        file: MessageFile,
         placement: Placement,
     ) -> Result<(), MailError> {
-        let mail = parsed(&raw)?;
-        self.swap(account, id, &raw, &mail, &placement, None).await
+        self.swap(account, id, &file, &placement, None).await
     }
 
     async fn set_flags(
@@ -585,8 +541,10 @@ impl Mail for StoredMail {
         attachment: &AttachmentId,
     ) -> Result<Blob, MailError> {
         let (stored, key) = self.sql.mail().attachment(account, id, attachment).await?;
-        let (content, _) = self.read(key).await?;
-        let raw = collect(content).await.map_err(BackendError::new)?;
+        let (content, stored_size) = self.read(key).await?;
+        let raw = collect(content, Some(stored_size))
+            .await
+            .map_err(BackendError::new)?;
         let mail = parse_mail(&raw).map_err(MailStoreError::Reparse)?;
         let bytes = attachment
             .as_str()
@@ -763,15 +721,23 @@ impl Mail for StoredMail {
             return Ok(());
         }
         let previous = self.sql.mail().raw(account, id).await?;
-        let (content, _) = self.read(previous.clone()).await?;
-        let built = collect(content).await.map_err(BackendError::new)?;
-        let raw = with_message_id(&built, &parsed(&built)?, assigned);
-        let mail = parsed(&raw)?;
-        let key = self.put(account, &raw).await?;
+        let (content, stored) = self.read(previous.clone()).await?;
+        let raw = collect(content, Some(stored))
+            .await
+            .map_err(BackendError::new)?;
+        let file = reparsed(raw)?.with_message_id(assigned);
+        let key = self.put(account, file.raw()).await?;
         let written = self
             .sql
             .mail()
-            .assign_message_id(account, id, &previous, &mail, key.as_str(), size(&raw))
+            .assign_message_id(
+                account,
+                id,
+                &previous,
+                file.mail(),
+                key.as_str(),
+                size(file.raw()),
+            )
             .await;
         match written {
             Ok(true) => {

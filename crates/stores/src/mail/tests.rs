@@ -16,26 +16,6 @@ Subject: Kiln schedule\r\n\
 Firing starts at noon.\r\n";
 
 #[test]
-fn a_provider_assigned_message_id_replaces_the_built_one() {
-    let raw = Bytes::from_static(BUILT);
-    let mail = parse_mail(&raw).unwrap();
-    let assigned =
-        MessageIdHeader::try_from("<0100018e-glaze@eu-west-1.amazonses.com>".to_owned()).unwrap();
-    assert_eq!(
-        with_message_id(&raw, &mail, &assigned),
-        Bytes::from_static(
-            b"From: Ana Rivas <ana.rivas@quillfeather.org>\r\n\
-To: odile@lanternworks.net\r\n\
-Date: Tue, 03 Mar 2026 09:30:00 +0000\r\n\
-Message-ID: <0100018e-glaze@eu-west-1.amazonses.com>\r\n\
-Subject: Kiln schedule\r\n\
-\r\n\
-Firing starts at noon.\r\n"
-        )
-    );
-}
-
-#[test]
 fn a_delivered_message_loses_every_blind_copy_header_and_nothing_else() {
     let raw: &[u8] = b"From: ana.rivas@quillfeather.org\r\n\
 Bcc: tomas@lanternworks.net,\r\n\
@@ -45,15 +25,18 @@ BCC: mira@lanternworks.net\r\n\
 Subject: Kiln schedule\r\n\
 \r\n\
 Bcc: this line is text.\r\n";
-    let mail = parse_mail(&Bytes::from_static(raw)).unwrap();
     assert_eq!(
-        without_blind_copies(raw, &mail),
+        without_blind_copies(&file(Bytes::from_static(raw))),
         b"From: ana.rivas@quillfeather.org\r\n\
 To: odile@lanternworks.net\r\n\
 Subject: Kiln schedule\r\n\
 \r\n\
 Bcc: this line is text.\r\n"
     );
+}
+
+fn file(raw: Bytes) -> MessageFile {
+    MessageFile::parse(raw).unwrap()
 }
 
 struct Post;
@@ -64,7 +47,7 @@ impl Sender for Post {
         7800
     }
 
-    async fn send(&self, _: &AccountId, _: &Bytes) -> Result<Receipt, SendError> {
+    async fn send(&self, _: &AccountId, _: &MessageFile) -> Result<Receipt, SendError> {
         Ok(Receipt {
             provider_id: "send-7".to_owned(),
             message_id: None,
@@ -132,7 +115,7 @@ async fn a_message_that_was_sent_but_not_kept_is_still_sent() {
     assert_eq!(
         mail.send(
             &account(),
-            Bytes::from_static(BUILT),
+            file(Bytes::from_static(BUILT)),
             placed(Folder::Sent, None),
             None
         )
@@ -151,12 +134,20 @@ async fn a_sent_copy_does_not_count_as_a_received_one() {
     let mail = mail(&test_store, test_store.blobs.clone());
     let header = id("<kiln-7@quillfeather.org>");
     let raw = Bytes::from_static(BUILT);
-    mail.send(&account(), raw.clone(), placed(Folder::Sent, None), None)
-        .await
-        .unwrap();
+    mail.send(
+        &account(),
+        file(raw.clone()),
+        placed(Folder::Sent, None),
+        None,
+    )
+    .await
+    .unwrap();
     let before = mail.find_received(&account(), &header).await.unwrap();
     let arrived = placed(Folder::Inbox, Some("2026-03-04T12:00:00Z"));
-    let received = mail.store(&account(), raw, arrived, None).await.unwrap();
+    let received = mail
+        .store(&account(), &file(raw), arrived, None)
+        .await
+        .unwrap();
     assert_eq!(
         (
             before,
@@ -173,7 +164,10 @@ async fn a_message_without_a_date_is_dated_by_its_arrival() {
     let raw =
         Bytes::from_static(b"From: odile@lanternworks.net\r\nSubject: Rota\r\n\r\nHello.\r\n");
     let arrived = placed(Folder::Inbox, Some("2026-03-04T11:59:58Z"));
-    let message = mail.store(&account(), raw, arrived, None).await.unwrap();
+    let message = mail
+        .store(&account(), &file(raw), arrived, None)
+        .await
+        .unwrap();
     assert_eq!(
         mail.get(&account(), &message)
             .await
@@ -191,12 +185,14 @@ async fn joined_to_one_that_landed_first(test_store: &TestStore, as_a_draft: boo
         Bytes::from_static(b"From: odile@lanternworks.net\r\nSubject: Rota\r\n\r\nHello.\r\n");
     let arrived = placed(Folder::Inbox, Some("2026-03-04T11:59:58Z"));
     let landed = unhindered
-        .store(&account(), rota.clone(), arrived, None)
+        .store(&account(), &file(rota.clone()), arrived, None)
         .await
         .unwrap();
     let draft = if as_a_draft {
         let placement = placed(Folder::Drafts, None);
-        let draft = unhindered.store(&account(), rota, placement, None).await;
+        let draft = unhindered
+            .store(&account(), &file(rota), placement, None)
+            .await;
         Some(draft.unwrap())
     } else {
         None
@@ -212,7 +208,12 @@ async fn joined_to_one_that_landed_first(test_store: &TestStore, as_a_draft: boo
     );
     let raw = Bytes::from_static(BUILT);
     let sent = racing
-        .send(&account(), raw, placed(Folder::Sent, None), draft.as_ref())
+        .send(
+            &account(),
+            file(raw),
+            placed(Folder::Sent, None),
+            draft.as_ref(),
+        )
         .await
         .unwrap()
         .id
@@ -240,7 +241,7 @@ async fn an_older_delivery_event_leaves_the_newer_status() {
     let mail = mail(&test_store, test_store.blobs.clone());
     let raw = Bytes::from_static(BUILT);
     let sent = mail
-        .send(&account(), raw, placed(Folder::Sent, None), None)
+        .send(&account(), file(raw), placed(Folder::Sent, None), None)
         .await
         .unwrap()
         .id
@@ -285,7 +286,7 @@ async fn a_delivery_event_before_the_sent_copy_reaches_it_once_kept() {
     }
     let raw = Bytes::from_static(BUILT);
     let sent = mail
-        .send(&account(), raw, placed(Folder::Sent, None), None)
+        .send(&account(), file(raw), placed(Folder::Sent, None), None)
         .await
         .unwrap()
         .id
@@ -317,7 +318,7 @@ async fn a_sent_copy_given_its_message_id_late_joins_the_replies_that_name_it() 
     let sent = mail
         .send(
             &account(),
-            Bytes::from_static(BUILT),
+            file(Bytes::from_static(BUILT)),
             placed(Folder::Sent, None),
             None,
         )
@@ -327,7 +328,7 @@ async fn a_sent_copy_given_its_message_id_late_joins_the_replies_that_name_it() 
         .unwrap();
     let arrived = placed(Folder::Inbox, Some("2026-03-04T12:00:20Z"));
     let answer = mail
-        .store(&account(), answer_to_the_provider(), arrived, None)
+        .store(&account(), &file(answer_to_the_provider()), arrived, None)
         .await
         .unwrap();
     mail.record_delivery(
@@ -357,7 +358,7 @@ async fn a_sent_copy_given_its_message_id_late_joins_the_replies_that_name_it() 
     );
     let raw = mail.raw(&account(), &sent).await.unwrap();
     assert_eq!(
-        collect(raw.body).await.unwrap(),
+        collect(raw.body, None).await.unwrap(),
         Bytes::from_static(
             b"From: Ana Rivas <ana.rivas@quillfeather.org>\r\n\
 To: odile@lanternworks.net\r\n\
@@ -382,7 +383,7 @@ async fn a_conversation_leaves_out_its_trash_and_spam_except_in_those_folders() 
         (4, Folder::Spam, "Win a kiln."),
     ] {
         let arrived = placed(folder, Some("2026-03-04T12:00:00Z"));
-        mail.store(&account(), reply(number, body), arrived, None)
+        mail.store(&account(), &file(reply(number, body)), arrived, None)
             .await
             .unwrap();
     }
@@ -425,9 +426,14 @@ async fn a_conversation_leaves_out_its_trash_and_spam_except_in_those_folders() 
 
 async fn arrive(mail: &StoredMail, number: u8) -> MessageId {
     let arrived = placed(Folder::Trash, Some("2026-03-04T12:00:00Z"));
-    mail.store(&account(), reply(number, "Noon works."), arrived, None)
-        .await
-        .unwrap()
+    mail.store(
+        &account(),
+        &file(reply(number, "Noon works.")),
+        arrived,
+        None,
+    )
+    .await
+    .unwrap()
 }
 
 async fn thread_of(mail: &StoredMail, message: &MessageId) -> ThreadId {
@@ -507,7 +513,7 @@ async fn a_conversation_its_last_draft_leaves_keeps_no_marker() {
     let other = mail
         .store(
             &account(),
-            Bytes::from_static(BUILT),
+            &file(Bytes::from_static(BUILT)),
             placed(Folder::Sent, None),
             None,
         )
@@ -521,7 +527,7 @@ async fn a_conversation_its_last_draft_leaves_keeps_no_marker() {
     let draft = mail
         .store(
             &account(),
-            answer.clone(),
+            &file(answer.clone()),
             placed(Folder::Drafts, None),
             None,
         )
@@ -530,7 +536,7 @@ async fn a_conversation_its_last_draft_leaves_keeps_no_marker() {
     let gone = mail
         .store(
             &account(),
-            answer,
+            &file(answer),
             placed(Folder::Trash, Some("2026-03-04T12:00:00Z")),
             None,
         )
@@ -541,7 +547,7 @@ async fn a_conversation_its_last_draft_leaves_keeps_no_marker() {
     mail.replace(
         &account(),
         &draft,
-        reply(2, "Noon works."),
+        file(reply(2, "Noon works.")),
         placed(Folder::Drafts, None),
     )
     .await
@@ -576,7 +582,7 @@ async fn a_reply_that_was_never_sent_leaves_no_marker() {
     let draft = mail
         .store(
             &account(),
-            reply(2, "Never mind."),
+            &file(reply(2, "Never mind.")),
             placed(Folder::Drafts, None),
             None,
         )
@@ -592,7 +598,7 @@ async fn a_reply_that_was_never_sent_leaves_no_marker() {
     let sent = mail
         .send(
             &account(),
-            reply(3, "Noon works."),
+            file(reply(3, "Noon works.")),
             placed(Folder::Sent, None),
             None,
         )
@@ -620,14 +626,19 @@ async fn unread_messages_are_counted_in_one_folder_of_one_account() {
     ] {
         let arrived = placed(folder, Some("2026-03-04T12:00:00Z"));
         let id = mail
-            .store(&account(), reply(number, "Noon works."), arrived, None)
+            .store(
+                &account(),
+                &file(reply(number, "Noon works.")),
+                arrived,
+                None,
+            )
             .await
             .unwrap();
         inbox.push(id);
     }
     let other = id("account-bo.tanaka");
     let arrived = placed(Folder::Inbox, Some("2026-03-04T12:00:00Z"));
-    mail.store(&other, reply(5, "Noon works."), arrived, None)
+    mail.store(&other, &file(reply(5, "Noon works.")), arrived, None)
         .await
         .unwrap();
     let read = MessageIds::try_from(vec![inbox[0].clone()]).unwrap();
@@ -656,7 +667,7 @@ async fn messages_are_looked_up_by_id_newest_first_in_one_account() {
     ] {
         let arrived = placed(folder, Some("2026-03-04T12:00:00Z"));
         let id = mail
-            .store(&owner, reply(number, "Noon works."), arrived, None)
+            .store(&owner, &file(reply(number, "Noon works.")), arrived, None)
             .await
             .unwrap();
         stored.push(id);
@@ -690,10 +701,10 @@ async fn a_message_is_found_by_the_tag_of_the_address_it_was_sent_to() {
     );
     let arrived = || placed(Folder::Inbox, Some("2026-03-04T12:00:00Z"));
     let wanted = mail
-        .store(&account(), tagged, arrived(), None)
+        .store(&account(), &file(tagged), arrived(), None)
         .await
         .unwrap();
-    mail.store(&account(), reply(2, "Bring tiles."), arrived(), None)
+    mail.store(&account(), &file(reply(2, "Bring tiles.")), arrived(), None)
         .await
         .unwrap();
     let mut found = Vec::new();
@@ -737,9 +748,14 @@ async fn a_message_is_found_by_an_address_its_headers_never_name() {
     ] {
         let placement = arrived(address);
         stored.push(
-            mail.store(&account(), reply(number, "Noon works."), placement, None)
-                .await
-                .unwrap(),
+            mail.store(
+                &account(),
+                &file(reply(number, "Noon works.")),
+                placement,
+                None,
+            )
+            .await
+            .unwrap(),
         );
     }
     for address in [
@@ -810,7 +826,7 @@ async fn a_message_is_emptied_by_the_time_it_was_put_away() {
     for (number, folder) in [(1, Folder::Trash), (2, Folder::Spam), (3, Folder::Inbox)] {
         let old = placed(folder, Some("2025-01-01T12:00:00Z"));
         let raw = reply(number, "Noon works.");
-        stored.push(mail.store(&account(), raw, old, None).await.unwrap());
+        stored.push(mail.store(&account(), &file(raw), old, None).await.unwrap());
     }
     let empty = async |before: &str| {
         let before = before.parse().unwrap();
@@ -845,7 +861,11 @@ async fn a_message_taken_out_as_the_trash_is_emptied_is_kept_whole() {
     for number in 0..2 {
         let raw = reply(number, "Noon works.");
         let arrived = placed(Folder::Trash, Some(NOW));
-        stored.push(mail.store(&account(), raw, arrived, None).await.unwrap());
+        stored.push(
+            mail.store(&account(), &file(raw), arrived, None)
+                .await
+                .unwrap(),
+        );
     }
     let meddled = StoredMail::new(
         test_store.interrupted(&format!(
@@ -879,17 +899,27 @@ async fn the_space_mail_takes_follows_what_one_account_keeps() {
     let other = id("account-bo.tanaka");
     let empty = mail.used(&account()).await.unwrap();
     let draft = mail
-        .store(&account(), raw.clone(), placed(Folder::Trash, None), None)
+        .store(
+            &account(),
+            &file(raw.clone()),
+            placed(Folder::Trash, None),
+            None,
+        )
         .await
         .unwrap();
-    mail.store(&other, raw.clone(), placed(Folder::Inbox, None), None)
-        .await
-        .unwrap();
+    mail.store(
+        &other,
+        &file(raw.clone()),
+        placed(Folder::Inbox, None),
+        None,
+    )
+    .await
+    .unwrap();
     let stored = mail.used(&account()).await.unwrap();
     mail.replace(
         &account(),
         &draft,
-        Bytes::from(longer),
+        file(Bytes::from(longer)),
         placed(Folder::Trash, None),
     )
     .await
@@ -946,7 +976,7 @@ async fn an_uploaded_attachment_is_read_again_and_again_under_its_name_and_type(
         let found = mail.uploaded(&account(), &upload).await.unwrap();
         assert_eq!(found.filename.as_str(), "Forno às 9h.txt");
         assert_eq!(found.blob.media_type.as_str(), "text/plain");
-        assert_eq!(&collect(found.blob.body).await.unwrap()[..], b"glaze");
+        assert_eq!(&collect(found.blob.body, None).await.unwrap()[..], b"glaze");
     }
 }
 
@@ -972,7 +1002,7 @@ async fn nothing_more_is_sent_to_a_completed_upload() {
     mail.complete_upload(&account(), &upload).await.unwrap();
     let found = mail.uploaded(&account(), &upload).await.unwrap();
     assert!(matches!(late, Err(MailError::UploadNotFound)));
-    assert_eq!(&collect(found.blob.body).await.unwrap()[..], b"glaze");
+    assert_eq!(&collect(found.blob.body, None).await.unwrap()[..], b"glaze");
 }
 
 #[tokio::test]

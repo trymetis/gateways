@@ -1,8 +1,9 @@
 use metis_gateway_macros::DebugCustom;
 use std::error::Error;
+use std::future::poll_fn;
 use std::pin::Pin;
 
-use bytes::Bytes;
+use bytes::{Bytes, BytesMut};
 use futures_core::Stream;
 
 use crate::checked::checked_string;
@@ -19,6 +20,24 @@ impl BodyError {
     pub fn new(error: impl Into<Box<dyn Error + Send + Sync>>) -> Self {
         Self(error.into())
     }
+}
+
+pub async fn collect(mut body: Body, size: Option<u64>) -> Result<Bytes, BodyError> {
+    let Some(first) = poll_fn(|context| body.as_mut().poll_next(context)).await else {
+        return Ok(Bytes::new());
+    };
+    let first = first?;
+    let Some(second) = poll_fn(|context| body.as_mut().poll_next(context)).await else {
+        return Ok(first);
+    };
+    let size = size.and_then(|size| usize::try_from(size).ok());
+    let mut all = BytesMut::with_capacity(size.unwrap_or_default());
+    all.extend_from_slice(&first);
+    all.extend_from_slice(&second?);
+    while let Some(chunk) = poll_fn(|context| body.as_mut().poll_next(context)).await {
+        all.extend_from_slice(&chunk?);
+    }
+    Ok(all.freeze())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]

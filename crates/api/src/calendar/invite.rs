@@ -471,7 +471,7 @@ impl<'a> Host<'a> {
                     message_id: new_message_id(self.gateway)?,
                     date: now,
                 };
-                deliver(self.gateway, mail.as_ref(), self.account, &outgoing).await?;
+                deliver(self.gateway, mail.as_ref(), self.account, outgoing).await?;
             }
             tracing::info!(account = %self.account, method = letter.method.as_str(), guests = letter.to.len(), "an invitation was sent");
         }

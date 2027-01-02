@@ -27,6 +27,8 @@ winnow = { version = "1.0.5", default-features = false, features = ["std", "asci
 workspace = true
 
 [dev-dependencies]
+futures-executor.workspace = true
+futures-util.workspace = true
 proptest.workspace = true
 serde_json.workspace = true
 

@@ -1,9 +1,8 @@
 use async_trait::async_trait;
-use bytes::Bytes;
 use metis_gateway_contract::address::Mailbox;
 use metis_gateway_contract::backend::BackendError;
 use metis_gateway_contract::id::AccountId;
-use metis_gateway_contract::mail::{MessageIdHeader, ParseError, ParsedMail, parse_mail};
+use metis_gateway_contract::mail::{MessageFile, MessageIdHeader, ParsedMail};
 use metis_gateway_macros::DebugCustom;
 use metis_gateway_stores::{Receipt, SendError, Sender};
 use worker::js_sys::{Object, Reflect, Uint8Array};
@@ -30,8 +29,6 @@ const LARGEST_MESSAGE: u64 = 25 * 1024 * 1024;
 
 #[derive(Debug, thiserror::Error)]
 pub enum SendFailure {
-    #[error("the message cannot be read")]
-    Unparsed(#[source] ParseError),
     #[error("Cloudflare cannot send the message")]
     Cloudflare(#[source] worker::Error),
 }
@@ -151,11 +148,11 @@ impl Sender for WorkerSender {
         LARGEST_MESSAGE
     }
 
-    async fn send(&self, _account: &AccountId, raw: &Bytes) -> Result<Receipt, SendError> {
-        let mail =
-            parse_mail(raw).map_err(|error| BackendError::new(SendFailure::Unparsed(error)))?;
+    async fn send(&self, _account: &AccountId, file: &MessageFile) -> Result<Receipt, SendError> {
+        let mail = file.mail();
         let email = self.email.0.clone();
-        let sent = SendFuture::new(async move { email.send_with_builder(&message(&mail)).await })
+        let message = SendWrapper(message(mail));
+        let sent = SendFuture::new(async move { email.send_with_builder(&message.0).await })
             .await
             .map_err(|error| failure(error.into()))?;
         let id = sent.message_id();
